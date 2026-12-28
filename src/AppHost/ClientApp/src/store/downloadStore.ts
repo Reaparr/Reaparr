@@ -29,8 +29,13 @@ interface IDownloadsStoreState {
 	latestPatchSequenceByServer: Record<number, number>;
 }
 
+interface PendingDownloadPatch {
+	patch: DownloadPatchMessagePackDTO;
+	wasApplied: boolean;
+}
+
 interface PendingDownloadSnapshot {
-	patches: DownloadPatchMessagePackDTO[];
+	patches: PendingDownloadPatch[];
 }
 
 type FileProgress = Pick<DownloadProgressDTO, 'id' | 'status' | 'dataReceived' | 'dataTotal' | 'downloadSpeed'>;
@@ -171,8 +176,9 @@ export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 			const latest = state.latestPatchSequenceByServer[patch.serverId] ?? 0;
 			if (patch.sequence <= latest) return;
 			state.latestPatchSequenceByServer[patch.serverId] = patch.sequence;
-			pendingSnapshot?.patches.push(patch);
-			if (!applyDownloadPatch(patch) && !pendingSnapshot) actions.fetchDownloadList().subscribe();
+			const wasApplied = applyDownloadPatch(patch);
+			pendingSnapshot?.patches.push({ patch, wasApplied });
+			if (!wasApplied && !pendingSnapshot) actions.fetchDownloadList().subscribe();
 		},
 		previewDownload(request: DownloadPreviewRequest): Observable<DownloadPreviewContainerDTO | null> {
 			return downloadApi.getDownloadPreviewEndpoint(request).pipe(map((response) => {
@@ -282,12 +288,13 @@ export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 		return result.isSuccess ? actions.fetchDownloadList() : of(result);
 	}
 
-	function replaySnapshotPatches(patches: DownloadPatchMessagePackDTO[], watermarks: DownloadSnapshotDTO['patchSequenceByServer'] | undefined): boolean {
+	function replaySnapshotPatches(patches: PendingDownloadPatch[], watermarks: DownloadSnapshotDTO['patchSequenceByServer'] | undefined): boolean {
 		let missingNodes = false;
 		// Ingress sequencing already includes these packets; replay compares with the response watermark.
-		for (const patch of patches) {
+		for (const { patch, wasApplied } of patches) {
+			if (!watermarks && wasApplied) continue;
 			if (serverStore.isDeleted(patch.serverId) || patch.sequence <= (watermarks?.[patch.serverId] ?? 0)) continue;
-			if (!applyDownloadPatch(patch)) missingNodes = true;
+			if (!applyDownloadPatch(patch, !wasApplied)) missingNodes = true;
 		}
 		return missingNodes;
 	}
@@ -297,12 +304,17 @@ export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 		pendingSnapshot = null;
 		if (state.initialSnapshot !== 'ready') state.initialSnapshot = downloads ? 'ready' : 'failed';
 		if (downloads !== null) {
+			// An older snapshot must not add a sample behind a rate already recorded live.
+			const replayServerIds = new Set<number>();
+			for (const { patch, wasApplied } of snapshot.patches) {
+				if (wasApplied && patch.sequence > (downloads.patchSequenceByServer[patch.serverId] ?? 0)) replayServerIds.add(patch.serverId);
+			}
 			state.serverDownloads = downloads.downloads.filter((row) => !serverStore.isDeleted(row.id));
 			const serverIds = new Set(state.serverDownloads.map((server) => server.id));
 			for (const id of queueProgress.keys()) {
 				if (!serverIds.has(id)) queueProgress.delete(id);
 			}
-			for (const server of state.serverDownloads) rebuildQueueProgress(server);
+			for (const server of state.serverDownloads) rebuildQueueProgress(server, replayServerIds.has(server.id));
 			for (const [serverId, sequence] of Object.entries(downloads.patchSequenceByServer)) {
 				const id = Number(serverId);
 				if (serverStore.isDeleted(id)) continue;
@@ -348,9 +360,9 @@ export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 		if (progress.speeds.length > 5) progress.speeds.shift();
 	}
 
-	function rebuildQueueProgress(server: ServerDownloadProgressDTO): void {
+	function rebuildQueueProgress(server: ServerDownloadProgressDTO, preserveSpeedHistory = false): void {
 		const previous = queueProgress.get(server.id);
-		const progress: ServerQueueProgress = { received: 0, total: 0, activeId: null, speeds: previous?.speeds ?? [] };
+		const progress: ServerQueueProgress = { received: 0, total: 0, activeId: preserveSpeedHistory ? previous?.activeId ?? null : null, speeds: previous?.speeds ?? [] };
 		function visit(rows: DownloadProgressDTO[]): void {
 			for (const file of rows) {
 				if (file.children.length) {
@@ -359,7 +371,7 @@ export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 				}
 				progress.total += file.dataTotal;
 				progress.received += downloadedBytes(file);
-				if (file.downloadSpeed <= 0) continue;
+				if (preserveSpeedHistory || file.downloadSpeed <= 0) continue;
 				if (previous?.activeId === file.id && file.status === DownloadStatus.Downloading && file.dataReceived < file.dataTotal) {
 					progress.activeId = file.id;
 					if (progress.speeds.at(-1) === file.downloadSpeed) continue;
@@ -371,14 +383,14 @@ export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 		queueProgress.set(server.id, progress);
 	}
 
-	function applyDownloadPatch(patch: DownloadPatchMessagePackDTO): boolean {
+	function applyDownloadPatch(patch: DownloadPatchMessagePackDTO, sampleSpeeds = true): boolean {
 		const server = state.serverDownloads.find((item) => item.id === patch.serverId);
 		if (!server) return false;
 		const downloads = server.downloads ?? [];
 		if (patch.upserts.length === 0) {
 			if (patch.deletedIds.length > 0) {
 				removeDeletedInPlace(downloads, new Set(patch.deletedIds));
-				rebuildQueueProgress(server);
+				rebuildQueueProgress(server, !sampleSpeeds);
 			}
 			downloadNodeIndexCache.delete(downloads);
 			return true;
@@ -398,7 +410,7 @@ export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 			if (progress && !existing.children.length) {
 				progress.total += upsert.dataTotal - existing.dataTotal;
 				progress.received += downloadedBytes(upsert) - downloadedBytes(existing);
-				sampleSpeed(progress, upsert);
+				if (sampleSpeeds) sampleSpeed(progress, upsert);
 			}
 			if (existing.status !== upsert.status) existing.status = upsert.status;
 			if (existing.percentage !== upsert.percentage) existing.percentage = upsert.percentage;
@@ -407,7 +419,7 @@ export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 			if (existing.downloadSpeed !== upsert.downloadSpeed) existing.downloadSpeed = upsert.downloadSpeed;
 			if (existing.timeRemaining !== upsert.timeRemaining) existing.timeRemaining = upsert.timeRemaining;
 		}
-		if (!progress) rebuildQueueProgress(server);
+		if (!progress) rebuildQueueProgress(server, !sampleSpeeds);
 		return true;
 	}
 

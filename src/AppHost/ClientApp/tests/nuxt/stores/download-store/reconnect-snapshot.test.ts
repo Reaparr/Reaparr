@@ -96,6 +96,35 @@ describe('DownloadStore reconnect snapshots', () => {
 		expect(store.serverDownloads[0]!.downloads[0]!.status).toBe(DownloadStatus.Downloading);
 	});
 
+	test('Should not resample live speed while replaying an already-applied patch over a stale snapshot', async () => {
+		const store = useDownloadStore();
+		const activeQueue = queue(DownloadStatus.Downloading, ['current']);
+		activeQueue[0]!.downloads[0]!.dataReceived = 10;
+		activeQueue[0]!.downloads[0]!.downloadSpeed = 10;
+		mock.onGet(url).reply(200, generateResultDTO({ downloads: activeQueue, patchSequenceByServer: {} }));
+		await subscribeSpyTo(store.setup()).onComplete();
+		expect(store.getServerQueueSummary(7)?.seconds).toBe(9);
+
+		const held = Promise.withResolvers<[number, unknown]>();
+		mock.onGet(url).reply(() => held.promise);
+		const fetch = subscribeSpyTo(store.fetchDownloadList());
+		const livePatch = patch(1, DownloadStatus.Downloading);
+		livePatch.upserts[0]!.dataReceived = 20;
+		livePatch.upserts[0]!.downloadSpeed = 20;
+		store.updateDownloadPatch(livePatch);
+		const liveSummary = store.getServerQueueSummary(7);
+
+		const staleQueue = queue(DownloadStatus.Downloading, ['current']);
+		staleQueue[0]!.downloads[0]!.dataReceived = 15;
+		staleQueue[0]!.downloads[0]!.downloadSpeed = 999;
+		held.resolve([200, generateResultDTO({ downloads: staleQueue, patchSequenceByServer: {} })]);
+		await fetch.onComplete();
+
+		expect(store.serverDownloads[0]!.downloads[0]!.status).toBe(DownloadStatus.Downloading);
+		expect(liveSummary).toEqual({ received: 20, total: 100, seconds: 6, ifResumed: false });
+		expect(store.getServerQueueSummary(7)).toEqual(liveSummary);
+	});
+
 	test('Should replay a newer buffered patch over an older snapshot using the snapshot watermark', async () => {
 		// Arrange
 		const store = useDownloadStore();
@@ -201,8 +230,14 @@ describe('DownloadStore reconnect snapshots', () => {
 
 		// Act
 		const reconnect = subscribeSpyTo(store.reconcileAfterReconnect());
-		store.updateDownloadPatch(patch(1, DownloadStatus.Paused));
-		const unknown = patch(2, DownloadStatus.Downloading);
+		const first = patch(1, DownloadStatus.Downloading);
+		first.upserts[0]!.downloadSpeed = 10;
+		store.updateDownloadPatch(first);
+		const live = patch(2, DownloadStatus.Downloading);
+		live.upserts[0]!.downloadSpeed = 20;
+		store.updateDownloadPatch(live);
+		const liveSummary = store.getServerQueueSummary(7);
+		const unknown = patch(3, DownloadStatus.Downloading);
 		unknown.upserts[0]!.id = 'created-during-outage';
 		store.updateDownloadPatch(unknown);
 		held.resolve([503, generateFailedResultDTO({ statusCode: 503 })]);
@@ -211,8 +246,13 @@ describe('DownloadStore reconnect snapshots', () => {
 		// Assert
 		expect(reconnect.getLastValue()?.isSuccess).toBe(false);
 		expect(store.serverDownloads[0]!.downloads.map(({ id, status }) => ({ id, status }))).toEqual([
-			{ id: 'current', status: DownloadStatus.Paused }, { id: 'removed', status: DownloadStatus.Queued },
+			{ id: 'current', status: DownloadStatus.Downloading }, { id: 'removed', status: DownloadStatus.Queued },
 		]);
+		expect(store.getServerQueueSummary(7)).toEqual(liveSummary);
+		const next = patch(4, DownloadStatus.Downloading);
+		next.upserts[0]!.downloadSpeed = 45;
+		store.updateDownloadPatch(next);
+		expect(store.getServerQueueSummary(7)?.seconds).toBe(5);
 		expect(mock.history.get).toHaveLength(1);
 		mock.onGet(url).reply(200, generateResultDTO({ downloads: queue(DownloadStatus.Completed, ['current']), patchSequenceByServer: {} }));
 		await subscribeSpyTo(store.reconcileAfterReconnect()).onComplete();
@@ -255,6 +295,7 @@ describe('DownloadStore reconnect snapshots', () => {
 		mock.resetHistory();
 		const created = patch(1, DownloadStatus.Downloading);
 		created.upserts[0]!.id = 'created-during-outage';
+		created.upserts[0]!.downloadSpeed = 10;
 
 		// Act
 		const reconnect = subscribeSpyTo(store.reconcileAfterReconnect());
@@ -266,6 +307,7 @@ describe('DownloadStore reconnect snapshots', () => {
 		expect(store.serverDownloads[0]!.downloads.map(({ id, status }) => ({ id, status }))).toEqual([
 			{ id: 'created-during-outage', status: DownloadStatus.Downloading },
 		]);
+		expect(store.getServerQueueSummary(7)?.seconds).toBe(3);
 		expect(mock.history.get).toHaveLength(1);
 	});
 });
