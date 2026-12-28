@@ -78,9 +78,9 @@ public class QueueDeletePlexServerJobCommandHandler : ICommandHandler<QueueDelet
             .Information("Accepted deletion for Plex server {PlexServerId} from {PreviousState}", serverId, previous);
         return Result.Ok();
 
-        // A concurrent request can still release its claim if scheduling fails.
+        // A previous failed firing can still own the key while a retry holds a tentative claim.
         async Task<Result> CheckPendingAsync() =>
-            await _scheduler.Exists(DeletePlexServerJob.GetJobKey(serverId), cancellationToken)
+            await _scheduler.IsQueued(DeletePlexServerJob.GetJobKey(serverId), cancellationToken)
                 ? Result.Ok()
                 : Conflict();
 

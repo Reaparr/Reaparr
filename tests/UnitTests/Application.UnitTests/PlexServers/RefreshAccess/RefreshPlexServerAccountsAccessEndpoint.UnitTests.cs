@@ -74,6 +74,80 @@ public class RefreshPlexServerAccountsAccessEndpointUnitTests
     }
 
     [Test]
+    public async Task ShouldKeepCommittedReportsAndErrors_WhenNextAccountRefreshIsCancelled()
+    {
+        // Arrange
+        await SetupDatabase(77606, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexAccountCount = 4;
+        });
+        using var db = IDbContext;
+        var serverId = await db.PlexServers.Select(x => x.Id).SingleAsync(CancellationToken);
+        var accounts = await db.PlexAccounts.ToDictionaryAsync(x => x.Id, CancellationToken);
+        var attempted = new List<int>();
+        var failure = new Error("Inspection scheduling failed");
+        var cancelled = ResultExtensions.TaskIsCancelled("account refresh");
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x => x.Send(It.IsAny<RefreshPlexAccountAccessCommand>(), CancellationToken))
+            .ReturnsAsync(
+                (ICommand<Result<List<RefreshPlexAccountAccessRapportDTO>>> request, CancellationToken _) =>
+                {
+                    var id = ((RefreshPlexAccountAccessCommand)request).PlexAccountId;
+                    attempted.Add(id);
+                    if (attempted.Count == 3)
+                        return cancelled.ToResult<List<RefreshPlexAccountAccessRapportDTO>>();
+                    var completed = Result.Ok(
+                        new List<RefreshPlexAccountAccessRapportDTO>
+                        {
+                            new(id, accounts[id].DisplayName) { Access = [] },
+                        }
+                    );
+                    return attempted.Count == 2 ? completed.WithError(failure) : completed;
+                }
+            )
+            .Verifiable(Times.Exactly(3));
+        Result<List<RefreshPlexAccountAccessRapportDTO>>? captured = null;
+        var telemetry = Mock.Mock<ITelemetry>();
+        telemetry
+            .Setup(x =>
+                x.PlexAccessRefreshRequested(
+                    TelemetryScope.Server,
+                    It.IsAny<Result<List<RefreshPlexAccountAccessRapportDTO>>>(),
+                    null,
+                    serverId,
+                    4
+                )
+            )
+            .Callback<TelemetryScope, Result<List<RefreshPlexAccountAccessRapportDTO>>, int?, int?, int>(
+                (_, result, _, _, _) => captured = result
+            )
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestEndpointHandleAsync(
+            new RefreshPlexServerAccountsAccessEndpointRequest { PlexServerId = serverId },
+            services => services.AddSingleton(TimeProvider.System)
+        );
+
+        // Assert
+        attempted.Distinct().Count().ShouldBe(3);
+        attempted.ShouldAllBe(id => accounts.ContainsKey(id));
+        var response = result.Response.ShouldNotBeNull();
+        response.IsSuccess.ShouldBeFalse();
+        response.Errors.Select(x => x.Message).ShouldBe([failure.Message, cancelled.Errors.Single().Message]);
+        response.Value.ShouldNotBeNull().Select(x => x.PlexAccountId).ShouldBe(attempted.Take(2));
+        captured.ShouldNotBeNull().IsCancelled.ShouldBeTrue();
+        captured.Errors.ShouldBe([failure, cancelled.Errors.Single()]);
+        captured.ValueOrDefault.ShouldNotBeNull().Select(x => x.PlexAccountId).ShouldBe(attempted.Take(2));
+        executor.Verify();
+        executor.VerifyNoOtherCalls();
+        telemetry.Verify();
+        telemetry.VerifyNoOtherCalls();
+    }
+
+    [Test]
     [Arguments(false, false, false)]
     [Arguments(true, false, false)]
     [Arguments(true, false, true)]

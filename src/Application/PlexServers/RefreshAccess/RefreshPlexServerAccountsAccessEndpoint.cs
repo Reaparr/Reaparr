@@ -95,27 +95,15 @@ public class RefreshPlexServerAccountsAccessEndpoint
                 ct
             );
 
-            if (result.IsCancelled)
-            {
-                _telemetry.PlexAccessRefreshRequested(
-                    TelemetryScope.Server,
-                    result,
-                    serverId: req.PlexServerId,
-                    accountCount: accountIds.Count
-                );
-                await Send.FluentResult(result, ct);
-                return;
-            }
-
-            if (result.IsFailed)
-            {
-                result.LogError();
-                errors.AddRange(result.Errors);
-            }
-
             // Inspection scheduling can fail after the account's access changes have committed.
             if (result.ValueOrDefault is { } completed)
                 rapports.AddRange(completed);
+            if (result.IsCancelledOrFailed)
+            {
+                errors.AddRange(result.LogIfFailed().Errors);
+                if (result.IsCancelled)
+                    break;
+            }
         }
 
         var refreshResult = Result.Ok(rapports).WithErrors(errors);

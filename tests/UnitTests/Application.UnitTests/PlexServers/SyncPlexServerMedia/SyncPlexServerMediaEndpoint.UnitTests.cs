@@ -248,6 +248,88 @@ public class SyncPlexServerMediaEndpointUnitTests
     }
 
     [Test]
+    public async Task ShouldRejectSync_WhenLibraryGrantsAndTokensBelongToDifferentAccountsOrServers()
+    {
+        // Arrange
+        await SetupDatabase(91126, config =>
+        {
+            config.PlexAccountCount = 2;
+            config.PlexServerCount = 2;
+            config.PlexMovieLibraryCount = 2;
+        });
+        using var db = IDbContext;
+        var servers = await db.PlexServers.OrderBy(x => x.Id).ToArrayAsync(CancellationToken);
+        var target = servers[1];
+        var accounts = await db.PlexAccounts.OrderBy(x => x.Id).Select(x => x.Id).ToArrayAsync(CancellationToken);
+        var grants = db.PlexAccountLibraries.Where(x => x.PlexServerId == target.Id);
+        (await grants.Where(x => x.PlexAccountId == accounts[1]).ExecuteDeleteAsync(CancellationToken)).ShouldBe(2);
+        (
+            await db
+                .PlexAccountServers.Where(x => x.PlexServerId == target.Id && x.PlexAccountId == accounts[0])
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.AuthToken, ""), CancellationToken)
+        ).ShouldBe(1);
+        var tokens = db
+            .PlexAccountServers.WhereHasSyncToken()
+            .OrderBy(x => x.PlexServerId)
+            .ThenBy(x => x.PlexAccountId)
+            .Select(x => new { x.PlexServerId, x.PlexAccountId });
+        var before = await tokens.ToArrayAsync(CancellationToken);
+        before
+            .Select(x => (x.PlexServerId, x.PlexAccountId))
+            .ShouldBe([(servers[0].Id, accounts[0]), (servers[0].Id, accounts[1]), (target.Id, accounts[1])]);
+        var links = db
+            .PlexAccountLibraries.OrderBy(x => x.PlexLibraryId)
+            .ThenBy(x => x.PlexAccountId)
+            .Select(x => new
+            {
+                x.PlexServerId,
+                x.PlexAccountId,
+                x.PlexLibraryId,
+            });
+        var original = await links.ToArrayAsync(CancellationToken);
+        original
+            .Where(x => x.PlexServerId == target.Id)
+            .Select(x => x.PlexAccountId)
+            .ShouldBe([accounts[0], accounts[0]]);
+        ResultBase? outcome = null;
+        Mock.Mock<ITelemetry>()
+            .Setup(x =>
+                x.ServerMediaSyncRequested(
+                    It.Is<ServerMediaSyncTelemetryDTO>(request =>
+                        request.PlexServerId == target.Id && request.ForceLibrarySync && !request.ForceMediaRefresh
+                    ),
+                    It.IsAny<ResultBase>()
+                )
+            )
+            .Callback<ServerMediaSyncTelemetryDTO, ResultBase>((_, captured) => outcome = captured)
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestEndpointHandleAsync(
+            new SyncPlexServerMediaEndpointRequest
+            {
+                PlexServerId = target.Id,
+                ForceLibrarySync = true,
+                ForceMediaRefresh = false,
+            }
+        );
+
+        // Assert
+        result.StatusCode.ShouldBe(StatusCodes.Status400BadRequest);
+        var response = result.Response.ShouldNotBeNull();
+        response.IsSuccess.ShouldBeFalse();
+        response.Errors.Single().Message.ShouldContain("no libraries available to sync");
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+        outcome.ShouldNotBeNull().IsFailed.ShouldBeTrue();
+        outcome.IsCancelled.ShouldBeFalse();
+        outcome.Errors.Single().Message.ShouldBe(response.Errors.Single().Message);
+        Mock.Mock<ITelemetry>().Verify();
+        Mock.Mock<ITelemetry>().VerifyNoOtherCalls();
+        (await links.ToArrayAsync(CancellationToken)).ShouldBe(original);
+        (await tokens.ToArrayAsync(CancellationToken)).ShouldBe(before);
+    }
+
+    [Test]
     public async Task ShouldReturnNotFoundAndSkipQueue_WhenServerDoesNotExist()
     {
         // Arrange

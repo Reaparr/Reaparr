@@ -176,14 +176,19 @@ public class AddOrUpdatePlexAccountServersCommandHandler
         var removalList = observed is null
             ? []
             : (
+                // A previous refresh may have committed the server unlink before library cleanup failed.
                 await db
-                    .PlexAccountServers.IgnoreQueryFilters([nameof(PlexServer.IsEnabled)])
-                    .Where(x => x.PlexAccountId == plexAccountId && !accessiblePlexServers.Contains(x.PlexServerId))
+                    .PlexServers.IgnoreIsEnabledFilter()
+                    .Where(x => !accessiblePlexServers.Contains(x.Id))
+                    .Where(x =>
+                        db.PlexAccountServers.Any(g => g.PlexAccountId == plexAccountId && g.PlexServerId == x.Id)
+                        || db.PlexAccountLibraries.Any(l => l.PlexAccountId == plexAccountId && l.PlexServerId == x.Id)
+                    )
                     .Select(x => new
                     {
-                        x.PlexServerId,
-                        x.PlexServer!.Name,
-                        x.PlexServer.MachineIdentifier,
+                        PlexServerId = x.Id,
+                        x.Name,
+                        x.MachineIdentifier,
                     })
                     .ToListAsync(cancellationToken)
             ).FindAll(x => !observed.Contains(x.MachineIdentifier));

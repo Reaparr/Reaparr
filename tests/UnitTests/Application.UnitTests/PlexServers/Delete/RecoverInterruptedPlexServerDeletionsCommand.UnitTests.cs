@@ -188,18 +188,30 @@ public class RecoverInterruptedPlexServerDeletionsCommandUnitTests
     }
 
     [Test]
-    public async Task ShouldStopRecoveryAndRetainAllClaims_WhenAReplacementFailsAmongSeveralServers()
+    [Arguments(1, false)]
+    [Arguments(2, false)]
+    [Arguments(2, true)]
+    public async Task ShouldStopRecoveryAndRetainAllClaims_WhenAReplacementFailsAmongSeveralServers(
+        int failAt,
+        bool cancelled
+    )
     {
         // Arrange
-        await SetupDatabase(91323, config => config.PlexServerCount = 2);
+        await SetupDatabase(91323, config => config.PlexServerCount = 5);
         using var db = IDbContext;
         var servers = await db.PlexServers.AsTracking().OrderBy(x => x.Id).ToListAsync(CancellationToken);
-        servers.Count.ShouldBe(2);
-        servers.ShouldAllBe(x => x.DeletionState == PlexServerDeletionState.Active);
-        foreach (var server in servers)
-            server.DeletionState = PlexServerDeletionState.Deleting;
+        servers[0].DeletionState = PlexServerDeletionState.Deleting;
+        servers[1].DeletionState = PlexServerDeletionState.Pending;
+        servers[1].IsEnabled = false;
+        servers[2].DeletionState = PlexServerDeletionState.Deleting;
+        servers[3].DeletionState = PlexServerDeletionState.Failed;
         await db.SaveChangesAsync(CancellationToken);
-        var keys = servers.Select(x => DeletePlexServerJob.GetJobKey(x.Id)).ToArray();
+        var expected = servers.Select(x => (x.Id, x.Name, x.IsEnabled, x.DeletionState)).ToArray();
+        var keys = servers.Take(3).Select(x => DeletePlexServerJob.GetJobKey(x.Id)).ToArray();
+        var attempted = new List<JobKey>();
+        Exception failure = cancelled
+            ? new OperationCanceledException("startup stopped")
+            : new SchedulerException("unavailable");
         var scheduler = Mock.Mock<IScheduler>();
         scheduler
             .Setup(x => x.DeleteJob(It.Is<JobKey>(k => keys.Any(key => key.Equals(k))), CancellationToken))
@@ -216,35 +228,46 @@ public class RecoverInterruptedPlexServerDeletionsCommandUnitTests
                     CancellationToken
                 )
             )
-            .Throws(new SchedulerException("unavailable"));
+            .Returns<IJobDetail, ITrigger, ScheduleJobOptions, CancellationToken>(
+                (job, trigger, _, _) =>
+                {
+                    trigger.JobKey.ShouldBe(job.Key);
+                    attempted.Add(job.Key);
+                    if (attempted.Count == failAt)
+                        throw failure;
+                    return new ValueTask<DateTimeOffset>(DateTimeOffset.UnixEpoch);
+                }
+            );
 
         // Act
         var result = await TestHandlerExecuteAsync(new RecoverInterruptedPlexServerDeletionsCommand());
 
         // Assert
         result.IsFailed.ShouldBeTrue();
-        result.IsCancelled.ShouldBeFalse();
-        result.Errors.Single().ShouldBeOfType<ExceptionalError>().Exception.ShouldBeOfType<SchedulerException>();
-        scheduler.Verify(x => x.DeleteJob(It.IsAny<JobKey>(), CancellationToken), Times.Once());
-        scheduler.Verify(x => x.Exists(It.IsAny<JobKey>(), CancellationToken), Times.Once());
-        scheduler.Verify(
-            x =>
-                x.ScheduleJob(
-                    It.IsAny<IJobDetail>(),
-                    It.IsAny<ITrigger>(),
-                    It.IsAny<ScheduleJobOptions>(),
-                    CancellationToken
-                ),
-            Times.Once()
-        );
+        result.IsCancelled.ShouldBe(cancelled);
+        result.Errors.Single().ShouldBeOfType<ExceptionalError>().Exception.ShouldBeSameAs(failure);
+        attempted.Count.ShouldBe(failAt);
+        attempted.Distinct().Count().ShouldBe(failAt);
+        foreach (var key in attempted)
+        {
+            keys.ShouldContain(key);
+            scheduler.Verify(x => x.DeleteJob(key, CancellationToken), Times.Once());
+            scheduler.Verify(x => x.Exists(key, CancellationToken), Times.Once());
+            scheduler.Verify(
+                x =>
+                    x.ScheduleJob(
+                        It.Is<IJobDetail>(job => job.Key == key),
+                        It.Is<ITrigger>(trigger => trigger.JobKey == key),
+                        It.IsAny<ScheduleJobOptions>(),
+                        CancellationToken
+                    ),
+                Times.Once()
+            );
+        }
         scheduler.VerifyNoOtherCalls();
         using var persisted = IDbContext;
-        (
-            await persisted
-                .PlexServers.IgnoreQueryFilters()
-                .OrderBy(x => x.Id)
-                .Select(x => x.DeletionState)
-                .ToListAsync(CancellationToken)
-        ).ShouldBe([PlexServerDeletionState.Deleting, PlexServerDeletionState.Deleting]);
+        (await persisted.PlexServers.IgnoreQueryFilters().OrderBy(x => x.Id).ToListAsync(CancellationToken))
+            .Select(x => (x.Id, x.Name, x.IsEnabled, x.DeletionState))
+            .ShouldBe(expected);
     }
 }

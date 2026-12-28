@@ -77,7 +77,7 @@ public class QueueInspectPlexServerJobCommandHandler : ICommandHandler<QueueInsp
         if (queuedServerIds.Count == 0)
             return Result.Ok();
 
-        var schedulingResults = await Task.WhenAll(queuedServerIds.Select(ScheduleAsync));
+        var schedulingResults = await Task.WhenAll(queuedServerIds.Select(id => Result.Try(() => ScheduleAsync(id))));
         return schedulingResults.Merge().LogIfFailed();
 
         async Task<Result> ScheduleAsync(int serverId)

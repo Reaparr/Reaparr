@@ -227,15 +227,25 @@ public class SetServerEnabledEndpointUnitTests
     public async Task ShouldNotChangeUnrelatedServer_WhenUpdatingTargetServer()
     {
         // Arrange
-        await SetupDatabase(91204, config => config.PlexServerCount = 2);
+        await SetupDatabase(91204, config =>
+        {
+            config.PlexServerCount = 2;
+            config.PlexMovieLibraryCount = 1;
+            config.MovieDownloadTasksCount = 1;
+        });
 
-        var dbContext = IDbContext;
-        var servers = await dbContext
-            .PlexServers.IgnoreIsEnabledFilter()
-            .OrderBy(x => x.Id)
-            .ToListAsync(CancellationToken);
-        var targetId = servers[0].Id;
-        var otherId = servers[1].Id;
+        using var dbContext = IDbContext;
+        var file = await dbContext.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        var otherId = file.PlexServerId;
+        var targetLibrary = await dbContext.PlexLibraries.SingleAsync(
+            x => x.PlexServerId != otherId,
+            CancellationToken
+        );
+        var targetId = targetLibrary.PlexServerId;
+        (await dbContext.SetDownloadStatus(file.ToKey(), DownloadStatus.Downloading)).ShouldBe(1);
+        Mock.SetupCommand(() => new CancelLibrarySyncJobCommand(targetLibrary.Id))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
         Mock.SetupCommand(() => new QueueMediaOverviewRebuildCommand())
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
@@ -246,8 +256,12 @@ public class SetServerEnabledEndpointUnitTests
         );
 
         // Assert
-        endpointResult.Response.ShouldNotBeNull();
-        endpointResult.Response.IsSuccess.ShouldBe(true);
+        endpointResult.StatusCode.ShouldBe(StatusCodes.Status200OK);
+        var response = endpointResult.Response.ShouldNotBeNull();
+        response.IsSuccess.ShouldBeTrue();
+        response.Errors.ShouldBeEmpty();
+        var value = response.Value.ShouldNotBeNull();
+        (value.Id, value.IsEnabled).ShouldBe((targetId, false));
 
         var target = await dbContext
             .PlexServers.IgnoreIsEnabledFilter()
@@ -257,7 +271,24 @@ public class SetServerEnabledEndpointUnitTests
             .FirstAsync(x => x.Id == otherId, CancellationToken);
 
         target.IsEnabled.ShouldBeFalse();
-        other.IsEnabled.ShouldBe(true);
+        other.IsEnabled.ShouldBeTrue();
+        var retained = await dbContext.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        (retained.ToKey(), retained.ParentId, retained.DownloadStatus).ShouldBe(
+            (file.ToKey(), file.ParentId, DownloadStatus.Downloading)
+        );
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x =>
+                    x.PlexServerChanged(
+                        TelemetryAction.Disabled,
+                        targetId,
+                        It.Is<PlexServer>(s => s.Id == targetId && !s.IsEnabled)
+                    ),
+                Times.Once()
+            );
+        Mock.Mock<ITelemetry>().VerifyNoOtherCalls();
     }
 
     [Test]

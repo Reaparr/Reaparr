@@ -208,9 +208,27 @@ public class QueueDeletePlexServerJobCommandUnitTests : BaseCommandUnitTest<Queu
         (await dbContext.GetDownloadSnapshotByServerAsync(cancellationToken: CancellationToken))
             .Select(x => x.Id)
             .ShouldBe([otherServerId]);
+        var pendingKey = DeletePlexServerJob.GetJobKey(targetServerId);
+        Mock.Mock<IScheduler>().Setup(x => x.Exists(pendingKey, CancellationToken)).ReturnsAsync(true);
+        var trigger = new TriggerHeader(
+            new TriggerKey(pendingKey.Name, pendingKey.Group),
+            pendingKey,
+            null,
+            "SIMPLE",
+            TriggerState.Normal,
+            DateTimeOffset.UnixEpoch,
+            null,
+            null,
+            null,
+            null,
+            5,
+            null,
+            null,
+            0
+        );
         Mock.Mock<IScheduler>()
-            .Setup(x => x.Exists(DeletePlexServerJob.GetJobKey(targetServerId), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(true);
+            .Setup(x => x.QueryTriggers(It.Is<TriggerQuery>(q => q.Job == pendingKey), CancellationToken))
+            .ReturnsAsync(new PagedResult<TriggerHeader>([trigger], false));
         var duplicate = await TestHandlerExecuteAsync(new QueueDeletePlexServerJobCommand(targetServerId));
         duplicate.IsSuccess.ShouldBeTrue();
         duplicate.Errors.Count.ShouldBe(0);
@@ -555,6 +573,126 @@ public class QueueDeletePlexServerJobCommandUnitTests : BaseCommandUnitTest<Queu
         Mock.Mock<ITelemetry>()
             .Verify(
                 x => x.PlexServerChanged(TelemetryAction.Delete, server.Id, It.Is<PlexServer>(s => s.Id == server.Id)),
+                Times.Once()
+            );
+    }
+
+    [Test]
+    public async Task ShouldResumeOnlyTheFinalCascade_WhenInterruptedAfterDeletingAllMedia()
+    {
+        // Arrange
+        await SetupDatabase(91315, config =>
+        {
+            config.PlexServerCount = 2;
+            config.PlexMovieLibraryCount = 1;
+            config.MovieCount = 1;
+        });
+        using var db = IDbContext;
+        var servers = await db.PlexServers.AsTracking().OrderBy(x => x.Id).ToArrayAsync(CancellationToken);
+        var target = servers[0];
+        var control = servers[1];
+        control.DeletionState = PlexServerDeletionState.Deleting;
+        await db.SaveChangesAsync(CancellationToken);
+        var libraries = db
+            .PlexLibraries.IgnoreQueryFilters()
+            .OrderBy(x => x.Id)
+            .Select(x => new { x.Id, x.PlexServerId });
+        var before = await libraries.ToArrayAsync(CancellationToken);
+        var movies = db
+            .PlexMovies.IgnoreQueryFilters()
+            .Select(x => new
+            {
+                x.Id,
+                x.PlexServerId,
+                x.PlexLibraryId,
+            });
+        var retained = await movies.SingleAsync(x => x.PlexServerId == control.Id, CancellationToken);
+        var jobs = CaptureJobs(target.Id);
+        using var shutdown = new CancellationTokenSource();
+        var finalizing = new DeletePlexServerJobUpdateDTO(
+            target.Id,
+            1,
+            1,
+            target.Name,
+            PlexServerDeletionCategory.Finalizing
+        );
+        Mock.Mock<IProgressHubService>()
+            .Setup(x =>
+                x.SendJobStatusUpdateAsync(
+                    It.Is<JobStatusUpdate<DeletePlexServerJobUpdateDTO>>(u => u.Data == finalizing)
+                )
+            )
+            .Callback(shutdown.Cancel)
+            .Returns(Task.CompletedTask);
+        RefreshDataType[] refresh =
+        [
+            RefreshDataType.PlexServer,
+            RefreshDataType.PlexServerConnection,
+            RefreshDataType.PlexLibrary,
+            RefreshDataType.PlexLibrarySyncStatus,
+            RefreshDataType.PlexAccount,
+            RefreshDataType.DownloadTasks,
+        ];
+        var notifications = Mock.Mock<INotificationHubService>();
+        notifications
+            .Setup(x =>
+                x.SendRefreshNotificationAsync(It.Is<List<RefreshDataType>>(types => types.SequenceEqual(refresh)))
+            )
+            .Returns(Task.CompletedTask);
+        Mock.SetupCommand(() => new QueueMediaOverviewRebuildCommand()).ReturnsAsync(Result.Ok());
+        var command = new QueueDeletePlexServerJobCommand(target.Id);
+
+        // Act
+        (await TestHandlerExecuteAsync(command)).IsSuccess.ShouldBeTrue();
+        var interrupted = await RunJobAsync(jobs.Single(), shutdown.Token);
+
+        // Assert
+        interrupted.Status.ShouldBe(JobStatus.Cancelled);
+        interrupted
+            .CronUpdate.ShouldBeOfType<JobStatusUpdate<DeletePlexServerJobUpdateDTO>>()
+            .Data.ShouldBe(finalizing);
+        _snapshots.Get(jobs[0].Key.Name).ShouldBeNull();
+        var claims = db.PlexServers.IgnoreQueryFilters().OrderBy(x => x.Id).Select(x => new { x.Id, x.DeletionState });
+        (await claims.ToArrayAsync(CancellationToken))
+            .Select(x => (x.Id, x.DeletionState))
+            .ShouldBe([(target.Id, PlexServerDeletionState.Deleting), (control.Id, PlexServerDeletionState.Deleting)]);
+        (await libraries.ToArrayAsync(CancellationToken)).ShouldBe(before);
+        (await movies.SingleAsync(CancellationToken)).ShouldBe(retained);
+        notifications.Verify(
+            x => x.SendRefreshNotificationAsync(It.Is<List<RefreshDataType>>(types => types.SequenceEqual(refresh))),
+            Times.Once()
+        );
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+        Mock.Mock<IEventPublisher>().VerifyNoOtherCalls();
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x => x.PlexServerChanged(TelemetryAction.Delete, It.IsAny<int>(), It.IsAny<PlexServer>()),
+                Times.Never()
+            );
+
+        (await TestHandlerExecuteAsync(command)).IsSuccess.ShouldBeTrue();
+        jobs.Count.ShouldBe(2);
+        var resumed = await RunJobAsync(jobs[1], CancellationToken);
+        resumed.Status.ShouldBe(JobStatus.Completed);
+        resumed
+            .CronUpdate.ShouldBeOfType<JobStatusUpdate<DeletePlexServerJobUpdateDTO>>()
+            .Data.ShouldBe(finalizing with { DeletedCount = 0, TotalCount = 0 });
+        _snapshots.Get(jobs[1].Key.Name).ShouldBeNull();
+        (await claims.SingleAsync(CancellationToken)).ShouldBe(new { control.Id, control.DeletionState });
+        (await libraries.SingleAsync(CancellationToken)).ShouldBe(before.Single(x => x.PlexServerId == control.Id));
+        (await movies.SingleAsync(CancellationToken)).ShouldBe(retained);
+        notifications.Verify(
+            x => x.SendRefreshNotificationAsync(It.Is<List<RefreshDataType>>(types => types.SequenceEqual(refresh))),
+            Times.Exactly(2)
+        );
+        notifications.VerifyNoOtherCalls();
+        Mock.Mock<ICommandExecutor>()
+            .Verify(x => x.Send(new QueueMediaOverviewRebuildCommand(), CancellationToken.None), Times.Once());
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+        Mock.Mock<IEventPublisher>().VerifyNoOtherCalls();
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x => x.PlexServerChanged(TelemetryAction.Delete, target.Id, It.Is<PlexServer>(s => s.Id == target.Id)),
                 Times.Once()
             );
     }
@@ -982,6 +1120,71 @@ public class QueueDeletePlexServerJobCommandUnitTests : BaseCommandUnitTest<Queu
         update.Data.DeletedCount.ShouldBe(200000);
         _snapshots.Get(large.Single().Key.Name).ShouldBeNull();
         (await db.PlexServers.IgnoreQueryFilters().AnyAsync(CancellationToken)).ShouldBeFalse();
+    }
+
+    [Test]
+    public async Task ShouldRejectOverlappingRetry_WhenFailedFiringStillOwnsTheDeletionKey()
+    {
+        // Arrange
+        await SetupDatabase(91314, config => config.PlexServerCount = 2);
+        using var db = IDbContext;
+        var servers = await db.PlexServers.AsTracking().OrderBy(x => x.Id).ToArrayAsync(CancellationToken);
+        var target = servers[0];
+        target.DeletionState = PlexServerDeletionState.Failed;
+        await db.SaveChangesAsync(CancellationToken);
+        var key = DeletePlexServerJob.GetJobKey(target.Id);
+        var scheduler = Mock.Mock<IScheduler>();
+        var claimed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        scheduler
+            .Setup(x => x.Exists(key, CancellationToken.None))
+            .Callback(() => claimed.SetResult())
+            .Returns(new ValueTask<bool>(release.Task));
+        scheduler.Setup(x => x.Exists(key, CancellationToken)).ReturnsAsync(true);
+        scheduler
+            .Setup(x => x.QueryTriggers(It.Is<TriggerQuery>(q => q.Job == key), CancellationToken))
+            .ReturnsAsync(new PagedResult<TriggerHeader>([], false));
+        var command = new QueueDeletePlexServerJobCommand(target.Id);
+
+        // Act
+        var retry = TestHandlerExecuteAsync(command);
+        try
+        {
+            await claimed.Task.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
+            scheduler.Verify(x => x.Exists(key, CancellationToken.None), Times.Once());
+            (
+                await db
+                    .PlexServers.IgnoreQueryFilters()
+                    .Where(x => x.Id == target.Id)
+                    .Select(x => x.DeletionState)
+                    .SingleAsync(CancellationToken)
+            ).ShouldBe(PlexServerDeletionState.Pending);
+            var duplicate = await TestHandlerExecuteAsync(command);
+            duplicate.HasStatusCode(StatusCodes.Status409Conflict).ShouldBeTrue();
+            duplicate.Errors.Count.ShouldBe(1);
+        }
+        finally
+        {
+            release.SetResult(true);
+        }
+
+        // Assert
+        var rejected = await retry;
+        rejected.IsFailed.ShouldBeTrue();
+        rejected
+            .Errors.Single()
+            .Message.ShouldBe("The previous server deletion is still finishing. Try again shortly.");
+        scheduler.Verify(x => x.Exists(key, CancellationToken), Times.Once());
+        scheduler.Verify(x => x.QueryTriggers(It.Is<TriggerQuery>(q => q.Job == key), CancellationToken), Times.Once());
+        scheduler.VerifyNoOtherCalls();
+        (await db.PlexServers.Select(x => x.Id).SingleAsync(CancellationToken)).ShouldBe(servers[1].Id);
+        (
+            await db
+                .PlexServers.IgnoreQueryFilters()
+                .OrderBy(x => x.Id)
+                .Select(x => x.DeletionState)
+                .ToArrayAsync(CancellationToken)
+        ).ShouldBe([PlexServerDeletionState.Failed, PlexServerDeletionState.Active]);
     }
 
     [Test]

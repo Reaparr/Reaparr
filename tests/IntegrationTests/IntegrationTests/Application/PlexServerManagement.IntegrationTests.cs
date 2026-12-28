@@ -117,9 +117,18 @@ public class PlexServerManagementIntegrationTests : BaseIntegrationTests
     }
 
     [Test]
-    [Arguments(4)]
-    [Arguments(99)]
-    public async Task ShouldReturnNotFoundInsteadOfRefreshingAccount_WhenServerIsDeletingOrMissing(int id)
+    [Arguments(3, false)]
+    [Arguments(4, false)]
+    [Arguments(6, false)]
+    [Arguments(99, false)]
+    [Arguments(3, true)]
+    [Arguments(4, true)]
+    [Arguments(6, true)]
+    [Arguments(99, true)]
+    public async Task ShouldReturnNotFoundInsteadOfRefreshingAccount_WhenServerIsDeletingOrMissing(
+        int id,
+        bool refreshAccess
+    )
     {
         // Arrange
         using var container = await CreateServerContainerAsync();
@@ -132,14 +141,17 @@ public class PlexServerManagementIntegrationTests : BaseIntegrationTests
         await client.SignIn();
 
         // Act
-        using var response = await client.GetAsync($"{ApiRoutes.PlexServerController}/{id}/refresh");
+        using var response = refreshAccess
+            ? await client.PostAsync($"{ApiRoutes.PlexServerController}/{id}/refresh-access", null)
+            : await client.GetAsync($"{ApiRoutes.PlexServerController}/{id}/refresh");
 
         // Assert
         response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
-        var result = (await response.Content.ReadFromJsonAsync<BaseResultDTO>()).ShouldNotBeNull();
+        var result = await response.Deserialize<object>();
         result.IsSuccess.ShouldBeFalse();
         result.StatusCode.ShouldBe(StatusCodes.Status404NotFound);
-        result.Errors.Count.ShouldBe(1);
+        result.Errors.Single().Metadata[ResultExtensions.StatusCodeName].ShouldBe(StatusCodes.Status404NotFound);
+        result.Value.ShouldBeNull();
         (await ReadServersAsync(container)).ShouldBe(before);
     }
 
