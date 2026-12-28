@@ -824,6 +824,56 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
     [Test]
     [Arguments(true)]
     [Arguments(false)]
+    public async Task ShouldPublishDeletedIds_WhenParentLoadingFails(bool failCreatingContext)
+    {
+        // Arrange
+        await SetupDatabase(84358, config => config.MovieDownloadTasksCount = 1);
+        using var db = IDbContext;
+        var movie = await db.DownloadTaskMovie.Include(x => x.Children).SingleAsync(CancellationToken);
+        var deleted = movie.Children.Single().ToKey();
+        (await db.DownloadTaskMovieFile.Where(x => x.Id == deleted.Id).ExecuteDeleteAsync(CancellationToken)).ShouldBe(
+            1
+        );
+        var factory = new Mock<IReaparrDbContextFactory>(MockBehavior.Strict);
+        var context = new Mock<IReaparrDbContext>(MockBehavior.Strict);
+        var failure = new InvalidOperationException("Parent lookup unavailable");
+        if (failCreatingContext)
+            factory.Setup(x => x.CreateAsync()).ThrowsAsync(failure).Verifiable(Times.Once());
+        else
+        {
+            context.SetupGet(x => x.DownloadTaskMovie).Throws(failure).Verifiable(Times.Once());
+            context.Setup(x => x.Dispose()).Verifiable(Times.Once());
+            factory.Setup(x => x.CreateAsync()).ReturnsAsync(context.Object).Verifiable(Times.Once());
+        }
+        SetupDependencies(builder =>
+            builder.RegisterInstance(factory.Object).As<IReaparrDbContextFactory>().SingleInstance()
+        );
+        var hub = Mock.Mock<IDownloadHubService>();
+        hub.Setup(x =>
+                x.SendDownloadPatchAsync(
+                    movie.PlexServerId,
+                    1,
+                    It.Is<IReadOnlyCollection<DownloadPatchDTO>>(rows => rows.Count == 0),
+                    It.Is<IReadOnlyCollection<Guid>?>(ids => ids != null && ids.SequenceEqual(new[] { deleted.Id })),
+                    CancellationToken
+                )
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+
+        // Act
+        await Sut.OnTasksDeletedAsync([deleted], [movie.ToKey()], CancellationToken);
+
+        // Assert
+        factory.Verify();
+        context.Verify();
+        hub.Verify();
+        hub.VerifyNoOtherCalls();
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
     public async Task ShouldPublishSurvivingAncestorTotalsWithDeletedBranch_WhenRemovingOneEpisode(bool clear)
     {
         await SetupDatabase(84357, config =>
