@@ -37,7 +37,10 @@ export const useServerStore = defineStore(StoreNames.ServerStore, () => {
 	let listRevision = 0;
 	let appliedListRevision = 0;
 	let changedDuringSnapshot: Set<number> | undefined;
-	const scheduleTransitionTimers = new Map<number, ReturnType<typeof setTimeout>>();
+	const updatedServers = new Map<number, { revision: number; server: PlexServerDTO; ownedThrough?: number; enabledThrough?: number }>();
+	const scheduleChanges = new Map<number, number>();
+	let scheduleTimer: ReturnType<typeof setTimeout> | undefined;
+	let nextTransitionAt = Infinity;
 	const maxTimeoutDelay = 2_147_483_647;
 
 	// Actions
@@ -73,17 +76,19 @@ export const useServerStore = defineStore(StoreNames.ServerStore, () => {
 			);
 		},
 		refreshPlexServer(serverId: number) {
-			return plexServerApi.getPlexServerByIdEndpoint(serverId).pipe(
-				tap((result) => {
-					if (result.isSuccess && result.value) {
-						const i = state.servers.findIndex((x) => x.id === serverId);
-						if (i > -1) {
-							state.servers.splice(i, 1, result.value);
-							scheduleTransitionCheck(result.value);
-						}
-					}
-				}),
-			);
+			return defer(() => {
+				const revision = ++listRevision;
+				const requestedAt = Date.now();
+				return plexServerApi.getPlexServerByIdEndpoint(serverId).pipe(
+					tap(({ isSuccess, value }) => {
+						if (!isSuccess || !value || revision <= appliedListRevision) return;
+						const index = state.servers.findIndex((x) => x.id === value.id);
+						if (index === -1) return;
+						state.servers.splice(index, 1, reconcileServer(value, revision, requestedAt));
+						scheduleTransitionCheck();
+					}),
+				);
+			});
 		},
 		/**
      * Forces a refresh of all the PlexServers currently in store by fetching it from the API.
@@ -125,6 +130,7 @@ export const useServerStore = defineStore(StoreNames.ServerStore, () => {
 		},
 		setServerEnabled(serverId: number, isEnabled: boolean) {
 			telemetry.serverEnabledChanged(serverId, isEnabled);
+			const session = refreshSubscription;
 			return plexServerApi
 				.setServerEnabledEndpoint(serverId, { isEnabled }, { handleErrorsLocally: true })
 				.pipe(
@@ -136,31 +142,22 @@ export const useServerStore = defineStore(StoreNames.ServerStore, () => {
 								text: response.errors.map((error) => error.message).join('\n'),
 							});
 						}
-						if (response.isSuccess && response.value) {
-							const i = state.servers.findIndex((x) => x.id === serverId);
-							if (i > -1) {
-								state.servers.splice(i, 1, response.value);
-								scheduleTransitionCheck(response.value);
-							}
-						}
+						if (response.isSuccess && response.value && session === refreshSubscription)
+							applyServerChange(response.value, 'isEnabled');
 					}),
 				);
 		},
 		setServerOwned(serverId: number, owned: boolean) {
 			telemetry.serverOwnershipChanged(serverId, owned);
+			const session = refreshSubscription;
 			return plexServerApi
 				.setServerOwnedEndpoint(serverId, {
 					isOwned: owned,
 				})
 				.pipe(
 					tap((response) => {
-						if (response.isSuccess && response.value) {
-							const i = state.servers.findIndex((x) => x.id === serverId);
-							if (i > -1) {
-								state.servers.splice(i, 1, response.value);
-								scheduleTransitionCheck(response.value);
-							}
-						}
+						if (response.isSuccess && response.value && session === refreshSubscription)
+							applyServerChange(response.value, 'owned');
 					}),
 				);
 		},
@@ -215,22 +212,61 @@ export const useServerStore = defineStore(StoreNames.ServerStore, () => {
 			deletedServers.clear();
 			missingServers.clear();
 			pendingDeletes.clear();
-			clearScheduleTransitionTimers();
+			clearTimeout(scheduleTimer);
+			scheduleChanges.clear();
+			nextTransitionAt = Infinity;
+			updatedServers.clear();
 			appliedListRevision = ++listRevision;
 			changedDuringSnapshot = undefined;
 			Object.assign(state, cloneDeep(defaultState));
 		},
 	};
 
+	// A settings write only confirms its own field, not a simultaneous pause or schedule change.
+	function applyServerChange(value: PlexServerDTO, field: 'owned' | 'isEnabled') {
+		const server = state.servers.find((x) => x.id === value.id);
+		if (!server) return;
+		server[field] = value[field];
+		const update = updatedServers.get(value.id) ?? { revision: appliedListRevision, server };
+		if (field === 'owned') update.ownedThrough = listRevision;
+		else update.enabledThrough = listRevision;
+		updatedServers.set(value.id, update);
+	}
+
+	function reconcileServer(server: PlexServerDTO, revision: number, requestedAt: number) {
+		const update = updatedServers.get(server.id);
+		if (update && update.revision > revision) return update.server;
+		// Preserve confirmed changes only for reads already in flight when the write finished.
+		const ownedThrough = update?.ownedThrough ?? 0;
+		const enabledThrough = update?.enabledThrough ?? 0;
+		if (update && ownedThrough >= revision) server.owned = update.server.owned;
+		if (update && enabledThrough >= revision) server.isEnabled = update.server.isEnabled;
+		if (revision > appliedListRevision || ownedThrough >= revision || enabledThrough >= revision)
+			updatedServers.set(server.id, { revision, server, ownedThrough, enabledThrough });
+		else if (update) updatedServers.delete(server.id);
+
+		const change = server.downloadScheduleStatus?.nextChangeAt;
+		const at = change ? Date.parse(change) : NaN;
+		if (at > requestedAt) scheduleChanges.set(server.id, at);
+		else scheduleChanges.delete(server.id);
+		return server;
+	}
+
 	function fetchAndSetPlexServers() {
 		return defer(() => {
 			const revision = ++listRevision;
+			const requestedAt = Date.now();
 			return plexServerApi.getAllPlexServersEndpoint().pipe(
 				tap(({ isSuccess, value }) => {
 					if (revision <= appliedListRevision || !isSuccess || !Array.isArray(value)) return;
 					appliedListRevision = revision;
-					const present = new Set(value.map((server) => server.id));
-					const servers = deletedServers.size || pendingDeletes.size ? value.filter((server) => !deletedServers.has(server.id)) : value;
+					const present = new Set<number>();
+					const servers: PlexServerDTO[] = [];
+					for (const server of value) {
+						if (deletedServers.has(server.id)) continue;
+						present.add(server.id);
+						servers.push(reconcileServer(server, revision, requestedAt));
+					}
 					for (const [id, through] of pendingDeletes) {
 						if (revision > through) pendingDeletes.delete(id);
 					}
@@ -244,7 +280,7 @@ export const useServerStore = defineStore(StoreNames.ServerStore, () => {
 						evictServerData(server.id);
 					}
 					state.servers = servers;
-					syncScheduleTransitionTimers(servers);
+					scheduleTransitionCheck();
 
 					// Another client's scheduling attempt may have rolled back after the last list.
 					let restored = false;
@@ -282,62 +318,54 @@ export const useServerStore = defineStore(StoreNames.ServerStore, () => {
 	}
 
 	function removeDeletedServer(serverId: number) {
-		clearScheduleTransitionTimer(serverId);
 		if (deletedServers.has(serverId)) return;
 		deletedServers.add(serverId);
 		pendingDeletes.delete(serverId);
 		if (missingServers.delete(serverId)) return;
 		evictServerData(serverId);
 		const index = state.servers.findIndex((server) => server.id === serverId);
-		if (index !== -1) state.servers.splice(index, 1);
+		if (index !== -1) {
+			state.servers.splice(index, 1);
+			scheduleTransitionCheck();
+		}
 	}
 
 	function evictServerData(serverId: number) {
-		clearScheduleTransitionTimer(serverId);
+		updatedServers.delete(serverId);
+		scheduleChanges.delete(serverId);
 		useLibraryStore().removeServerLibraries(serverId);
 		useAccountStore().removeDeletedAccess();
 		serverConnectionStore.removeServerConnections(serverId);
 		useDownloadStore().removeServerDownloads(serverId);
 	}
 
-	function clearScheduleTransitionTimer(serverId: number) {
-		clearTimeout(scheduleTransitionTimers.get(serverId));
-		scheduleTransitionTimers.delete(serverId);
+	function scheduleTransitionCheck() {
+		let target = Infinity;
+		for (const at of scheduleChanges.values()) target = Math.min(target, at);
+		const now = Date.now();
+		if (target === nextTransitionAt && target > now) return;
+		clearTimeout(scheduleTimer);
+		nextTransitionAt = target;
+		if (target !== Infinity)
+			scheduleTimer = setTimeout(refreshDueServers, Math.min(target - now, maxTimeoutDelay));
 	}
 
-	function clearScheduleTransitionTimers() {
-		for (const serverId of [...scheduleTransitionTimers.keys()]) clearScheduleTransitionTimer(serverId);
-	}
-
-	function syncScheduleTransitionTimers(servers: PlexServerDTO[]) {
-		const present = new Set(servers.map((server) => server.id));
-		for (const serverId of [...scheduleTransitionTimers.keys()]) {
-			if (!present.has(serverId)) clearScheduleTransitionTimer(serverId);
+	function refreshDueServers() {
+		nextTransitionAt = Infinity;
+		const now = Date.now();
+		let singleId: number | undefined;
+		let multiple = false;
+		for (const [id, at] of scheduleChanges) {
+			if (at > now) continue;
+			scheduleChanges.delete(id);
+			if (singleId !== undefined) multiple = true;
+			singleId = id;
 		}
-		for (const server of servers) scheduleTransitionCheck(server);
-	}
-
-	function scheduleTransitionCheck(server: PlexServerDTO) {
-		clearScheduleTransitionTimer(server.id);
-		const nextChangeAt = server.downloadScheduleStatus?.nextChangeAt;
-		if (!nextChangeAt) return;
-		const target = Date.parse(nextChangeAt);
-		if (!Number.isFinite(target) || target <= Date.now()) return;
-
-		const arm = () => {
-			const remaining = target - Date.now();
-			if (remaining > maxTimeoutDelay) {
-				scheduleTransitionTimers.set(server.id, setTimeout(arm, maxTimeoutDelay));
-				return;
-			}
-			scheduleTransitionTimers.set(server.id, setTimeout(() => {
-				scheduleTransitionTimers.delete(server.id);
-				actions.refreshPlexServer(server.id).subscribe({
-					error: () => clearScheduleTransitionTimer(server.id),
-				});
-			}, Math.max(0, remaining)));
-		};
-		arm();
+		// Keep independent deadlines armed even if the request fails or the tab slept.
+		scheduleTransitionCheck();
+		if (singleId === undefined) return;
+		const request: Observable<unknown> = multiple ? fetchAndSetPlexServers() : actions.refreshPlexServer(singleId);
+		refreshSubscription?.add(request.subscribe({ error: () => undefined }));
 	}
 
 	// Getters
@@ -347,19 +375,17 @@ export const useServerStore = defineStore(StoreNames.ServerStore, () => {
 			return state.servers.find((x) => x.id === serverId) ?? null;
 		},
 		getServers: (serverIds: number[] = []): PlexServerDTO[] => {
-			if (serverIds.length === 0) {
-				return state.servers.map((x) => getters.getServer(x.id)).filter((x) => !!x) ?? [];
-			}
-			return serverIds.map((x) => getters.getServer(x)).filter((x) => !!x) ?? [];
+			if (serverIds.length === 0) return [...state.servers];
+			return serverIds.map((x) => getters.getServer(x)).filter((x) => !!x);
 		},
 		getVisibleServers: computed((): PlexServerDTO[] => {
-			const servers = getters.getServers().filter((x) => x.isEnabled);
+			const servers = state.servers.filter((x) => x.isEnabled);
 			return orderBy(servers, [(x) => x.owned, (x) => x.name.toLocaleLowerCase()], [
 				getSortOrder(SortDirection.Desc),
 				getSortOrder(SortDirection.Asc),
 			]);
 		}),
-		getDisabledServers: computed((): PlexServerDTO[] => getters.getServers().filter((x) => !x.isEnabled)),
+		getDisabledServers: computed((): PlexServerDTO[] => state.servers.filter((x) => !x.isEnabled)),
 		getServerName: (serverId: number): string => {
 			const server = getters.getServer(serverId);
 			const name = server ? settingsStore.getServerSettings(server.machineIdentifier)?.plexServerName || server.name : '**UNKNOWN**';
