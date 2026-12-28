@@ -305,6 +305,9 @@ public class DashOutputFileNameCleanerUnitTests
     [Arguments("Movie.2024", "part101", "part102")]
     [Arguments("Show.2024.S01E01", "part101", "part102")]
     [Arguments("Movie.2024", "cd1", "cd2")]
+    [Arguments("Movie.2024", "Disc1", "Disc2")]
+    [Arguments("Movie.2024", "disk01", "disk02")]
+    [Arguments("Show.2024.S01E01E02", "pt1", "pt2")]
     [Arguments("Movie.2024", "part101.part101", "part101")]
     public void ShouldKeepMultipartIdentity_WhenTrimmingReleaseNoise(string title, string first, string second)
     {

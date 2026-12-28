@@ -170,7 +170,9 @@ public class DirectPlexDownloadClientStopAsyncUnitTests : BaseUnitTest<DirectPle
     }
 
     [Test]
-    public async Task ShouldDispatchPausedStatus_WhenDownloadIsCancelledByStop()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldDispatchPausedStatus_WhenDownloadIsCancelledByStop(bool serverPaused)
     {
         // Arrange
         await SetupDatabase(11110, config =>
@@ -179,6 +181,7 @@ public class DirectPlexDownloadClientStopAsyncUnitTests : BaseUnitTest<DirectPle
             config.PlexAccountCount = 1;
             config.MovieDownloadTasksCount = 1;
         });
+        var expected = serverPaused ? DomainDownloadStatus.AutoPaused : DomainDownloadStatus.Paused;
 
         var dbContext = IDbContext;
         var downloadTask = await dbContext.DownloadTaskMovieFile.FirstAsync(CancellationToken);
@@ -202,8 +205,8 @@ public class DirectPlexDownloadClientStopAsyncUnitTests : BaseUnitTest<DirectPle
             .Setup(x =>
                 x.OnStatusChangedAsync(
                     It.Is<DownloadTaskKey>(k => k.Id == downloadTask.Id),
-                    DomainDownloadStatus.Paused,
-                    It.IsAny<CancellationToken>()
+                    expected,
+                    CancellationToken.None
                 )
             )
             .Returns(Task.CompletedTask)
@@ -216,8 +219,13 @@ public class DirectPlexDownloadClientStopAsyncUnitTests : BaseUnitTest<DirectPle
         var startTask = sut.Start(downloadTask.ToKey(), CancellationToken);
 
         await entered.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
-        await sut.StopAsync();
-        await startTask;
+        if (serverPaused)
+            await dbContext.PlexServers.ExecuteUpdateAsync(
+                p => p.SetProperty(x => x.IsDownloadsPausedByUser, true),
+                CancellationToken
+            );
+        (await sut.StopAsync()).Errors.ShouldBeEmpty();
+        (await startTask).Errors.ShouldBeEmpty();
 
         // Assert
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
@@ -235,11 +243,12 @@ public class DirectPlexDownloadClientStopAsyncUnitTests : BaseUnitTest<DirectPle
                 x =>
                     x.OnStatusChangedAsync(
                         It.Is<DownloadTaskKey>(k => k.Id == downloadTask.Id),
-                        DomainDownloadStatus.Paused,
-                        It.IsAny<CancellationToken>()
+                        expected,
+                        CancellationToken.None
                     ),
                 Times.Once()
             );
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().VerifyNoOtherCalls();
         Mock.Mock<ICommandExecutor>()
             .Verify(
                 m =>

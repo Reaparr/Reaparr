@@ -65,13 +65,15 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
     [Arguments(0L, null, 999L, true, 7_654L, false)]
     [Arguments(0L, null, 12_000L, true, 5_000L, false)]
     [Arguments(0L, null, 999L, true, null, true)]
+    [Arguments(0L, null, 999L, true, null, false, true)]
     public async Task ShouldReturnSuccessAndPersistActualOutputProgress_WhenProcessExitsZero(
         long speedLimitBytes,
         string? expectedLimitRate,
         long reportedTotalBytes,
         bool confirmed,
         long? previousLength,
-        bool cancelBeforeRunnerReturns
+        bool cancelBeforeRunnerReturns,
+        bool longName = false
     )
     {
         // Arrange
@@ -83,7 +85,14 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         });
 
         var dbContext = IDbContext;
-        var downloadTask = await dbContext.DownloadTaskMovieFile.FirstAsync(CancellationToken);
+        var downloadTask = await dbContext.DownloadTaskMovieFile.AsTracking().SingleAsync(CancellationToken);
+        var title = longName ? new string('a', 240) : "Sample.Release";
+        downloadTask.FileName = title + ".mp4";
+        await dbContext.SaveChangesAsync(CancellationToken);
+        var logicalName = title + ".WEB-DL.1608p.mkv";
+        var physicalName = logicalName.ClampDownloadFileName(downloadTask.DownloadDirectory);
+        (physicalName != logicalName).ShouldBe(longName);
+        var expectedOutput = Path.Combine(downloadTask.DownloadDirectory, physicalName);
         var serverMachineIdentifier = await dbContext.GetPlexServerMachineIdentifierById(downloadTask.PlexServerId);
 
         SetupSpeedLimit(serverMachineIdentifier, speedLimitBytes);
@@ -220,7 +229,7 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
             .Setup(x => x.LastWriteTimeUtc)
             .Returns(previousLength == 7_654L ? DateTime.UnixEpoch.AddMinutes(1) : DateTime.UnixEpoch);
         Mock.Mock<IFileInfoFactory>()
-            .SetupSequence(x => x.New(It.IsAny<string>()))
+            .SetupSequence(x => x.New(expectedOutput))
             .Returns(preRunFileInfo.Object)
             .Returns(completedFileInfo.Object);
 
@@ -262,7 +271,7 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         result.Errors.Count.ShouldBe(0);
         capturedOptions.ShouldNotBeNull();
         capturedOptions.LimitRate.ShouldBe(expectedLimitRate);
-        capturedOptions.Output.ShouldEndWith(".WEB-DL.1608p.mkv");
+        capturedOptions.Output.ShouldBe(expectedOutput);
         var details = await dbContext.DownloadTaskMovieFileLogs.SingleAsync(
             x => x.DownloadTaskFileId == downloadTask.Id && x.Message.StartsWith("DASH stream:"),
             CancellationToken
@@ -274,10 +283,13 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
             confirmed ? "video copy, audio transcoding confirmed." : "video unknown, audio unknown."
         );
         attemptDownloadTask.ShouldNotBeNull();
-        attemptDownloadTask!.FileName.ShouldNotBeNullOrWhiteSpace();
+        attemptDownloadTask!.FileName.ShouldBe(logicalName);
+        var saved = await IDbContext.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        saved.FileName.ShouldBe(logicalName);
+        saved.DownloadFilePath.RemoveReapTempSuffix().ShouldBe(expectedOutput);
         var verified = result.Reasons.OfType<VerifiedDownload>().ShouldHaveSingleItem();
         verified.SizeBytes.ShouldBe(7_654L);
-        verified.FileName.ShouldBe(attemptDownloadTask.FileName);
+        verified.FileName.ShouldBe(physicalName);
         attemptOutputPath.ShouldBe(capturedOptions.Output);
         attemptEffectiveSpeedLimitBytes.ShouldBe(speedLimitBytes);
         finalProgress.ShouldNotBeNull();
@@ -905,6 +917,57 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         (stored.Id, stored.Title, stored.FileName, stored.DataReceived).ShouldBe(
             (task.Id, task.Title, task.FileName, task.DataReceived)
         );
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldLeaveInterruptionStatusToJob_WhenDashIsCancelled(bool duringLookup)
+    {
+        // Arrange
+        await SetupDatabase(12011, config => config.MovieDownloadTasksCount = 1);
+        var file = await IDbContext.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        var key = file.ToKey();
+        var cancellation = ResultExtensions.TaskIsCancelled("DASH");
+        SetupCommandExecutor(duringLookup ? cancellation.ToResult<GetTranscodeUrlResult>() : null);
+        var wrapper = new Mock<IDashMpdCliWrapper>();
+        var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+        using var completed = new Subject<DashDownloadCompletedEventArgs>();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var runner = new TaskCompletionSource<Result>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!duringLookup)
+        {
+            SetupSpeedLimit(await IDbContext.GetPlexServerMachineIdentifierById(key.PlexServerId));
+            dispatcher
+                .Setup(x => x.OnStatusChangedAsync(key, DomainDownloadStatus.Downloading, CancellationToken.None))
+                .Returns(Task.CompletedTask)
+                .Verifiable(Times.Once());
+            wrapper.Setup(x => x.Progress).Returns(Observable.Empty<DashDownloadProgress>());
+            wrapper.Setup(x => x.StandardOutput).Returns(Observable.Empty<string>());
+            wrapper.Setup(x => x.DownloadCompleted).Returns(completed.AsObservable());
+            wrapper
+                .Setup(x => x.StartAsync(It.IsAny<DashMpdCliOptions>()))
+                .Callback(() => entered.TrySetResult())
+                .Returns(runner.Task);
+        }
+        var sut = CreateSut(wrapper);
+
+        // Act
+        var start = sut.Start(key, CancellationToken);
+        if (!duringLookup)
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
+            completed.OnNext(new DashDownloadCompletedEventArgs(true, 1, cancellation));
+            runner.SetResult(Result.Ok());
+        }
+        var result = await start.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
+
+        // Assert
+        result.IsCancelled.ShouldBeTrue();
+        result.Errors.Single().ShouldBeSameAs(cancellation.Errors.Single());
+        wrapper.Verify(x => x.StartAsync(It.IsAny<DashMpdCliOptions>()), duringLookup ? Times.Never() : Times.Once());
+        dispatcher.Verify();
+        dispatcher.VerifyNoOtherCalls();
     }
 
     [Test]

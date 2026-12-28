@@ -202,9 +202,7 @@ public class DownloadJob : IJob
 
                     await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
                         downloadTaskKey,
-                        _appLifetime.ApplicationStopping.IsCancellationRequested
-                            ? DownloadStatus.AutoPaused
-                            : DownloadStatus.Paused,
+                        await GetInterruptionStatusAsync(_dbContext, _appLifetime, downloadTaskKey.PlexServerId),
                         CancellationToken.None
                     );
                 }
@@ -236,7 +234,13 @@ public class DownloadJob : IJob
                     downloadTask.ToKey(),
                     CancellationToken.None
                 );
-                if (persistedStatus != failedStatus)
+                // DASH reports missing, empty or stale output as a client failure, even for an IOException.
+                var dashOutputFailure =
+                    clientType == PlexDownloadClientType.Dash
+                    && persistedStatus == DownloadStatus.DownloadClientError
+                    && failedStatus == DownloadStatus.StorageError
+                    && !startResult.HasError<DownloadDirectoryStorageError>();
+                if (persistedStatus != failedStatus && !dashOutputFailure)
                 {
                     await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
                         downloadTask.ToKey(),
@@ -291,6 +295,15 @@ public class DownloadJob : IJob
                 downloadTaskKey
             );
     }
+
+    internal static async Task<DownloadStatus> GetInterruptionStatusAsync(
+        IReaparrDbContext dbContext,
+        IHostApplicationLifetime lifetime,
+        int serverId
+    ) =>
+        lifetime.ApplicationStopping.IsCancellationRequested || await dbContext.IsDownloadsPausedByUser(serverId)
+            ? DownloadStatus.AutoPaused
+            : DownloadStatus.Paused;
 
     private static bool CanStartDownload(DownloadStatus status) =>
         status

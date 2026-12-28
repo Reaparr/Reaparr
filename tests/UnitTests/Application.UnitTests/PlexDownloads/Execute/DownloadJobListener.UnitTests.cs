@@ -5,9 +5,13 @@ namespace Reaparr.Application.UnitTests;
 public class DownloadJobListenerUnitTests : BaseUnitTest<DownloadJobListener>
 {
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task ShouldCheckDownloadQueue_WhenDownloadFinishesEvenIfMoveCheckThrows(bool moveCheckThrows)
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    public async Task ShouldCheckDownloadQueue_WhenDownloadFinishesEvenIfMoveCheckThrows(
+        bool moveCheckThrows,
+        bool moveCheckFails
+    )
     {
         // Arrange
         await SetupDatabase(39397, config => config.MovieDownloadTasksCount = 1);
@@ -26,7 +30,9 @@ public class DownloadJobListenerUnitTests : BaseUnitTest<DownloadJobListener>
         if (moveCheckThrows)
             moveCheck.ThrowsAsync(new InvalidOperationException("Move queue unavailable")).Verifiable(Times.Once());
         else
-            moveCheck.ReturnsAsync(Result.Ok()).Verifiable(Times.Once());
+            moveCheck
+                .ReturnsAsync(moveCheckFails ? Result.Fail("Move queue rejected") : Result.Ok())
+                .Verifiable(Times.Once());
         Mock.Mock<IEventPublisher>()
             .Setup(x =>
                 x.PublishAsync(
@@ -48,6 +54,47 @@ public class DownloadJobListenerUnitTests : BaseUnitTest<DownloadJobListener>
         Mock.Mock<IEventPublisher>().Verify();
         Mock.Mock<IEventPublisher>().VerifyNoOtherCalls();
         (await IDbContext.GetDownloadStatusAsync(downloadTask.ToKey())).ShouldBe(DownloadStatus.DownloadFinished);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldWakeOnlyDownloadQueue_WhenCompletionLookupFails(bool duringQuery)
+    {
+        await SetupDatabase(39398, config => config.MovieDownloadTasksCount = 1);
+        var key = (await IDbContext.DownloadTaskMovieFile.SingleAsync(CancellationToken)).ToKey();
+        var context = new Mock<IJobExecutionContext>();
+        context.SetupGet(x => x.JobDetail.Key).Returns(DownloadJob.GetJobKey(key.Id));
+        context.SetupGet(x => x.MergedJobDataMap).Returns(new DownloadJobPayload(key).ToJobDataMap());
+        context.SetupGet(x => x.Result).Returns(new BackgroundJobResult(JobStatus.Completed));
+        var factory = new Mock<IReaparrDbContextFactory>();
+        var db = new Mock<IReaparrDbContext>();
+        if (duringQuery)
+        {
+            factory.Setup(x => x.CreateAsync()).ReturnsAsync(db.Object);
+            db.SetupGet(x => x.DownloadTaskMovieFile).Throws(new InvalidOperationException("Query unavailable"));
+        }
+        else
+            factory.Setup(x => x.CreateAsync()).Throws(new InvalidOperationException("Database unavailable"));
+        SetupDependencies(b => b.RegisterInstance(factory.Object).As<IReaparrDbContextFactory>());
+        var publisher = Mock.Mock<IEventPublisher>();
+        publisher
+            .Setup(x =>
+                x.PublishAsync(
+                    It.Is<CheckDownloadQueueEvent>(e => e.PlexServerIds.SequenceEqual(new[] { key.PlexServerId })),
+                    CancellationToken
+                )
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+
+        await Sut.JobWasExecuted(context.Object, null, CancellationToken);
+
+        factory.Verify(x => x.CreateAsync(), Times.Once());
+        db.VerifyGet(x => x.DownloadTaskMovieFile, duringQuery ? Times.Once() : Times.Never());
+        Mock.Mock<IMoveDownloadFileQueue>().VerifyNoOtherCalls();
+        publisher.Verify();
+        publisher.VerifyNoOtherCalls();
     }
 
     [Test]

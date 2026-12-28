@@ -44,26 +44,28 @@ public sealed class DownloadJobListener : IJobListener
             }
 
             var outcome = BackgroundJobTerminalOutcome.From(context, jobException);
-            using var dbContext = await _dbContextFactory.CreateAsync();
-            var status = await dbContext.GetDownloadTaskStatusAsync(payload, cancellationToken);
-
-            if (outcome.Status == JobStatus.Completed && status == DownloadStatus.DownloadFinished)
+            if (outcome.Status == JobStatus.Completed)
             {
-                _log.Here()
-                    .Debug("DownloadTask with id {DownloadTaskId} finished; checking the move queue", payload.Id);
-                var moveQueueResult = await Result.Try(() =>
-                    _moveDownloadFileQueue.CheckMoveDownloadFileJobQueue(cancellationToken)
-                );
-                cancellationToken.ThrowIfCancellationRequested();
+                var moveQueueResult = await Result.Try(async Task<Result> () =>
+                {
+                    using var dbContext = await _dbContextFactory.CreateAsync();
+                    var status = await dbContext.GetDownloadTaskStatusAsync(payload, cancellationToken);
+                    if (status != DownloadStatus.DownloadFinished)
+                        return Result.Ok();
+
+                    _log.Here()
+                        .Debug("DownloadTask with id {DownloadTaskId} finished; checking the move queue", payload.Id);
+                    return await _moveDownloadFileQueue.CheckMoveDownloadFileJobQueue(cancellationToken);
+                });
                 moveQueueResult.LogIfFailed();
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
             _log.Here()
                 .Debug(
-                    "DownloadTask with id {DownloadTaskId} ended with job outcome {JobStatus} and download status {DownloadStatus}; checking the download queue",
+                    "DownloadTask with id {DownloadTaskId} ended with job outcome {JobStatus}; checking the download queue",
                     payload.Id,
-                    outcome.Status,
-                    status
+                    outcome.Status
                 );
             await _eventPublisher.PublishAsync(new CheckDownloadQueueEvent(payload.PlexServerId), cancellationToken);
         }

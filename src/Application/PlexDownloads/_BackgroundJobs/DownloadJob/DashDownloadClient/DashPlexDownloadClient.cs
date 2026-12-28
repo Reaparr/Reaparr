@@ -81,16 +81,7 @@ public class DashPlexDownloadClient : IPlexDownloadClient
         );
 
         if (downloadUrlResult.IsCancelled)
-        {
-            if (cancellationToken.IsCancellationRequested)
-                return downloadUrlResult.ToResult();
-
-            var stoppedResult = await SetDownloadStatusAsync(DownloadStatus.Stopped, downloadUrlResult.ToResult());
-            if (stoppedResult.IsFailed)
-                return stoppedResult.LogIfFailed();
-
             return downloadUrlResult.ToResult();
-        }
 
         if (downloadUrlResult.IsFailed)
         {
@@ -215,24 +206,8 @@ public class DashPlexDownloadClient : IPlexDownloadClient
         }
     }
 
-    public async Task<Result> StopAsync()
-    {
-        var stopResult = await StopRunnerAsync();
-        if (stopResult.IsCancelled)
-            return stopResult;
-
-        if (stopResult.IsFailed)
-            return stopResult.LogIfFailed();
-
-        if (_downloadTaskKey is null)
-            return Result.Ok();
-
-        var stoppedResult = await SetDownloadStatusAsync(DownloadStatus.Stopped);
-        if (stoppedResult.IsFailed)
-            return stoppedResult.LogIfFailed();
-
-        return Result.Ok();
-    }
+    // DownloadJob owns interruption status. Only a destructive Stop resets the file to Stopped.
+    public async Task<Result> StopAsync() => (await StopRunnerAsync()).LogIfFailed();
 
     private async Task<Result> StopRunnerAsync()
     {
@@ -433,13 +408,7 @@ public class DashPlexDownloadClient : IPlexDownloadClient
             return Result.Ok();
 
         if (completed.Cancelled)
-        {
-            var stoppedResult = await SetDownloadStatusAsync(DownloadStatus.Stopped, completed.Result);
-            if (stoppedResult.IsFailed)
-                return stoppedResult.LogError();
-
-            return completed.Result;
-        }
+            return completed.Result.IsCancelled ? completed.Result : ResultExtensions.TaskIsCancelled(nameof(Start));
 
         if (!completed.IsSuccess)
         {

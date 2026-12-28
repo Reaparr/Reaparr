@@ -261,6 +261,46 @@ public class DownloadTaskSchedulerUnitTests : BaseUnitTest<DownloadTaskScheduler
         result.Errors.Count.ShouldBe(interrupted ? 0 : 1);
         scheduler.Verify();
     }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldReturnFailureWithoutPolling_WhenInterruptThrows(bool cancelled)
+    {
+        var key = new DownloadTaskKey
+        {
+            Type = DownloadTaskType.MovieData,
+            Id = Guid.Parse("c287bca5-8771-4673-b423-1d3d4c804574"),
+            PlexServerId = 1,
+            PlexLibraryId = 1,
+        };
+        var jobKey = DownloadJob.GetJobKey(key.Id);
+        Exception failure = cancelled ? new OperationCanceledException() : new SchedulerException("Interrupt failed");
+        var scheduler = Mock.Mock<IScheduler>();
+        scheduler
+            .Setup(x => x.GetSchedulerInstanceId(CancellationToken))
+            .ReturnsAsync(SCHEDULER_INSTANCE_ID)
+            .Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.QueryFireInstances(It.Is<FireInstanceQuery>(q => IsRunningQuery(q, 0)), CancellationToken))
+            .ReturnsAsync(new PagedResult<FireInstance>([CreateFireInstance(key)], false))
+            .Verifiable(Times.Once());
+        scheduler.Setup(x => x.Exists(jobKey, CancellationToken)).ReturnsAsync(false).Verifiable(Times.Once());
+        scheduler.Setup(x => x.Interrupt(jobKey, CancellationToken)).ThrowsAsync(failure).Verifiable(Times.Once());
+
+        var result = await Sut.StopDownloadTaskJob(key, CancellationToken);
+
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBe(cancelled);
+        var exception = result.Errors.Single().ShouldBeOfType<ExceptionalError>().Exception;
+        if (cancelled)
+            exception.ShouldBeOfType<OperationCanceledException>();
+        else
+            exception.ShouldBeSameAs(failure);
+        scheduler.Verify();
+        scheduler.VerifyNoOtherCalls();
+    }
+
     [Test]
     public async Task ShouldReturnCancelledResult_WhenCompletionWaitIsCancelled()
     {
@@ -402,6 +442,7 @@ public class DownloadTaskSchedulerUnitTests : BaseUnitTest<DownloadTaskScheduler
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
+        result.Successes.OfType<DownloadJobAlreadyActive>().ShouldBeEmpty();
         Mock.Mock<IScheduler>().Verify();
         Mock.Mock<IScheduler>().Verify(x => x.Exists(jobKey, CancellationToken), Times.Exactly(3));
     }
@@ -585,7 +626,10 @@ public class DownloadTaskSchedulerUnitTests : BaseUnitTest<DownloadTaskScheduler
         // Assert
         result.IsSuccess.ShouldBe(active);
         if (active)
+        {
             result.Errors.ShouldBeEmpty();
+            result.Successes.ShouldHaveSingleItem().ShouldBeOfType<DownloadJobAlreadyActive>();
+        }
         else if (admittedAtCheck == 4)
             result.Errors.ShouldHaveSingleItem().ShouldBeOfType<ExceptionalError>().Exception.ShouldBeSameAs(conflict);
         else

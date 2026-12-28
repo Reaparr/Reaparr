@@ -1,5 +1,7 @@
 namespace Reaparr.Application;
 
+internal sealed class DownloadJobAlreadyActive() : Success("Download job already active");
+
 public class DownloadTaskScheduler : IDownloadTaskScheduler
 {
     private readonly ILogger _log;
@@ -23,7 +25,7 @@ public class DownloadTaskScheduler : IDownloadTaskScheduler
             if (await _scheduler.IsJobScheduledOrExecuting(jobKey, cancellationToken))
             {
                 _log.Here().Debug("{DownloadJobName} with {JobKey} is already scheduled", nameof(DownloadJob), jobKey);
-                return Result.Ok();
+                return Result.Ok().WithSuccess(new DownloadJobAlreadyActive());
             }
 
             if (existed)
@@ -44,7 +46,7 @@ public class DownloadTaskScheduler : IDownloadTaskScheduler
             {
                 // A competing admission only satisfies this request if it left a live job.
                 if (await _scheduler.IsJobScheduledOrExecuting(jobKey, cancellationToken))
-                    return Result.Ok();
+                    return Result.Ok().WithSuccess(new DownloadJobAlreadyActive());
 
                 return skipped
                     ? Result.Fail("Quartz job {JobKey} exists but is not queued or executing", jobKey).LogWarning()
@@ -69,7 +71,9 @@ public class DownloadTaskScheduler : IDownloadTaskScheduler
         var jobKey = DownloadJob.GetJobKey(downloadTaskKey.Id);
         _log.Here().Information("Stopping DownloadClient for DownloadTaskId {DownloadTaskId}", downloadTaskKey);
 
-        var cancelResult = await _scheduler.CancelJob(jobKey, cancellationToken, waitForCompletion, completeAfterInterrupt);
+        var cancelResult = await Result.Try(() =>
+            _scheduler.CancelJob(jobKey, cancellationToken, waitForCompletion, completeAfterInterrupt)
+        );
         if (cancelResult.IsCancelled)
             return ResultExtensions.TaskIsCancelled(nameof(StopDownloadTaskJob)).LogWarning();
 

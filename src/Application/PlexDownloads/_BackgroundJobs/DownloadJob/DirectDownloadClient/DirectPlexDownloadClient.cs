@@ -727,9 +727,7 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
         if (args.Cancelled)
         {
             await SetDownloadStatusAsync(
-                _appLifetime.ApplicationStopping.IsCancellationRequested
-                    ? Domain.DownloadStatus.AutoPaused
-                    : Domain.DownloadStatus.Paused
+                await DownloadJob.GetInterruptionStatusAsync(_dbContext, _appLifetime, key.PlexServerId)
             );
             return Result.Ok();
         }

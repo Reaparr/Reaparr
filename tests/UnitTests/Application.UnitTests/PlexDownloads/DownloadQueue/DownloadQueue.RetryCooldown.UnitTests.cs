@@ -306,28 +306,33 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
             config.MovieDownloadTasksCount = 3;
         });
 
-        Mock.Mock<IDownloadTaskScheduler>()
-            .Setup(x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()))
-            .ReturnOk();
-        Mock.Mock<IDownloadTaskScheduler>()
-            .Setup(x => x.GetCurrentlyDownloadingKeysByServer(It.IsAny<int>()))
-            .ReturnsAsync([]);
+        var movies = await IDbContext
+            .DownloadTaskMovie.OrderBy(x => x.CreatedAt)
+            .Include(x => x.Children)
+            .ToListAsync(CancellationToken);
+        var expected = movies.Select(x => x.Children.Single().ToKey()).ToArray();
+        var scheduler = Mock.Mock<IDownloadTaskScheduler>();
+        scheduler.Setup(x => x.GetCurrentlyDownloadingKeysByServer(1)).ReturnsAsync([]).Verifiable(Times.Exactly(2));
+        scheduler
+            .Setup(x => x.StartDownloadTaskJob(expected[0], CancellationToken))
+            .ReturnOk()
+            .Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.StartDownloadTaskJob(expected[1], CancellationToken))
+            .ReturnOk()
+            .Verifiable(Times.Once());
 
         // Act
-        var firstPick = await Sut.CheckDownloadQueueServer(1);
-        var secondPick = await Sut.CheckDownloadQueueServer(1);
+        var firstPick = await Sut.CheckDownloadQueueServer(1, CancellationToken);
+        var secondPick = await Sut.CheckDownloadQueueServer(1, CancellationToken);
 
         // Assert
-        firstPick.IsSuccess.ShouldBeTrue();
-        firstPick.Value.ShouldNotBeNull();
-        secondPick.IsSuccess.ShouldBeTrue();
-        secondPick.Value.ShouldNotBeNull();
-        secondPick.Value.Id.ShouldNotBe(firstPick.Value.Id);
-        Mock.Mock<IDownloadTaskScheduler>()
-            .Verify(
-                x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()),
-                Times.Exactly(2)
-            );
+        (firstPick.IsSuccess, firstPick.Errors.Count).ShouldBe((true, 0));
+        firstPick.Value.ShouldNotBeNull().ToKey().ShouldBe(expected[0]);
+        (secondPick.IsSuccess, secondPick.Errors.Count).ShouldBe((true, 0));
+        secondPick.Value.ShouldNotBeNull().ToKey().ShouldBe(expected[1]);
+        scheduler.Verify();
+        scheduler.VerifyNoOtherCalls();
     }
 
     [Test]
@@ -396,6 +401,144 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
         thirdPick.Value.ShouldNotBeNull().Id.ShouldBe(queuedTask.Id);
         started.ShouldBe([firstErrorTask.ToKey(), secondErrorTask.ToKey(), queuedTask.ToKey()]);
         scheduler.Verify();
+    }
+
+    [Test]
+    [Arguments(false, DownloadStatus.Queued)]
+    [Arguments(true, DownloadStatus.Queued)]
+    [Arguments(false, DownloadStatus.AutoPaused)]
+    public async Task ShouldKeepOriginalRetryDeadline_WhenAnotherAdmissionFails(
+        bool cancelled,
+        DownloadStatus competing
+    )
+    {
+        await SetupDatabase(58130, config => config.MovieDownloadTasksCount = 2);
+        var db = IDbContext;
+        var files = await db.DownloadTaskMovieFile.OrderBy(x => x.Id).ToArrayAsync(CancellationToken);
+        var retry = files[0].ToKey();
+        var other = files[1].ToKey();
+        other.PlexServerId.ShouldBe(retry.PlexServerId);
+        await db.SetDownloadStatus(other, DownloadStatus.Paused);
+        var failure = cancelled ? ResultExtensions.TaskIsCancelled("Admission") : Result.Fail("Admission failed");
+        var attempts = new ConcurrentQueue<DownloadTaskKey>();
+        var resumed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = Mock.Mock<IDownloadTaskScheduler>();
+        scheduler.Setup(x => x.GetCurrentlyDownloadingKeysByServer(retry.PlexServerId)).ReturnsAsync([]);
+        scheduler
+            .Setup(x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(
+                (DownloadTaskKey key, CancellationToken _) =>
+                {
+                    attempts.Enqueue(key);
+                    if (attempts.Count == 3)
+                        resumed.TrySetResult();
+                    return key == other ? failure : Result.Ok();
+                }
+            );
+        var queue = Sut;
+        var first = await queue.CheckDownloadQueueServer(retry.PlexServerId, CancellationToken);
+        first.Value.ShouldNotBeNull().ToKey().ShouldBe(retry);
+        await db.SetDownloadStatus(retry, DownloadStatus.ServerUnreachable);
+        var deferred = await queue.CheckDownloadQueueServer(retry.PlexServerId, CancellationToken);
+        deferred.IsSuccess.ShouldBeTrue();
+        deferred.Value.ShouldBeNull();
+        _clock.Advance(TimeSpan.FromSeconds(20));
+        await db.SetDownloadStatus(other, competing);
+
+        var rejected = await queue.CheckDownloadQueueServer(retry.PlexServerId, CancellationToken);
+
+        rejected.IsFailed.ShouldBeTrue();
+        rejected.IsCancelled.ShouldBe(cancelled);
+        rejected.Errors.Single().ShouldBeSameAs(failure.Errors.Single());
+        attempts.ToArray().ShouldBe([retry, other]);
+        using var worker = new CancellationTokenSource();
+        queue.Setup(worker.Token);
+        try
+        {
+            var timer = await _clock.NextTimerAsync();
+            timer.DueTime.ShouldBe(TimeSpan.FromSeconds(40));
+            _clock.Advance(TimeSpan.FromSeconds(40));
+            timer.Fire();
+            await resumed.Task.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
+        }
+        finally
+        {
+            await StopQueueAsync(queue, worker);
+        }
+        attempts.ToArray().ShouldBe([retry, other, competing == DownloadStatus.AutoPaused ? other : retry]);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldWakeLaterSibling_WhenEarlierRetryAdmissionIsRejected(bool cancelled)
+    {
+        await SetupDatabase(58131, config => config.MovieDownloadTasksCount = 2);
+        using var db = IDbContext;
+        var files = await db.DownloadTaskMovieFile.OrderBy(x => x.Id).ToArrayAsync(CancellationToken);
+        var first = files[0].ToKey();
+        var later = files[1].ToKey();
+        var serverId = first.PlexServerId;
+        later.PlexServerId.ShouldBe(serverId);
+        (await db.SetDownloadStatus(later, DownloadStatus.Paused, DownloadStatus.Queued)).ShouldBe(1);
+        var rejection = cancelled ? ResultExtensions.TaskIsCancelled("Admission") : Result.Fail("Admission failed");
+        using var worker = new CancellationTokenSource();
+        var token = worker.Token;
+        var attempts = new ConcurrentQueue<DownloadTaskKey>();
+        var resumed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = Mock.Mock<IDownloadTaskScheduler>();
+        scheduler
+            .Setup(x => x.GetCurrentlyDownloadingKeysByServer(serverId))
+            .ReturnsAsync([])
+            .Verifiable(Times.Exactly(5));
+        scheduler
+            .Setup(x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), token))
+            .ReturnsAsync(
+                (DownloadTaskKey key, CancellationToken _) =>
+                {
+                    attempts.Enqueue(key);
+                    if (attempts.Count == 4)
+                        resumed.TrySetResult();
+                    return attempts.Count == 3 ? rejection : Result.Ok();
+                }
+            )
+            .Verifiable(Times.Exactly(4));
+        var queue = Sut;
+        (await queue.CheckDownloadQueueServer(serverId, token)).Value.ShouldNotBeNull().ToKey().ShouldBe(first);
+        (await db.SetDownloadStatus(first, DownloadStatus.ServerUnreachable, DownloadStatus.Queued)).ShouldBe(1);
+        _clock.Advance(TimeSpan.FromSeconds(20));
+        (await db.SetDownloadStatus(later, DownloadStatus.Queued, DownloadStatus.Paused)).ShouldBe(1);
+        (await queue.CheckDownloadQueueServer(serverId, token)).Value.ShouldNotBeNull().ToKey().ShouldBe(later);
+        (await db.SetDownloadStatus(later, DownloadStatus.StorageError, DownloadStatus.Queued)).ShouldBe(1);
+        var deferred = await queue.CheckDownloadQueueServer(serverId, token);
+        deferred.IsSuccess.ShouldBeTrue();
+        deferred.Value.ShouldBeNull();
+
+        queue.Setup(token);
+        try
+        {
+            var firstTimer = await _clock.NextTimerAsync();
+            firstTimer.DueTime.ShouldBe(TimeSpan.FromSeconds(40));
+            _clock.Advance(firstTimer.DueTime);
+            firstTimer.Fire();
+            var laterTimer = await _clock.NextTimerAsync();
+            attempts.ToArray().ShouldBe([first, later, first]);
+            laterTimer.DueTime.ShouldBe(TimeSpan.FromSeconds(20));
+            (await db.SetDownloadStatus(first, DownloadStatus.Stopped, DownloadStatus.ServerUnreachable)).ShouldBe(1);
+            _clock.Advance(laterTimer.DueTime);
+            laterTimer.Fire();
+            await resumed.Task.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
+        }
+        finally
+        {
+            await StopQueueAsync(queue, worker);
+        }
+
+        attempts.ToArray().ShouldBe([first, later, first, later]);
+        (await db.GetDownloadStatusAsync(first)).ShouldBe(DownloadStatus.Stopped);
+        (await db.GetDownloadStatusAsync(later)).ShouldBe(DownloadStatus.StorageError);
+        scheduler.Verify();
+        scheduler.VerifyNoOtherCalls();
     }
 
     [Test]
