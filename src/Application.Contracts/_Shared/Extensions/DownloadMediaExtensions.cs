@@ -72,7 +72,21 @@ public static class DownloadMediaExtensions
         )
         {
             var ids = group.SelectMany(x => x.MediaIds).Distinct();
-            var merged = group.First() with { Qualities = group.SelectMany(x => x.Qualities).ToList() };
+            // A selector belongs to the DTO that selected its media, not every sibling in the library.
+            var qualities = new List<PlexMediaQualityDTO>();
+            foreach (var selection in group)
+            {
+                if (selection.Qualities.Count == 0)
+                    continue;
+                var selectedIds =
+                    selection.Qualities.Count > 1 && selection.MediaIds.Count > 1
+                        ? selection.MediaIds.ToHashSet()
+                        : null;
+                foreach (var quality in selection.Qualities)
+                    if (selectedIds?.Contains(quality.MediaId) ?? selection.MediaIds.Contains(quality.MediaId))
+                        qualities.Add(quality);
+            }
+            var merged = group.First() with { Qualities = qualities };
             if (
                 !musicOnly
                 && group.Key.Type

@@ -265,13 +265,16 @@ public class GetPhotoDownloadPreviewCommandUnitTests : BaseCommandUnitTest<GetPh
     }
 
     [Test]
-    public async Task ShouldRejectMissingOrForeignDirectFileIds_BeforeBuildingPreview()
+    [Arguments(false, false)]
+    [Arguments(false, true)]
+    [Arguments(true, false)]
+    public async Task ShouldRejectMissingOrForeignDirectFileIds_BeforeBuildingPreview(bool missing, bool sameServer)
     {
         // Arrange
         await SetupDatabase(62408, config =>
         {
-            config.PlexServerCount = 2;
-            config.PlexPhotoLibraryCount = 1;
+            config.PlexServerCount = sameServer ? 1 : 2;
+            config.PlexPhotoLibraryCount = sameServer ? 2 : 1;
             config.PhotoCount = 1;
         });
         var dbContext = IDbContext;
@@ -279,6 +282,8 @@ public class GetPhotoDownloadPreviewCommandUnitTests : BaseCommandUnitTest<GetPh
         files.Count.ShouldBe(2);
         var target = files[0];
         var foreign = files[1];
+        (target.PlexServerId == foreign.PlexServerId).ShouldBe(sameServer);
+        target.PlexLibraryId.ShouldNotBe(foreign.PlexLibraryId);
         var query = new GetPhotoDownloadPreviewCommand(
             new DownloadPreviewRequest
             {
@@ -287,7 +292,7 @@ public class GetPhotoDownloadPreviewCommandUnitTests : BaseCommandUnitTest<GetPh
                     CreatePhotoSelection(
                         PhotoItemKind.Asset,
                         (target.PlexServerId, target.PlexLibraryId),
-                        [target.Id, foreign.Id, int.MaxValue]
+                        [target.Id, missing ? int.MaxValue : foreign.Id]
                     ),
                 ],
             }
@@ -299,10 +304,16 @@ public class GetPhotoDownloadPreviewCommandUnitTests : BaseCommandUnitTest<GetPh
         // Assert
         result.IsFailed.ShouldBeTrue();
         result.Errors.Count.ShouldBe(1);
+        result.ToResult().Has400BadRequestError().ShouldBeTrue();
         result.ValueOrDefault.ShouldBeNull();
-        (await dbContext.DownloadTaskPhotoFolders.CountAsync(CancellationToken)).ShouldBe(0);
-        (await dbContext.DownloadTaskPhotoImageFiles.CountAsync(CancellationToken)).ShouldBe(0);
-        (await dbContext.DownloadTaskPhotoImageFileLogs.CountAsync(CancellationToken)).ShouldBe(0);
+        using var after = IDbContext;
+        var remaining = await after.PlexPhotoMediaData.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        remaining
+            .Select(x => (x.Id, x.PlexServerId, x.PlexLibraryId, x.OriginalFilename, x.Size))
+            .ShouldBe(files.Select(x => (x.Id, x.PlexServerId, x.PlexLibraryId, x.OriginalFilename, x.Size)));
+        (await after.DownloadTaskPhotoFolders.CountAsync(CancellationToken)).ShouldBe(0);
+        (await after.DownloadTaskPhotoImageFiles.CountAsync(CancellationToken)).ShouldBe(0);
+        (await after.DownloadTaskPhotoImageFileLogs.CountAsync(CancellationToken)).ShouldBe(0);
     }
 
     [Test]

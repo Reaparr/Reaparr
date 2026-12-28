@@ -933,18 +933,21 @@ public class CreateDownloadTasksCommandHandlerUnitTests : BaseCommandUnitTest<Cr
     }
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task ShouldPreviewAndQueueOnlyLocalEpisodeVersions_WhenAnotherLibraryCarriesAConflictingSelector(
-        bool automatic
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    [Arguments(true, true)]
+    public async Task ShouldPreviewAndQueueOnlyLocalEpisodeVersions_WhenAnotherSelectionCarriesAConflictingSelector(
+        bool automatic,
+        bool sameLibrary
     )
     {
         // Arrange
         var seed = await SetupDatabase(62519, config =>
         {
             config.PlexServerCount = 1;
-            config.PlexTvShowLibraryCount = 2;
-            config.TvShowCount = 1;
+            config.PlexTvShowLibraryCount = sameLibrary ? 1 : 2;
+            config.TvShowCount = sameLibrary ? 2 : 1;
             config.TvShowSeasonCount = 1;
             config.TvShowEpisodeCount = 1;
         });
@@ -957,7 +960,8 @@ public class CreateDownloadTasksCommandHandlerUnitTests : BaseCommandUnitTest<Cr
         episodes.Count.ShouldBe(2);
         var control = episodes[0];
         var target = episodes[1];
-        target.PlexLibraryId.ShouldNotBe(control.PlexLibraryId);
+        (target.PlexLibraryId == control.PlexLibraryId).ShouldBe(sameLibrary);
+        target.TvShowId.ShouldNotBe(control.TvShowId);
         var controlPart = control.MediaDataList.Single();
         var original = target.MediaDataList.Single();
         db.Entry(original).CurrentValues.SetValues(new { VideoQuality = VideoQuality.HD, Size = 1000L });
@@ -1030,6 +1034,12 @@ public class CreateDownloadTasksCommandHandlerUnitTests : BaseCommandUnitTest<Cr
         // Assert
         preview.IsSuccess.ShouldBeTrue();
         preview.Errors.ShouldBeEmpty();
+        var replay = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(
+            new CreateDownloadTasksCommand(selections)
+        );
+        replay.IsSuccess.ShouldBeTrue();
+        replay.Errors.ShouldBeEmpty();
+        replay.Value.Total.ShouldBe(0);
         var shown = preview.Value.OrderBy(x => x.Id).ToList();
         shown
             .Select(x => (x.Id, x.Size, x.Children.Single().Children.Single().Qualities.Single().DataId))
@@ -1049,13 +1059,15 @@ public class CreateDownloadTasksCommandHandlerUnitTests : BaseCommandUnitTest<Cr
             .OrderBy(x => x.PlexLibraryId)
             .ToListAsync(CancellationToken);
         created.Value.RootTaskIds.Order().ShouldBe(roots.Select(x => x.Id).Order());
+        replay.Value.RootTaskIds.Order().ShouldBe(roots.Select(x => x.Id).Order());
         var files = roots.Select(x => x.Children.Single().Children.Single().Children.Single()).ToList();
         files
             .Select(x => (x.PlexLibraryId, x.PlexApiRatingKey, x.PlexApiMediaId, x.PlexApiPartId, x.DataTotal))
             .ShouldBe(
                 new[] { controlPart, expected }.Select(x =>
                     (x.PlexLibraryId, x.PlexApiRatingKey, x.PlexApiMediaId, x.PlexApiPartId, x.Size)
-                )
+                ),
+                ignoreOrder: true
             );
         var logs = await after.DownloadTaskTvShowEpisodeFileLogs.ToListAsync(CancellationToken);
         logs.Select(x => (x.DownloadTaskFileId, x.Status))
@@ -1688,17 +1700,21 @@ public class CreateDownloadTasksCommandHandlerUnitTests : BaseCommandUnitTest<Cr
     [Arguments(PlexMediaType.MusicArtist, PlexMediaType.MusicTrack, true)]
     [Arguments(PlexMediaType.MusicAlbum, PlexMediaType.MusicTrack, false)]
     [Arguments(PlexMediaType.MusicAlbum, PlexMediaType.MusicTrack, true)]
+    [Arguments(PlexMediaType.MusicArtist, PlexMediaType.MusicAlbum, false, true)]
+    [Arguments(PlexMediaType.MusicArtist, PlexMediaType.MusicTrack, false, true)]
+    [Arguments(PlexMediaType.MusicAlbum, PlexMediaType.MusicTrack, false, true)]
     public async Task ShouldRejectInvalidMusicChildrenBeforeCreatingTheirParent(
         PlexMediaType parentType,
         PlexMediaType childType,
-        bool vanished
+        bool vanished,
+        bool pendingDeletion = false
     )
     {
         // Arrange
         await SetupDatabase(62642, config =>
         {
-            config.PlexServerCount = 1;
-            config.PlexMusicLibraryCount = 2;
+            config.PlexServerCount = pendingDeletion ? 2 : 1;
+            config.PlexMusicLibraryCount = pendingDeletion ? 1 : 2;
             config.MusicArtistCount = 1;
             config.MusicAlbumCount = 1;
             config.MusicTrackCount = 1;
@@ -1726,13 +1742,27 @@ public class CreateDownloadTasksCommandHandlerUnitTests : BaseCommandUnitTest<Cr
         };
         var localId = childType == PlexMediaType.MusicAlbum ? album.Id : album.Tracks.Single().Id;
         var foreignId = childType == PlexMediaType.MusicAlbum ? other.Id : other.Tracks.Single().Id;
+        if (pendingDeletion)
+        {
+            other.PlexServerId.ShouldNotBe(album.PlexServerId);
+            var server = await db
+                .PlexServers.AsTracking()
+                .SingleAsync(x => x.Id == other.PlexServerId, CancellationToken);
+            server.DeletionState = PlexServerDeletionState.Pending;
+            await db.SaveChangesAsync(CancellationToken);
+            (await db.PlexLibraries.AnyAsync(x => x.Id == other.PlexLibraryId, CancellationToken)).ShouldBeFalse();
+            (await db.PlexMusicAlbums.AnyAsync(x => x.Id == other.Id, CancellationToken)).ShouldBeTrue();
+            (await db.PlexMusicTracks.AnyAsync(x => x.PlexAlbumId == other.Id, CancellationToken)).ShouldBeTrue();
+        }
         List<DownloadMediaDTO> selections =
         [
             parent,
             parent with
             {
                 Type = childType,
-                MediaIds = [localId, vanished ? int.MaxValue : foreignId],
+                PlexServerId = pendingDeletion ? other.PlexServerId : album.PlexServerId,
+                PlexLibraryId = pendingDeletion ? other.PlexLibraryId : album.PlexLibraryId,
+                MediaIds = pendingDeletion ? [foreignId] : [localId, vanished ? int.MaxValue : foreignId],
             },
         ];
         UseRealGenerators();
@@ -2777,6 +2807,135 @@ public class CreateDownloadTasksCommandHandlerUnitTests : BaseCommandUnitTest<Cr
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldCompleteOneQueuedVersion_WhenShowAndSeasonOverlap(bool includeSeason)
+    {
+        // Arrange
+        var seed = await SetupDatabase(62834, config =>
+        {
+            config.TvShowCount = 1;
+            config.TvShowSeasonCount = 1;
+            config.TvShowEpisodeCount = 1;
+        });
+        using var db = IDbContext;
+        var episode = await db
+            .PlexTvShowEpisodes.AsTracking()
+            .Include(x => x.MediaDataList)
+            .SingleAsync(CancellationToken);
+        var original = episode.MediaDataList.Single();
+        PlexTvShowEpisodeMediaData[] parts = [original, .. FakeData.GetPlexTvShowEpisodeMediaData(seed).Generate(3)];
+        for (var index = 0; index < parts.Length; index++)
+        {
+            db.Entry(parts[index])
+                .CurrentValues.SetValues(
+                    new
+                    {
+                        PlexTvShowEpisodeId = episode.Id,
+                        episode.PlexServerId,
+                        episode.PlexLibraryId,
+                        episode.PlexApiRatingKey,
+                        PlexApiMediaId = 101L + index % 2,
+                        PlexApiPartId = 1L + index,
+                        VideoQuality = index % 2 == 0 ? VideoQuality.HD : VideoQuality.UHD_4K,
+                        OriginalFilename = $"episode-{index}.mkv",
+                        Size = 1000L + index,
+                    }
+                );
+        }
+        db.PlexTvShowEpisodeData.Add(parts[1]);
+        await db.SaveChangesAsync(CancellationToken);
+        var direct = new DownloadMediaDTO
+        {
+            Type = PlexMediaType.Episode,
+            SelectionKind = null,
+            PlexServerId = episode.PlexServerId,
+            PlexLibraryId = episode.PlexLibraryId,
+            MediaIds = [episode.Id],
+            Qualities = [],
+        };
+        UseTvGenerators();
+        foreach (var part in parts.Take(2))
+        {
+            var queued = await Mock.Mock<ICommandExecutor>()
+                .Object.Send(
+                    new GenerateDownloadTaskTvShowEpisodesCommand([
+                        direct with
+                        {
+                            Qualities = [part.ToPlexMediaQuality()],
+                        },
+                    ]),
+                    CancellationToken
+                );
+            queued.IsSuccess.ShouldBeTrue();
+            queued.Errors.ShouldBeEmpty();
+            queued.Value.Episodes.ShouldBe(1);
+        }
+        var before = await db.DownloadTaskTvShowEpisodeFileLogs.ToListAsync(CancellationToken);
+        before.Count.ShouldBe(2);
+        var rootId = before.Select(x => x.DownloadTaskTvShowId).Distinct().Single();
+        var episodeId = before.Select(x => x.DownloadTaskTvShowEpisodeId).Distinct().Single();
+        db.PlexTvShowEpisodeData.AddRange(parts[2], parts[3]);
+        await db.SaveChangesAsync(CancellationToken);
+        parts[2].Id.ShouldBeLessThan(parts[3].Id);
+        List<DownloadMediaDTO> selections =
+        [
+            direct with
+            {
+                Type = PlexMediaType.TvShow,
+                MediaIds = [episode.TvShowId],
+            },
+        ];
+        if (includeSeason)
+            selections.Add(
+                direct with
+                {
+                    Type = PlexMediaType.Season,
+                    MediaIds = [episode.TvShowSeasonId],
+                    KeepCompletedInDownloadFolder = true,
+                }
+            );
+        ExpectSingleAdmission(episode.PlexServerId);
+
+        // Act
+        var preview = await Mock.Create<GetTvShowDownloadPreviewCommandHandler>()
+            .ExecuteAsync(new GetTvShowDownloadPreviewCommand(selections), CancellationToken);
+        var created = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(
+            new CreateDownloadTasksCommand(selections)
+        );
+
+        // Assert
+        preview.IsSuccess.ShouldBeTrue();
+        preview.Errors.ShouldBeEmpty();
+        var leaf = preview.Value.Single().Children.Single().Children.Single();
+        leaf.Qualities.Select(x => x.DataId).ShouldBe([parts[0].Id, parts[2].Id]);
+        leaf.Size.ShouldBe(parts[0].Size + parts[2].Size);
+        created.IsSuccess.ShouldBeTrue();
+        created.Errors.ShouldBeEmpty();
+        (created.Value.TvShows, created.Value.Seasons, created.Value.Episodes, created.Value.Total).ShouldBe(
+            (0, 0, 1, 1)
+        );
+        created.Value.RootTaskIds.ShouldBe([rootId]);
+        using var after = IDbContext;
+        var files = await after
+            .DownloadTaskTvShowEpisodeFile.OrderBy(x => x.PlexApiPartId)
+            .ToListAsync(CancellationToken);
+        files
+            .Select(x => (x.ParentId, x.PlexApiMediaId, x.PlexApiPartId, x.DataTotal))
+            .ShouldBe(parts.Take(3).Select(x => (episodeId, x.PlexApiMediaId, x.PlexApiPartId, x.Size)));
+        files.Select(x => x.DirectoryMeta.KeepCompletedInDownloadFolder).ShouldBe([false, false, includeSeason]);
+        var logs = await after.DownloadTaskTvShowEpisodeFileLogs.ToListAsync(CancellationToken);
+        logs.Select(x => (x.DownloadTaskFileId, x.DownloadTaskTvShowId, x.DownloadTaskTvShowEpisodeId, x.Status))
+            .ShouldBe(files.Select(x => (x.Id, rootId, episodeId, DownloadStatus.Queued)), ignoreOrder: true);
+        foreach (var log in before)
+            logs.Single(x => x.Id == log.Id).DownloadTaskFileId.ShouldBe(log.DownloadTaskFileId);
+        Mock.Mock<IEventPublisher>().Verify();
+        Mock.Mock<IEventPublisher>().VerifyNoOtherCalls();
+        Mock.Mock<INotificationHubService>().Verify();
+        Mock.Mock<INotificationHubService>().VerifyNoOtherCalls();
+    }
+
+    [Test]
     [Arguments(PlexMediaType.TvShow)]
     [Arguments(PlexMediaType.Season)]
     public async Task ShouldCompleteTheQueuedEpisodeVersion_WhenParentIsSelectedAfterCatalogRefresh(PlexMediaType type)
@@ -2837,10 +2996,24 @@ public class CreateDownloadTasksCommandHandlerUnitTests : BaseCommandUnitTest<Cr
         ExpectSingleAdmission(episode.PlexServerId);
 
         // Act
+        var preview = await Mock.Create<GetTvShowDownloadPreviewCommandHandler>()
+            .ExecuteAsync(new GetTvShowDownloadPreviewCommand([parent]), CancellationToken);
+        (await db.DownloadTaskTvShowEpisodeFile.SingleAsync(CancellationToken)).Id.ShouldBe(before.DownloadTaskFileId);
+        (await db.DownloadTaskTvShowEpisodeFileLogs.SingleAsync(CancellationToken)).Id.ShouldBe(before.Id);
         var created = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(command);
         var replay = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(command);
 
         // Assert
+        preview.IsSuccess.ShouldBeTrue();
+        preview.Errors.ShouldBeEmpty();
+        var showPreview = preview.Value.Single();
+        var seasonPreview = showPreview.Children.Single();
+        var episodePreview = seasonPreview.Children.Single();
+        var expectedSize = original.Size + added[0].Size;
+        (showPreview.Size, seasonPreview.Size, episodePreview.Size).ShouldBe(
+            (expectedSize, expectedSize, expectedSize)
+        );
+        episodePreview.Qualities.Select(x => x.DataId).ShouldBe([original.Id, added[0].Id]);
         created.IsSuccess.ShouldBeTrue();
         created.Errors.ShouldBeEmpty();
         (created.Value.Total, created.Value.Episodes).ShouldBe((1, 1));

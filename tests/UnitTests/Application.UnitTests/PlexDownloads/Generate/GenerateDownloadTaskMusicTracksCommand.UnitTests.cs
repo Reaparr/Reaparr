@@ -448,9 +448,13 @@ public class GenerateDownloadTaskMusicTracksCommandUnitTests
                 KeepCompletedInDownloadFolder = true,
             },
         };
+        // The first selection does not own the sibling's selector.
+        selections[0].Qualities.Add(selections[2].Qualities.Single());
         var request = new CreateDownloadTasksRequest(selections, customDestinationFolderPath: "/direct");
 
         // Act
+        var preview = await Mock.Create<GetMusicDownloadPreviewCommandHandler>()
+            .ExecuteAsync(new GetMusicDownloadPreviewCommand(selections), CancellationToken);
         var first = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(
             new GenerateDownloadTaskMusicTracksCommand(request)
         );
@@ -462,6 +466,15 @@ public class GenerateDownloadTaskMusicTracksCommandUnitTests
         first.IsSuccess.ShouldBeTrue();
         first.Errors.Count.ShouldBe(0);
         first.Value.MusicTracks.ShouldBe(2);
+        preview.IsSuccess.ShouldBeTrue();
+        preview.Errors.ShouldBeEmpty();
+        var expected = new[] { target.MediaDataList.Single(), siblingAlternate };
+        preview
+            .Value.Single()
+            .Children.Single()
+            .Children.OrderBy(x => x.Id)
+            .Select(x => (x.Id, x.Qualities.Single().DataId, x.Size))
+            .ShouldBe(expected.Select(x => (x.PlexTrackId, x.Id, x.Size)));
         var rootId = await dbContext.DownloadTaskMusicArtists.Select(x => x.Id).SingleAsync(CancellationToken);
         first.Value.RootTaskIds.ShouldBe([rootId]);
         repeated.IsSuccess.ShouldBeTrue();
@@ -498,7 +511,12 @@ public class GenerateDownloadTaskMusicTracksCommandUnitTests
                     .ThenBy(x => x.Item3)
             );
         files.Count.ShouldBe(2);
-        (await dbContext.DownloadTaskTrackFileLogs.CountAsync(CancellationToken)).ShouldBe(2);
+        files
+            .Select(x => (x.FileLocationUrl, x.DataTotal))
+            .ShouldBe(expected.Select(x => (x.Key, x.Size)), ignoreOrder: true);
+        var logs = await dbContext.DownloadTaskTrackFileLogs.ToListAsync(CancellationToken);
+        logs.Select(x => (x.DownloadTaskFileId, x.DownloadTaskTrackId, x.DownloadTaskArtistId, x.Status))
+            .ShouldBe(files.Select(x => (x.Id, x.ParentId, rootId, DownloadStatus.Queued)), ignoreOrder: true);
     }
 
     [Test]
