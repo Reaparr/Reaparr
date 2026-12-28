@@ -561,6 +561,7 @@
             "fallback-warning-masked": "Der Serverstandort ist maskiert. Falls die Erkennung fehlschlägt, gilt die Reaparr-Zeit: {timezone}."
         },
         "server-download-status": {
+            "pause-failed": "Es konnte nicht bestätigt werden, dass die Downloads auf {serverName} pausiert wurden. Prüfe vor einem erneuten Versuch die Warteschlange.",
             "resume-failed": "Es konnte nicht bestätigt werden, dass die Downloads auf {serverName} fortgesetzt wurden. Prüfe vor einem erneuten Versuch die Warteschlange.",
             "pause": "Pause",
             "resume": "Fortsetzen",

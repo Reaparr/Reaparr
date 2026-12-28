@@ -561,6 +561,7 @@
             "fallback-warning-masked": "Lokalizacja serwera jest ukryta. Jeśli wykrywanie się nie powiedzie, obowiązuje czas Reaparr: {timezone}."
         },
         "server-download-status": {
+            "pause-failed": "Nie można potwierdzić wstrzymania pobierania na serwerze {serverName}. Sprawdź kolejkę przed ponowną próbą.",
             "resume-failed": "Nie można potwierdzić wznowienia pobierania na serwerze {serverName}. Sprawdź kolejkę przed ponowną próbą.",
             "pause": "Pauza",
             "resume": "Wznów",

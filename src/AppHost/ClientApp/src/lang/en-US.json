@@ -565,6 +565,7 @@
 			"fallback-warning-masked": "Server location is masked. If detection fails, this schedule uses Reaparr time: {timezone}."
 		},
 		"server-download-status": {
+			"pause-failed": "Could not confirm that downloads paused on {serverName}. Check the queue before retrying.",
 			"resume-failed": "Could not confirm that downloads resumed on {serverName}. Check the queue before retrying.",
 			"pause": "Pause",
 			"resume": "Resume",

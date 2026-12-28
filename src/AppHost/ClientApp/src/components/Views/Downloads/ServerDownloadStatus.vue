@@ -101,9 +101,11 @@ function changeStatus(): void {
 	set(changing, true);
 	const resuming = props.isDownloadsPausedByUser;
 	const reportFailure = () => {
-		if (resuming) {
-			showErrorNotification(t('components.server-download-status.resume-failed', { serverName: serverStore.getServerName(props.plexServerId) }), 5000);
-		}
+		const params = { serverName: serverStore.getServerName(props.plexServerId) };
+		const message = resuming
+			? t('components.server-download-status.resume-failed', params)
+			: t('components.server-download-status.pause-failed', params);
+		showErrorNotification(message, 5000);
 	};
 	useSubscription(
 		serverStore
