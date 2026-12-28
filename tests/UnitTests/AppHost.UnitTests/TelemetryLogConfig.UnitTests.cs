@@ -441,7 +441,6 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
                 options.Filter = context => context.Request.Host.Value != ingestionAuthority
             );
             await using var app = builder.Build();
-            logConfig.AttachTelemetry(app.Services.GetRequiredService<ITelemetry>());
             var applicationTelemetry = app.Services.GetRequiredService<ITelemetry>();
             logConfig.AttachTelemetry(applicationTelemetry);
             using var identityCapture = TestCorrelator.CreateContext();
@@ -722,10 +721,11 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
             return Task.CompletedTask;
         });
         await receiver.StartAsync();
-        var build = new Mock<IAppBuildInfo>();
-        build.SetupGet(x => x.HasValidTelemetry).Returns(configured);
-        build.SetupGet(x => x.TelemetryHost).Returns(configured ? receiver.Urls.Single() : string.Empty);
-        build.SetupGet(x => x.TelemetryProjectToken).Returns(configured ? PROJECT_TOKEN : string.Empty);
+        var build = new MockAppBuildInfo
+        {
+            TelemetryHost = configured ? receiver.Urls.Single() : string.Empty,
+            TelemetryProjectToken = configured ? PROJECT_TOKEN : string.Empty,
+        };
         SetAppRuntimeInfo(runtime =>
         {
             runtime.SEQ_Url = string.Empty;
@@ -738,7 +738,7 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
         paths.SetupGet(x => x.LogsDirectory).Returns(directory.FullName);
         var buffer = new LogBufferService();
         var settings = new UserSettings { GeneralSettings = { ShareUsageAndErrorReports = !optedOut } };
-        var logConfig = new SignalRLogConfig(runtime, paths.Object, buffer, build.Object);
+        var logConfig = new SignalRLogConfig(runtime, paths.Object, buffer, build);
         var logger = logConfig.GetLogger(LogEventLevel.Information);
         try
         {
@@ -753,14 +753,14 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
                     ["PostHog:Disabled"] = bool.FalseString,
                 }
             );
-            builder.Services.AddSingleton(build.Object);
+            builder.Services.AddSingleton<IAppBuildInfo>(build);
             builder.Services.AddSingleton(runtime);
             builder.Services.AddScoped(_ => user.Object);
             builder.Services.AddSingleton(_ => new ActivitySource(TelemetryProtocol.ActivitySourceName));
             builder.Services.AddSingleton<IUserSettings>(settings);
             builder.Services.AddSingleton<ITelemetry, Telemetry>();
             builder.Services.AddSingleton<Serilog.ILogger>(logger);
-            builder.Services.ConfigureTelemetry(build.Object, runtime);
+            builder.Services.ConfigureTelemetry(build, runtime);
             await using var postHogContainer = BuildPostHogContainer(builder.Services);
             builder.Services.AddSingleton(postHogContainer.Resolve<IPostHogClient>());
             await using var app = builder.Build();
@@ -818,6 +818,55 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
         {
             await logger.DisposeAsync();
         }
+    }
+
+    [Test]
+    public async Task ShouldExportOnlyLogsWrittenWhileTelemetryIsEnabled()
+    {
+        // Arrange
+        var logs = new ConcurrentQueue<string>();
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        await using var receiver = builder.Build();
+        receiver.MapPost(TelemetryProtocol.LogsPath, async context =>
+        {
+            using var body = new MemoryStream();
+            await context.Request.Body.CopyToAsync(body, context.RequestAborted);
+            logs.Enqueue(Encoding.UTF8.GetString(body.GetBuffer(), 0, (int)body.Length));
+            context.Response.ContentType = "application/x-protobuf";
+        });
+        await receiver.StartAsync(CancellationToken);
+        var build = new MockAppBuildInfo { TelemetryHost = receiver.Urls.Single(), TelemetryProjectToken = PROJECT_TOKEN };
+        var runtime = new MockAppRuntimeInfo { SEQ_Url = string.Empty };
+        var paths = new Mock<IPathProvider>();
+        paths.SetupGet(x => x.LogsDirectory).Returns(Directory.CreateTempSubdirectory().FullName);
+        var buffer = new LogBufferService();
+        var config = new SignalRLogConfig(runtime, paths.Object, buffer, build);
+        var user = new Mock<IUserService>();
+        user.Setup(x => x.GetTelemetryId()).ReturnsAsync(IDENTITY);
+        using var source = new ActivitySource(TelemetryProtocol.ActivitySourceName);
+        using var telemetry = new Telemetry(new Mock<IPostHogClient>().Object, build, runtime, user.Object, source, new UserSettings());
+
+        // Act
+        await using (var logger = config.GetLogger())
+        {
+            logger.Information("Before attachment");
+            config.AttachTelemetry(telemetry);
+            logger.Information("Before identity");
+            await telemetry.InitializeAsync();
+            logger.Information("Reporting enabled");
+            await telemetry.SetTelemetryEnabledAsync(false);
+            logger.Information("After opt-out");
+        }
+        await receiver.StopAsync(CancellationToken);
+
+        // Assert
+        var exported = string.Concat(logs);
+        exported.ShouldContain("Reporting enabled");
+        exported.ShouldNotContain("Before attachment");
+        exported.ShouldNotContain("Before identity");
+        exported.ShouldNotContain("After opt-out");
+        buffer.GetAll().Select(x => x.Message).ShouldBe(["Before attachment", "Before identity", "Reporting enabled", "After opt-out"]);
     }
 
     [Test]

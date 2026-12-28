@@ -42,6 +42,9 @@ public class SignalRLogConfig : LogConfig, ILogEventSink, ILogEventEnricher, IDi
     internal void AttachTelemetry(ITelemetry telemetry) => _telemetry = telemetry;
 
     /// <inheritdoc/>
+    protected override bool IsTelemetryLogExportEnabled => _telemetry?.IsEnabled == true;
+
+    /// <inheritdoc/>
     public void Enrich(LogEvent logEvent, ILogEventPropertyFactory propertyFactory)
     {
         if (_telemetry?.DistinctId is { } id && !logEvent.Properties.ContainsKey(TelemetryProtocol.DistinctIdTag))

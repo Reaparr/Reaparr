@@ -273,6 +273,8 @@ public class LogConfigUnitTests : BaseUnitTest
 
     private sealed class ProductionLogConfig : LogConfig
     {
+        protected override bool IsTelemetryLogExportEnabled => true;
+
         public ProductionLogConfig(IAppRuntimeInfo runtimeInfo, IPathProvider pathProvider, IAppBuildInfo buildInfo)
             : base(runtimeInfo, pathProvider, buildInfo) { }
     }
