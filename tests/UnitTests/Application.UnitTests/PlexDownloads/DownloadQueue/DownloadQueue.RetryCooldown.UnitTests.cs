@@ -151,6 +151,65 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
     }
 
     [Test]
+    [Arguments(2)]
+    [Arguments(30)]
+    public async Task ShouldRetryFailedScheduledPauseUnlessTheWindowOpensFirst(int secondsUntilOpen)
+    {
+        // Arrange
+        await SetupDatabase(77903, config => config.PlexServerCount = 1);
+        var serverId = await IDbContext.PlexServers.Select(x => x.Id).SingleAsync(CancellationToken);
+        var settings = Mock.Container.Resolve<IUserSettings>();
+        settings.DownloadManagerSettings.DownloadSchedule = new DownloadSchedule
+        {
+            Enabled = true,
+            Days = new()
+            {
+                ["Thursday"] = new() { ["00:00"] = DownloadSchedule.Pause, ["00:30"] = null },
+            },
+        };
+        var remaining = TimeSpan.FromSeconds(secondsUntilOpen);
+        _clock.Advance(TimeSpan.FromMinutes(30) - remaining);
+        using var cancellation = new CancellationTokenSource();
+        var pause = new PausePlexServerDownloadsCommand(serverId) { Scheduled = true };
+        var commands = Mock.Mock<ICommandExecutor>();
+        var failure = new Error("Interrupt failed");
+        var attempts = 0;
+        commands.Setup(x => x.Send(pause, cancellation.Token))
+            .ReturnsAsync(() => ++attempts == 1 ? Result.Fail(failure) : Result.Ok())
+            .Verifiable(Times.Exactly(secondsUntilOpen == 2 ? 1 : 2));
+        var queue = Sut;
+
+        // Act
+        var result = await queue.CheckDownloadQueueServer(serverId, cancellation.Token);
+        var setup = queue.Setup(cancellation.Token);
+        try
+        {
+            var timer = await _clock.NextTimerAsync();
+            timer.DueTime.ShouldBe(TimeSpan.FromSeconds(Math.Min(5, secondsUntilOpen)));
+            if (timer.DueTime < remaining)
+            {
+                _clock.Advance(timer.DueTime);
+                timer.Fire();
+                var opening = await _clock.NextTimerAsync();
+                opening.DueTime.ShouldBe(remaining - timer.DueTime);
+            }
+        }
+        finally
+        {
+            await StopQueueAsync(queue, cancellation);
+        }
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.Single().ShouldBeSameAs(failure);
+        setup.IsSuccess.ShouldBeTrue();
+        setup.Errors.Count.ShouldBe(0);
+        commands.Verify();
+        Mock.Mock<IDownloadTaskScheduler>().Verify(
+            x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()), Times.Never());
+    }
+
+    [Test]
     public async Task ShouldKeepInterruptedFileAheadOfQueuedWork_WhenServerResumesDuringCooldown()
     {
         await SetupDatabase(77902, config =>
