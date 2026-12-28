@@ -15,20 +15,17 @@ public class GetPlexServerByIdEndpoint : Endpoint<GetPlexServerByIdEndpointReque
     private readonly ILogger _log;
     private readonly IReaparrDbContext _dbContext;
 
-    private readonly IUserSettings _settings;
-    private readonly TimeProvider _clock;
+    private readonly IServerDownloadCalendar _calendar;
 
     public GetPlexServerByIdEndpoint(
         ILogger log,
         IReaparrDbContext dbContext,
-        IUserSettings settings,
-        TimeProvider clock
+        IServerDownloadCalendar calendar
     )
     {
         _log = log.ForContext<GetPlexServerByIdEndpoint>();
         _dbContext = dbContext;
-        _settings = settings;
-        _clock = clock;
+        _calendar = calendar;
     }
 
     public override void Configure()
@@ -56,6 +53,10 @@ public class GetPlexServerByIdEndpoint : Endpoint<GetPlexServerByIdEndpointReque
             return;
         }
 
-        await Send.FluentResult(Result.Ok(plexServer), x => x.ToServerDTO(_settings, _clock), ct);
+        await Send.FluentResult(
+            Result.Ok(plexServer),
+            server => server.ToDTO(_calendar.GetStatus(server.MachineIdentifier, server.LocationTimeZone)),
+            ct
+        );
     }
 }

@@ -18,6 +18,12 @@ public class UpdateScheduledDownloadLimitsJobUnitTests : BaseUnitTest<UpdateSche
     {
         // Arrange
         var commandResult = failed ? Result.Fail("Schedule recalculation failed") : Result.Ok();
+        var calendar = new Mock<IServerDownloadCalendar>(MockBehavior.Strict);
+        calendar
+            .Setup(x => x.UpdateScheduledLimitsAsync(null, CancellationToken))
+            .ReturnsAsync(commandResult)
+            .Verifiable(Times.Once());
+        SetupDependencies(builder => builder.RegisterInstance(calendar.Object).As<IServerDownloadCalendar>());
         var context = new Mock<IJobExecutionContext>();
         context.SetupGet(x => x.JobDetail).Returns(CreateJobDetail());
         context.SetupGet(x => x.FireInstanceId).Returns("scheduled-limits-test");
@@ -25,22 +31,13 @@ public class UpdateScheduledDownloadLimitsJobUnitTests : BaseUnitTest<UpdateSche
         context.SetupProperty(x => x.Result);
         context.SetupGet(x => x.MergedJobDataMap).Returns(new JobDataMap());
         context.SetupGet(x => x.CancellationToken).Returns(CancellationToken).Verifiable(Times.Once());
-        Mock.Mock<ICommandExecutor>()
-            .Setup(x =>
-                x.Send(
-                    It.Is<UpdateScheduledDownloadLimitsCommand>(command => command.LocalTime == null),
-                    CancellationToken
-                )
-            )
-            .ReturnsAsync(commandResult)
-            .Verifiable(Times.Once());
 
         // Act
         await Sut.Execute(context.Object, context.Object.CancellationToken);
 
         // Assert
         ((BackgroundJobResult)context.Object.Result!).Status.ShouldBe(expectedStatus);
-        Mock.Mock<ICommandExecutor>().Verify();
+        calendar.Verify();
         context.Verify();
     }
 
@@ -48,6 +45,12 @@ public class UpdateScheduledDownloadLimitsJobUnitTests : BaseUnitTest<UpdateSche
     public async Task ShouldUseScheduledLimitsTelemetryBoundary()
     {
         // Arrange
+        var calendar = new Mock<IServerDownloadCalendar>(MockBehavior.Strict);
+        calendar
+            .Setup(x => x.UpdateScheduledLimitsAsync(null, CancellationToken.None))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        SetupDependencies(builder => builder.RegisterInstance(calendar.Object).As<IServerDownloadCalendar>());
         var context = new Mock<IJobExecutionContext>();
         context.SetupGet(x => x.JobDetail).Returns(CreateJobDetail());
 
@@ -55,14 +58,6 @@ public class UpdateScheduledDownloadLimitsJobUnitTests : BaseUnitTest<UpdateSche
         context.SetupGet(x => x.MergedJobDataMap).Returns(new JobDataMap());
         context.SetupGet(x => x.FireInstanceId).Returns("scheduled-limits-test");
         context.SetupGet(x => x.CancellationToken).Returns(CancellationToken.None);
-        Mock.Mock<ICommandExecutor>()
-            .Setup(x =>
-                x.Send(
-                    It.Is<UpdateScheduledDownloadLimitsCommand>(command => command.LocalTime == null),
-                    CancellationToken.None
-                )
-            )
-            .ReturnsAsync(Result.Ok());
         Mock.Mock<ITelemetry>()
             .Setup(x =>
                 x.BeginJob(
@@ -81,6 +76,7 @@ public class UpdateScheduledDownloadLimitsJobUnitTests : BaseUnitTest<UpdateSche
 
         // Assert
         context.Object.Result.ShouldBeOfType<BackgroundJobResult>().Status.ShouldBe(JobStatus.Completed);
+        calendar.Verify();
         Mock.Mock<ITelemetry>().Verify();
     }
 
@@ -88,23 +84,20 @@ public class UpdateScheduledDownloadLimitsJobUnitTests : BaseUnitTest<UpdateSche
     public async Task ShouldCaptureOriginalCommandFailureOnce_WhenCommandReturnsExceptionalResult()
     {
         // Arrange
+        var exception = new InvalidOperationException("scheduled limit update failed");
+        var commandResult = Result.Fail(new ExceptionalError(exception));
+        var calendar = new Mock<IServerDownloadCalendar>(MockBehavior.Strict);
+        calendar
+            .Setup(x => x.UpdateScheduledLimitsAsync(null, CancellationToken.None))
+            .ReturnsAsync(commandResult)
+            .Verifiable(Times.Once());
+        SetupDependencies(builder => builder.RegisterInstance(calendar.Object).As<IServerDownloadCalendar>());
         var context = new Mock<IJobExecutionContext>();
         context.SetupGet(x => x.JobDetail).Returns(CreateJobDetail());
         context.SetupGet(x => x.FireInstanceId).Returns("scheduled-limits-test");
         context.SetupProperty(x => x.Result);
         context.SetupGet(x => x.MergedJobDataMap).Returns(new JobDataMap());
         context.SetupGet(x => x.CancellationToken).Returns(CancellationToken.None);
-        var exception = new InvalidOperationException("scheduled limit update failed");
-        var commandResult = Result.Fail(new ExceptionalError(exception));
-        Mock.Mock<ICommandExecutor>()
-            .Setup(x =>
-                x.Send(
-                    It.Is<UpdateScheduledDownloadLimitsCommand>(command => command.LocalTime == null),
-                    CancellationToken.None
-                )
-            )
-            .ReturnsAsync(commandResult)
-            .Verifiable(Times.Once());
         Mock.Mock<ITelemetry>()
             .Setup(x => x.CaptureErrors(commandResult, TelemetryActivity.ScheduledDownloadLimits))
             .Verifiable(Times.Once());
@@ -119,7 +112,7 @@ public class UpdateScheduledDownloadLimitsJobUnitTests : BaseUnitTest<UpdateSche
         commandResult.IsFailed.ShouldBeTrue();
         commandResult.Errors.Count.ShouldBe(1);
         commandResult.Errors.Single().ShouldBeOfType<ExceptionalError>().Exception.ShouldBeSameAs(exception);
-        Mock.Mock<ICommandExecutor>().Verify();
+        calendar.Verify();
         Mock.Mock<ITelemetry>()
             .Verify(x => x.CaptureErrors(commandResult, TelemetryActivity.ScheduledDownloadLimits), Times.Once());
     }

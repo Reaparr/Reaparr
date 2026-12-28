@@ -561,16 +561,18 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
 
         var downloadTask = await IDbContext.DownloadTaskMovieFile.FirstAsync(CancellationToken);
         var machineIdentifier = await IDbContext.GetPlexServerMachineIdentifierById(downloadTask.PlexServerId);
+        var calendar = new Mock<IServerDownloadCalendar>(MockBehavior.Strict);
+        calendar
+            .Setup(x => x.UpdateScheduledLimitsAsync(null, CancellationToken.None))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        SetupDependencies(builder => builder.RegisterInstance(calendar.Object).As<IServerDownloadCalendar>());
         SetupSpeedLimit(machineIdentifier, 0);
         SetupCommandExecutor();
 
         Mock.Mock<IDownloadTaskScheduler>()
             .Setup(x => x.IsServerDownloading(downloadTask.PlexServerId))
             .ReturnsAsync(false)
-            .Verifiable(Times.Once());
-        Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.IsAny<UpdateScheduledDownloadLimitsCommand>(), CancellationToken.None))
-            .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
         Mock.Mock<INotificationHubService>()
             .Setup(x => x.SendRefreshNotificationAsync(RefreshDataType.DownloadTasks))
@@ -679,6 +681,7 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         finalProgressIndex.ShouldBeGreaterThanOrEqualTo(0);
         filePatches.FindIndex(x => x.Status == DownloadStatus.DownloadFinished).ShouldBeGreaterThan(finalProgressIndex);
         Mock.Mock<IDownloadTaskScheduler>().Verify();
+        calendar.Verify();
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<IDownloadHubService>().Verify();
         Mock.Mock<INotificationHubService>().Verify();

@@ -6,12 +6,12 @@ namespace Reaparr.Application;
 [DisallowConcurrentExecution]
 public sealed class UpdateScheduledDownloadLimitsJob : IJob
 {
-    private readonly ICommandExecutor _commandExecutor;
+    private readonly IServerDownloadCalendar _calendar;
     private readonly ITelemetry _telemetry;
 
-    public UpdateScheduledDownloadLimitsJob(ICommandExecutor commandExecutor, ITelemetry telemetry)
+    public UpdateScheduledDownloadLimitsJob(IServerDownloadCalendar calendar, ITelemetry telemetry)
     {
-        _commandExecutor = commandExecutor;
+        _calendar = calendar;
         _telemetry = telemetry;
     }
 
@@ -41,7 +41,7 @@ public sealed class UpdateScheduledDownloadLimitsJob : IJob
             context.GetTelemetryContext()
         );
 
-        var result = await _commandExecutor.Send(new UpdateScheduledDownloadLimitsCommand(), cancellationToken);
+        var result = await _calendar.UpdateScheduledLimitsAsync(cancellationToken: cancellationToken);
         var status =
             result.IsCancelled ? JobStatus.Cancelled
             : result.IsFailed ? JobStatus.Failed

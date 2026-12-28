@@ -34,10 +34,16 @@ public class RecoverInterruptedDownloadsCommandTvShowUnitTests : BaseUnitTest<Re
             files[index].CurrentFileTransferBytesOffset = 128 + index;
         }
         await db.SaveChangesAsync(CancellationToken);
-        SetupDependencies(b => b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>());
-        Mock.SetupCommand(() => new UpdateScheduledDownloadLimitsCommand())
+        var calendar = new Mock<IServerDownloadCalendar>(MockBehavior.Strict);
+        calendar
+            .Setup(x => x.UpdateScheduledLimitsAsync(null, CancellationToken.None))
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
+        SetupDependencies(b =>
+        {
+            b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>();
+            b.RegisterInstance(calendar.Object).As<IServerDownloadCalendar>();
+        });
 
         // Act
         var result = await Sut.ExecuteAsync(new RecoverInterruptedDownloadsCommand(), CancellationToken);
@@ -52,7 +58,7 @@ public class RecoverInterruptedDownloadsCommandTvShowUnitTests : BaseUnitTest<Re
         after
             .Select(x => (x.Id, x.ParentId, x.DataReceived, x.CurrentFileTransferBytesOffset))
             .ShouldBe(files.Select(x => (x.Id, x.ParentId, x.DataReceived, x.CurrentFileTransferBytesOffset)));
-        Mock.Mock<ICommandExecutor>().Verify();
+        calendar.Verify();
         after
             .Select(x => x.DownloadStatus)
             .ShouldBe([

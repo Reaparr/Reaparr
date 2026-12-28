@@ -51,7 +51,7 @@ public class UpdateUserSettingsEndpointRequestValidator : Validator<UpdateUserSe
                         RuleForEach(x => x.SettingsModelDto!.ServerSettings.Data)
                             .Cascade(CascadeMode.Stop)
                             .NotNull()
-                            .Must(server => ServerDownloadCalendar.IsValid(server.DownloadSchedule))
+                            .Must(server => ServerDownloadSchedule.IsValid(server.DownloadSchedule))
                             .WithMessage("Invalid server download change point or limit.");
                     });
                 RuleFor(x => x.SettingsModelDto!.NetworkSettings).NotNull();

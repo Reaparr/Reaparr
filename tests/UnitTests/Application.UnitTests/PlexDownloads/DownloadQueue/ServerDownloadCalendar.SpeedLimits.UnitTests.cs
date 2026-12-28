@@ -1,6 +1,6 @@
 namespace Reaparr.Application.UnitTests;
 
-public class UpdateScheduledDownloadLimitsCommandUnitTests : BaseCommandUnitTest<UpdateScheduledDownloadLimitsCommand>
+public class ServerDownloadCalendarSpeedLimitsUnitTests : BaseUnitTest
 {
     [Test]
     public async Task ShouldSplitBudgetInMachineIdentifierOrderAndClearInactiveGrants_WhenServersHaveMultipleFiles()
@@ -49,19 +49,16 @@ public class UpdateScheduledDownloadLimitsCommandUnitTests : BaseCommandUnitTest
             Enabled = true,
             Days = new Dictionary<string, Dictionary<string, int?>> { ["Monday"] = new() { ["00:00"] = 1001 } },
         };
-        SetupDependencies(builder =>
-        {
-            builder.RegisterInstance(settings).As<IUserSettings>();
-            builder.RegisterType<DownloadSpeedLimitProvider>().As<IDownloadSpeedLimitProvider>().SingleInstance();
-        });
-        var speedLimits = Mock.Container.Resolve<IDownloadSpeedLimitProvider>();
+        SetupDependencies(builder => builder.RegisterInstance(settings).As<IUserSettings>());
+        var speedLimits = Mock.Container.Resolve<ServerDownloadCalendar>();
         speedLimits.SetScheduledDownloadSpeedLimits(
             new Dictionary<string, long> { [servers[3].MachineIdentifier] = 1 }
         );
 
         // Act
-        var result = await TestHandlerExecuteAsync(
-            new UpdateScheduledDownloadLimitsCommand(DateTimeOffset.Parse("2026-10-05T12:00:00Z"))
+        var result = await speedLimits.UpdateScheduledLimitsAsync(
+            DateTimeOffset.Parse("2026-10-05T12:00:00Z"),
+            CancellationToken
         );
 
         // Assert
@@ -130,16 +127,12 @@ public class UpdateScheduledDownloadLimitsCommandUnitTests : BaseCommandUnitTest
                 },
             }
         );
-        SetupDependencies(builder =>
-        {
-            builder.RegisterInstance(settings).As<IUserSettings>();
-            builder.RegisterType<DownloadSpeedLimitProvider>().As<IDownloadSpeedLimitProvider>().SingleInstance();
-        });
-        var limits = Mock.Container.Resolve<IDownloadSpeedLimitProvider>();
+        SetupDependencies(builder => builder.RegisterInstance(settings).As<IUserSettings>());
+        var limits = Mock.Container.Resolve<ServerDownloadCalendar>();
         foreach (var hour in new[] { 12, 13 })
         {
             var now = new DateTimeOffset(2026, 10, 5, hour, 0, 0, TimeSpan.Zero);
-            var result = await TestHandlerExecuteAsync(new UpdateScheduledDownloadLimitsCommand(now));
+            var result = await limits.UpdateScheduledLimitsAsync(now, CancellationToken);
             result.IsSuccess.ShouldBeTrue();
             result.Errors.Count.ShouldBe(0);
             var share = hour == 12 ? 500 * 1024L : 0L;
@@ -198,12 +191,8 @@ public class UpdateScheduledDownloadLimitsCommandUnitTests : BaseCommandUnitTest
             Enabled = true,
             Days = new Dictionary<string, Dictionary<string, int?>> { ["Monday"] = new() { ["00:00"] = 3_000 } },
         };
-        SetupDependencies(builder =>
-        {
-            builder.RegisterInstance(settings).As<IUserSettings>();
-            builder.RegisterType<DownloadSpeedLimitProvider>().As<IDownloadSpeedLimitProvider>().SingleInstance();
-        });
-        var speedLimits = Mock.Container.Resolve<IDownloadSpeedLimitProvider>();
+        SetupDependencies(builder => builder.RegisterInstance(settings).As<IUserSettings>());
+        var speedLimits = Mock.Container.Resolve<ServerDownloadCalendar>();
         speedLimits.SetScheduledDownloadSpeedLimits(
             new Dictionary<string, long>
             {
@@ -212,10 +201,10 @@ public class UpdateScheduledDownloadLimitsCommandUnitTests : BaseCommandUnitTest
                 [servers[2].MachineIdentifier] = 777_777,
             }
         );
-        var command = new UpdateScheduledDownloadLimitsCommand(DateTimeOffset.Parse("2026-10-05T12:00:00Z"));
+        var localTime = DateTimeOffset.Parse("2026-10-05T12:00:00Z");
 
         // Act
-        var first = await TestHandlerExecuteAsync(command);
+        var first = await speedLimits.UpdateScheduledLimitsAsync(localTime, CancellationToken);
 
         // Assert
         first.IsSuccess.ShouldBeTrue();
@@ -240,7 +229,7 @@ public class UpdateScheduledDownloadLimitsCommandUnitTests : BaseCommandUnitTest
                     CancellationToken
                 )
         ).ShouldBe(1);
-        var second = await TestHandlerExecuteAsync(command);
+        var second = await speedLimits.UpdateScheduledLimitsAsync(localTime, CancellationToken);
 
         // Assert
         second.IsSuccess.ShouldBeTrue();
@@ -258,7 +247,7 @@ public class UpdateScheduledDownloadLimitsCommandUnitTests : BaseCommandUnitTest
                     CancellationToken
                 )
         ).ShouldBe(1);
-        var third = await TestHandlerExecuteAsync(command);
+        var third = await speedLimits.UpdateScheduledLimitsAsync(localTime, CancellationToken);
 
         // Assert
         third.IsSuccess.ShouldBeTrue();
@@ -386,16 +375,13 @@ public class UpdateScheduledDownloadLimitsCommandUnitTests : BaseCommandUnitTest
                 },
             },
         };
-        SetupDependencies(builder =>
-        {
-            builder.RegisterInstance(settings).As<IUserSettings>();
-            builder.RegisterType<DownloadSpeedLimitProvider>().As<IDownloadSpeedLimitProvider>().SingleInstance();
-        });
-        var speedLimits = Mock.Container.Resolve<IDownloadSpeedLimitProvider>();
+        SetupDependencies(builder => builder.RegisterInstance(settings).As<IUserSettings>());
+        var speedLimits = Mock.Container.Resolve<ServerDownloadCalendar>();
 
         // Act
-        var result = await TestHandlerExecuteAsync(
-            new UpdateScheduledDownloadLimitsCommand(DateTimeOffset.Parse("2026-10-05T12:00:00Z"))
+        var result = await speedLimits.UpdateScheduledLimitsAsync(
+            DateTimeOffset.Parse("2026-10-05T12:00:00Z"),
+            CancellationToken
         );
 
         // Assert
@@ -453,16 +439,13 @@ public class UpdateScheduledDownloadLimitsCommandUnitTests : BaseCommandUnitTest
             Enabled = true,
             Days = new Dictionary<string, Dictionary<string, int?>> { ["Monday"] = new() { ["00:00"] = 1 } },
         };
-        SetupDependencies(builder =>
-        {
-            builder.RegisterInstance(settings).As<IUserSettings>();
-            builder.RegisterType<DownloadSpeedLimitProvider>().As<IDownloadSpeedLimitProvider>().SingleInstance();
-        });
-        var speedLimits = Mock.Container.Resolve<IDownloadSpeedLimitProvider>();
+        SetupDependencies(builder => builder.RegisterInstance(settings).As<IUserSettings>());
+        var speedLimits = Mock.Container.Resolve<ServerDownloadCalendar>();
 
         // Act
-        var result = await TestHandlerExecuteAsync(
-            new UpdateScheduledDownloadLimitsCommand(DateTimeOffset.Parse("2026-10-05T12:00:00Z"))
+        var result = await speedLimits.UpdateScheduledLimitsAsync(
+            DateTimeOffset.Parse("2026-10-05T12:00:00Z"),
+            CancellationToken
         );
 
         // Assert
@@ -480,17 +463,14 @@ public class UpdateScheduledDownloadLimitsCommandUnitTests : BaseCommandUnitTest
         // Arrange
         var settings = new UserSettings();
         settings.DownloadManagerSettings.DownloadSchedule = new DownloadSchedule { Enabled = enabled };
-        SetupDependencies(builder =>
-        {
-            builder.RegisterInstance(settings).As<IUserSettings>();
-            builder.RegisterType<DownloadSpeedLimitProvider>().As<IDownloadSpeedLimitProvider>().SingleInstance();
-        });
-        var speedLimits = Mock.Container.Resolve<IDownloadSpeedLimitProvider>();
+        SetupDependencies(builder => builder.RegisterInstance(settings).As<IUserSettings>());
+        var speedLimits = Mock.Container.Resolve<ServerDownloadCalendar>();
         speedLimits.SetScheduledDownloadSpeedLimits(new Dictionary<string, long> { ["first"] = 1, ["second"] = 2 });
 
         // Act
-        var result = await TestHandlerExecuteAsync(
-            new UpdateScheduledDownloadLimitsCommand(DateTimeOffset.Parse("2026-10-05T12:00:00Z"))
+        var result = await speedLimits.UpdateScheduledLimitsAsync(
+            DateTimeOffset.Parse("2026-10-05T12:00:00Z"),
+            CancellationToken
         );
 
         // Assert
@@ -513,17 +493,14 @@ public class UpdateScheduledDownloadLimitsCommandUnitTests : BaseCommandUnitTest
             Enabled = true,
             Days = new Dictionary<string, Dictionary<string, int?>> { ["Monday"] = new() { ["00:00"] = invalidLimit } },
         };
-        SetupDependencies(builder =>
-        {
-            builder.RegisterInstance(settings).As<IUserSettings>();
-            builder.RegisterType<DownloadSpeedLimitProvider>().As<IDownloadSpeedLimitProvider>().SingleInstance();
-        });
-        var speedLimits = Mock.Container.Resolve<IDownloadSpeedLimitProvider>();
+        SetupDependencies(builder => builder.RegisterInstance(settings).As<IUserSettings>());
+        var speedLimits = Mock.Container.Resolve<ServerDownloadCalendar>();
         speedLimits.SetScheduledDownloadSpeedLimits(new Dictionary<string, long> { ["retained"] = 12345 });
 
         // Act
-        var result = await TestHandlerExecuteAsync(
-            new UpdateScheduledDownloadLimitsCommand(DateTimeOffset.Parse("2026-10-05T12:00:00Z"))
+        var result = await speedLimits.UpdateScheduledLimitsAsync(
+            DateTimeOffset.Parse("2026-10-05T12:00:00Z"),
+            CancellationToken
         );
 
         // Assert
@@ -556,19 +533,16 @@ public class UpdateScheduledDownloadLimitsCommandUnitTests : BaseCommandUnitTest
             Enabled = true,
             Days = new Dictionary<string, Dictionary<string, int?>> { ["Monday"] = new() { ["00:00"] = 1000 } },
         };
-        SetupDependencies(builder =>
-        {
-            builder.RegisterInstance(settings).As<IUserSettings>();
-            builder.RegisterType<DownloadSpeedLimitProvider>().As<IDownloadSpeedLimitProvider>().SingleInstance();
-        });
-        var speedLimits = Mock.Container.Resolve<IDownloadSpeedLimitProvider>();
+        SetupDependencies(builder => builder.RegisterInstance(settings).As<IUserSettings>());
+        var speedLimits = Mock.Container.Resolve<ServerDownloadCalendar>();
         speedLimits.SetScheduledDownloadSpeedLimits(
             new Dictionary<string, long> { [machineIdentifier] = 1, ["inactive"] = 2 }
         );
 
         // Act
-        var result = await TestHandlerExecuteAsync(
-            new UpdateScheduledDownloadLimitsCommand(DateTimeOffset.Parse("2026-10-05T12:00:00Z"))
+        var result = await speedLimits.UpdateScheduledLimitsAsync(
+            DateTimeOffset.Parse("2026-10-05T12:00:00Z"),
+            CancellationToken
         );
 
         // Assert
@@ -631,16 +605,13 @@ public class UpdateScheduledDownloadLimitsCommandUnitTests : BaseCommandUnitTest
         SetupDependencies(builder =>
         {
             builder.RegisterInstance(settings).As<IUserSettings>();
-            builder.RegisterType<DownloadSpeedLimitProvider>().As<IDownloadSpeedLimitProvider>().SingleInstance();
             builder.RegisterInstance(clock.Object).As<TimeProvider>();
         });
-        var speedLimits = Mock.Container.Resolve<IDownloadSpeedLimitProvider>();
+        var speedLimits = Mock.Container.Resolve<ServerDownloadCalendar>();
         speedLimits.SetScheduledDownloadSpeedLimits(new Dictionary<string, long> { [machineIdentifier] = 12345 });
 
         // Act
-        var result = await TestHandlerExecuteAsync(
-            new UpdateScheduledDownloadLimitsCommand(DateTimeOffset.Parse(localTime))
-        );
+        var result = await speedLimits.UpdateScheduledLimitsAsync(DateTimeOffset.Parse(localTime), CancellationToken);
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
@@ -689,13 +660,12 @@ public class UpdateScheduledDownloadLimitsCommandUnitTests : BaseCommandUnitTest
         SetupDependencies(builder =>
         {
             builder.RegisterInstance(settings).As<IUserSettings>();
-            builder.RegisterType<DownloadSpeedLimitProvider>().As<IDownloadSpeedLimitProvider>().SingleInstance();
             builder.RegisterInstance(clock.Object).As<TimeProvider>();
         });
-        var speedLimits = Mock.Container.Resolve<IDownloadSpeedLimitProvider>();
+        var speedLimits = Mock.Container.Resolve<ServerDownloadCalendar>();
 
         // Act
-        var result = await TestHandlerExecuteAsync(new UpdateScheduledDownloadLimitsCommand());
+        var result = await speedLimits.UpdateScheduledLimitsAsync(cancellationToken: CancellationToken);
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
@@ -714,18 +684,17 @@ public class UpdateScheduledDownloadLimitsCommandUnitTests : BaseCommandUnitTest
         SetupDependencies(builder =>
         {
             builder.RegisterInstance(settings).As<IUserSettings>();
-            builder.RegisterType<DownloadSpeedLimitProvider>().As<IDownloadSpeedLimitProvider>().SingleInstance();
             builder.RegisterInstance(clock.Object).As<TimeProvider>();
         });
-        var speedLimits = Mock.Container.Resolve<IDownloadSpeedLimitProvider>();
+        var speedLimits = Mock.Container.Resolve<ServerDownloadCalendar>();
         speedLimits.SetScheduledDownloadSpeedLimits(new Dictionary<string, long> { ["retained"] = 12345 });
 
         // Act
-        var result = await TestHandlerExecuteAsync(new UpdateScheduledDownloadLimitsCommand(DateTimeOffset.MinValue));
+        var result = await speedLimits.UpdateScheduledLimitsAsync(DateTimeOffset.MinValue, CancellationToken);
 
         // Assert
         result.IsFailed.ShouldBeTrue();
-        result.Errors.Count.ShouldBe(2);
+        result.Errors.Count.ShouldBe(1);
         speedLimits.GetEffectiveDownloadSpeedLimit("retained").ShouldBe(12345);
         clock.Verify(x => x.GetUtcNow(), Times.Never());
     }

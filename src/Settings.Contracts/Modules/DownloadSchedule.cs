@@ -1,17 +1,19 @@
 namespace Reaparr.Settings.Contracts;
 
 /// <summary>
-/// Daily half-hour change points. Each day starts Unlimited; null resets to Unlimited.
+/// Daily half-hour change points. Each day starts Unlimited; null resets to Unlimited,
+/// positive values are kB/s, and Pause holds the queue rather than setting a speed of zero.
 /// </summary>
-public sealed record DownloadSchedule
+public record DownloadSchedule
 {
+    public const int Pause = -1;
     public bool Enabled { get; init; }
 
     public Dictionary<string, Dictionary<string, int?>> Days { get; init; } = new();
 
-    public bool Equals(DownloadSchedule? other)
+    public virtual bool Equals(DownloadSchedule? other)
     {
-        if (other is null)
+        if (other is null || EqualityContract != other.EqualityContract)
             return false;
         if (ReferenceEquals(this, other))
             return true;
@@ -79,7 +81,7 @@ public sealed record DownloadSchedule
                     || time[2] != ':'
                     || time[3] is not ('0' or '3')
                     || time[4] != '0'
-                    || limit is <= 0
+                    || limit is 0 or < Pause
                 )
                     return false;
             }

@@ -162,7 +162,7 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
             Mock.Container.Resolve<ILogger>(),
             factory.Object,
             hub.Object,
-            Mock.Container.Resolve<ICommandExecutor>(),
+            Mock.Container.Resolve<IServerDownloadCalendar>(),
             Mock.Container.Resolve<IDownloadTaskScheduler>(),
             Mock.Container.Resolve<ITelemetry>(),
             Mock.Container.Resolve<INotificationIntegration>()
@@ -553,9 +553,6 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
             Percentage = 100,
         };
         using var dispatcher = Sut;
-        Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.IsAny<UpdateScheduledDownloadLimitsCommand>(), CancellationToken.None))
-            .ReturnsAsync(Result.Ok());
 
         // Act
         if (status == DownloadStatus.Downloading)
@@ -1313,13 +1310,15 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
             );
         else
             expectedIntegration.ShouldBeNull();
+        var calendar = new Mock<IServerDownloadCalendar>(MockBehavior.Strict);
+        calendar
+            .Setup(x => x.UpdateScheduledLimitsAsync(null, CancellationToken.None))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        SetupDependencies(builder => builder.RegisterInstance(calendar.Object).As<IServerDownloadCalendar>());
         Mock.Mock<IDownloadTaskScheduler>()
             .Setup(x => x.IsServerDownloading(key.PlexServerId))
             .ReturnsAsync(false)
-            .Verifiable(Times.Once());
-        Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.IsAny<UpdateScheduledDownloadLimitsCommand>(), CancellationToken.None))
-            .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
         var lifecycleEvents =
             new List<(
@@ -1361,7 +1360,7 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
         ).DownloadStatus.ShouldBe(DownloadStatus.Downloading);
         Mock.Mock<ITelemetry>().Verify();
         Mock.Mock<IDownloadTaskScheduler>().Verify();
-        Mock.Mock<ICommandExecutor>().Verify();
+        calendar.Verify();
     }
 
     [Test]
@@ -1392,9 +1391,6 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
             .ReturnsAsync(true)
             .Verifiable(Times.Once());
         Mock.Mock<IDownloadTaskScheduler>().Setup(x => x.IsServerDownloading(key.PlexServerId)).ReturnsAsync(false);
-        Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.IsAny<UpdateScheduledDownloadLimitsCommand>(), CancellationToken.None))
-            .ReturnsAsync(Result.Ok());
 
         // Act
         var dispatcher = Sut;
@@ -1615,7 +1611,7 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
             Mock.Container.Resolve<ILogger>(),
             factory.Object,
             hub.Object,
-            Mock.Container.Resolve<ICommandExecutor>(),
+            Mock.Container.Resolve<IServerDownloadCalendar>(),
             Mock.Container.Resolve<IDownloadTaskScheduler>(),
             Mock.Container.Resolve<ITelemetry>(),
             Mock.Container.Resolve<INotificationIntegration>()

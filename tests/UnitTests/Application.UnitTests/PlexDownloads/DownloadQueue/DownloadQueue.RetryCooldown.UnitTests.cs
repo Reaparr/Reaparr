@@ -821,7 +821,7 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
             Log,
             Mock.Container.Resolve<IReaparrDbContextFactory>(),
             scheduler.Object,
-            Mock.Container.Resolve<IUserSettings>(),
+            Mock.Container.Resolve<IServerDownloadCalendar>(),
             Mock.Container.Resolve<ICommandExecutor>(),
             _clock,
             telemetry

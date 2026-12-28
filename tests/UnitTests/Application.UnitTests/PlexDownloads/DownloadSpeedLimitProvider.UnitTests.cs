@@ -12,7 +12,7 @@ public class DownloadSpeedLimitProviderUnitTests : BaseUnitTest
     )
     {
         // Arrange
-        using var sut = new DownloadSpeedLimitProvider();
+        var sut = Mock.Container.Resolve<ServerDownloadCalendar>();
         if (scheduledLimit.HasValue)
             sut.SetScheduledDownloadSpeedLimits(new Dictionary<string, long> { ["machine1"] = scheduledLimit.Value });
 
@@ -27,7 +27,7 @@ public class DownloadSpeedLimitProviderUnitTests : BaseUnitTest
     public void ShouldReplaceCompleteAllocationAndClearStaleGrants_WhenPublishingScheduledLimits()
     {
         // Arrange
-        using var sut = new DownloadSpeedLimitProvider();
+        var sut = Mock.Container.Resolve<ServerDownloadCalendar>();
         sut.SetScheduledDownloadSpeedLimits(new Dictionary<string, long> { ["machine1"] = 100, ["machine2"] = 200 });
 
         // Act
@@ -45,27 +45,41 @@ public class DownloadSpeedLimitProviderUnitTests : BaseUnitTest
     }
 
     [Test]
-    public void ShouldSnapshotAllocation_WhenCallerMutatesItsDictionaryAfterPublication()
+    public async Task ShouldKeepThePublishedSnapshot_WhenSettingsChangeUntilTheNextRecalculation()
     {
         // Arrange
-        using var sut = new DownloadSpeedLimitProvider();
-        var allocation = new Dictionary<string, long> { ["machine1"] = 100 };
-        sut.SetScheduledDownloadSpeedLimits(allocation);
+        await SetupDatabase(85336, config => config.MovieDownloadTasksCount = 1);
+        var db = IDbContext;
+        await db.DownloadTaskMovieFile.ExecuteUpdateAsync(
+            x => x.SetProperty(file => file.DownloadStatus, DownloadStatus.Downloading),
+            CancellationToken
+        );
+        var machine = await db.PlexServers.Select(x => x.MachineIdentifier).SingleAsync(CancellationToken);
+        var points = new Dictionary<string, int?> { ["00:00"] = 100 };
+        Mock.Container.Resolve<IUserSettings>().DownloadManagerSettings.DownloadSchedule = new DownloadSchedule
+        {
+            Enabled = true,
+            Days = new() { ["Monday"] = points },
+        };
+        var calendar = Mock.Container.Resolve<IServerDownloadCalendar>();
+        IDownloadSpeedLimitProvider reader = Mock.Container.Resolve<ServerDownloadCalendar>();
+        var now = DateTimeOffset.Parse("2026-10-05T12:00:00Z");
+        (await calendar.UpdateScheduledLimitsAsync(now, CancellationToken)).IsSuccess.ShouldBeTrue();
 
         // Act
-        allocation["machine1"] = 900;
-        allocation["machine2"] = 500;
+        points["00:00"] = 900;
 
         // Assert
-        sut.GetEffectiveDownloadSpeedLimit("machine1").ShouldBe(100);
-        sut.GetEffectiveDownloadSpeedLimit("machine2").ShouldBe(0);
+        reader.GetEffectiveDownloadSpeedLimit(machine).ShouldBe(100 * 1024L);
+        (await calendar.UpdateScheduledLimitsAsync(now, CancellationToken)).IsSuccess.ShouldBeTrue();
+        reader.GetEffectiveDownloadSpeedLimit(machine).ShouldBe(900 * 1024L);
     }
 
     [Test]
     public void ShouldEmitCurrentEffectiveLimitImmediately_WhenAllocationPredatesSubscription()
     {
         // Arrange
-        using var sut = new DownloadSpeedLimitProvider();
+        var sut = Mock.Container.Resolve<ServerDownloadCalendar>();
         sut.SetScheduledDownloadSpeedLimits(new Dictionary<string, long> { ["machine1"] = 12345 });
         var emittedValues = new List<long>();
 
@@ -80,7 +94,7 @@ public class DownloadSpeedLimitProviderUnitTests : BaseUnitTest
     public void ShouldEmitDistinctLiveChanges_WhenScheduledAllocationChanges()
     {
         // Arrange
-        using var sut = new DownloadSpeedLimitProvider();
+        var sut = Mock.Container.Resolve<ServerDownloadCalendar>();
         var emittedValues = new List<long>();
         using var subscription = sut.GetEffectiveDownloadSpeedLimitObservable("machine1").Subscribe(emittedValues.Add);
 
@@ -98,7 +112,7 @@ public class DownloadSpeedLimitProviderUnitTests : BaseUnitTest
     public void ShouldPreserve64BitLimitsAndUnlimitedSentinel_WhenReadingEffectiveLimit()
     {
         // Arrange
-        using var sut = new DownloadSpeedLimitProvider();
+        var sut = Mock.Container.Resolve<ServerDownloadCalendar>();
 
         // Act
         var unlimited = sut.GetEffectiveDownloadSpeedLimit("unlimited");
@@ -118,7 +132,7 @@ public class DownloadSpeedLimitProviderUnitTests : BaseUnitTest
     public void ShouldRevealLatestGrantOnlyForTheAffectedSubscriber_WhenScheduledAllocationChanges()
     {
         // Arrange
-        using var sut = new DownloadSpeedLimitProvider();
+        var sut = Mock.Container.Resolve<ServerDownloadCalendar>();
         sut.SetScheduledDownloadSpeedLimits(new Dictionary<string, long> { ["first"] = 2048, ["second"] = 512 });
         var first = new List<long>();
         var second = new List<long>();
@@ -183,7 +197,7 @@ public class DownloadSpeedLimitProviderUnitTests : BaseUnitTest
     )
     {
         // Arrange
-        using var sut = new DownloadSpeedLimitProvider();
+        var sut = Mock.Container.Resolve<ServerDownloadCalendar>();
         sut.SetScheduledDownloadSpeedLimits(new Dictionary<string, long> { ["machine1"] = 100 });
         var emitted = new List<long>();
         using var subscription = sut.GetEffectiveDownloadSpeedLimitObservable("machine1").Subscribe(emitted.Add);

@@ -5,6 +5,9 @@ namespace Reaparr.Application.UnitTests;
 
 public class ScheduledDownloadMembershipUnitTests : BaseUnitTest<DownloadTaskUpdateDispatcher>
 {
+    private ServerDownloadCalendar CreateCalendar(IUserSettings settings) =>
+        new(Log, settings, Mock.Mock<IReaparrDbContextFactory>().Object, Mock.Mock<TimeProvider>().Object);
+
     [Test]
     public async Task ShouldReallocateAfterDownloadingTransitions_WhenMoviesAndEpisodesShareAServer()
     {
@@ -51,15 +54,10 @@ public class ScheduledDownloadMembershipUnitTests : BaseUnitTest<DownloadTaskUpd
                 },
             },
         };
-        using var speedLimits = new DownloadSpeedLimitProvider();
+        var calendar = new Mock<IServerDownloadCalendar>(MockBehavior.Strict);
+        SetupDependencies(builder => builder.RegisterInstance(calendar.Object).As<IServerDownloadCalendar>());
+        using var speedLimits = CreateCalendar(settings);
         var getEffectiveSpeedLimit = speedLimits.GetEffectiveDownloadSpeedLimit;
-        var handler = new UpdateScheduledDownloadLimitsCommandHandler(
-            new LoggerConfiguration().CreateLogger(),
-            settings,
-            Mock.Mock<IReaparrDbContextFactory>().Object,
-            speedLimits,
-            Mock.Mock<TimeProvider>().Object
-        );
         var membershipAtTrigger = new List<int[]>();
         var limitsAtRefresh = new List<long>();
         var machineIdentifier = await dbContext.GetPlexServerMachineIdentifierById(movies[0].PlexServerId);
@@ -71,12 +69,10 @@ public class ScheduledDownloadMembershipUnitTests : BaseUnitTest<DownloadTaskUpd
             .Setup(x => x.GetUtcNow())
             .Returns(DateTimeOffset.Parse("2026-10-04T12:49:00Z"))
             .Verifiable(Times.Exactly(8));
-        Mock.Mock<ICommandExecutor>()
-            .Setup(x =>
-                x.Send(It.Is<UpdateScheduledDownloadLimitsCommand>(c => c.LocalTime == null), CancellationToken.None)
-            )
-            .Returns<UpdateScheduledDownloadLimitsCommand, CancellationToken>(
-                async (command, token) =>
+        calendar
+            .Setup(x => x.UpdateScheduledLimitsAsync(null, CancellationToken.None))
+            .Returns<DateTimeOffset?, CancellationToken>(
+                async (localTime, token) =>
                 {
                     using var observedDb = IDbContext;
                     membershipAtTrigger.Add(
@@ -93,7 +89,7 @@ public class ScheduledDownloadMembershipUnitTests : BaseUnitTest<DownloadTaskUpd
                             .OrderBy(x => x)
                             .ToArrayAsync(CancellationToken)
                     );
-                    var result = await handler.ExecuteAsync(command, token);
+                    var result = await speedLimits.UpdateScheduledLimitsAsync(localTime, token);
                     limitsAtRefresh.Add(getEffectiveSpeedLimit(machineIdentifier));
                     return result;
                 }
@@ -151,7 +147,7 @@ public class ScheduledDownloadMembershipUnitTests : BaseUnitTest<DownloadTaskUpd
                 .Select(x => x.DownloadStatus)
                 .SingleAsync(CancellationToken)
         ).ShouldBe(DownloadStatus.Stopped);
-        Mock.Mock<ICommandExecutor>().Verify();
+        calendar.Verify();
         Mock.Mock<TimeProvider>().Verify();
         Mock.Mock<IDownloadTaskScheduler>().Verify();
     }
@@ -181,22 +177,17 @@ public class ScheduledDownloadMembershipUnitTests : BaseUnitTest<DownloadTaskUpd
             Enabled = true,
             Days = new() { ["Sunday"] = new() { ["00:00"] = 1000 } },
         };
-        using var speedLimits = new DownloadSpeedLimitProvider();
+        var calendar = new Mock<IServerDownloadCalendar>(MockBehavior.Strict);
+        SetupDependencies(builder => builder.RegisterInstance(calendar.Object).As<IServerDownloadCalendar>());
+        using var speedLimits = CreateCalendar(settings);
         speedLimits.SetScheduledDownloadSpeedLimits(new Dictionary<string, long> { [machineIdentifier] = 1024000 });
-        var handler = new UpdateScheduledDownloadLimitsCommandHandler(
-            new LoggerConfiguration().CreateLogger(),
-            settings,
-            Mock.Mock<IReaparrDbContextFactory>().Object,
-            speedLimits,
-            Mock.Mock<TimeProvider>().Object
-        );
         Mock.Mock<TimeProvider>()
             .Setup(x => x.GetUtcNow())
             .Returns(DateTimeOffset.Parse("2026-10-04T12:49:00Z"))
             .Verifiable(Times.Once());
-        Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.IsAny<UpdateScheduledDownloadLimitsCommand>(), CancellationToken.None))
-            .Returns<UpdateScheduledDownloadLimitsCommand, CancellationToken>(handler.ExecuteAsync)
+        calendar
+            .Setup(x => x.UpdateScheduledLimitsAsync(null, CancellationToken.None))
+            .Returns<DateTimeOffset?, CancellationToken>(speedLimits.UpdateScheduledLimitsAsync)
             .Verifiable(Times.Once());
 
         // Act
@@ -217,7 +208,7 @@ public class ScheduledDownloadMembershipUnitTests : BaseUnitTest<DownloadTaskUpd
             )
         ).ShouldBeFalse();
         speedLimits.GetEffectiveDownloadSpeedLimit(machineIdentifier).ShouldBe(0);
-        Mock.Mock<ICommandExecutor>().Verify();
+        calendar.Verify();
         Mock.Mock<TimeProvider>().Verify();
         Mock.Mock<IDownloadTaskScheduler>().Verify(x => x.IsServerDownloading(file.PlexServerId), Times.Never());
     }
@@ -251,15 +242,10 @@ public class ScheduledDownloadMembershipUnitTests : BaseUnitTest<DownloadTaskUpd
                 },
             },
         };
-        using var speedLimits = new DownloadSpeedLimitProvider();
+        var calendar = new Mock<IServerDownloadCalendar>(MockBehavior.Strict);
+        SetupDependencies(builder => builder.RegisterInstance(calendar.Object).As<IServerDownloadCalendar>());
+        using var speedLimits = CreateCalendar(settings);
         speedLimits.GetEffectiveDownloadSpeedLimit(machineIdentifier).ShouldBe(0);
-        var handler = new UpdateScheduledDownloadLimitsCommandHandler(
-            new LoggerConfiguration().CreateLogger(),
-            settings,
-            Mock.Mock<IReaparrDbContextFactory>().Object,
-            speedLimits,
-            Mock.Mock<TimeProvider>().Object
-        );
         var wrapper = new Mock<IDashMpdCliWrapper>(MockBehavior.Strict);
         string? launchedLimit = null;
         wrapper.SetupGet(x => x.Progress).Returns(Observable.Empty<DashDownloadProgress>());
@@ -286,9 +272,9 @@ public class ScheduledDownloadMembershipUnitTests : BaseUnitTest<DownloadTaskUpd
             .Setup(x => x.GetUtcNow())
             .Returns(DateTimeOffset.Parse("2026-10-04T12:49:00Z"))
             .Verifiable(Times.Once());
-        Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.IsAny<UpdateScheduledDownloadLimitsCommand>(), CancellationToken.None))
-            .Returns<UpdateScheduledDownloadLimitsCommand, CancellationToken>(handler.ExecuteAsync)
+        calendar
+            .Setup(x => x.UpdateScheduledLimitsAsync(null, CancellationToken.None))
+            .Returns<DateTimeOffset?, CancellationToken>(speedLimits.UpdateScheduledLimitsAsync)
             .Verifiable(Times.Once());
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<ICommand<Result<GetTranscodeUrlResult>>>(), It.IsAny<CancellationToken>()))
@@ -331,6 +317,7 @@ public class ScheduledDownloadMembershipUnitTests : BaseUnitTest<DownloadTaskUpd
         speedLimits.GetEffectiveDownloadSpeedLimit(machineIdentifier).ShouldBe(1024000);
         wrapper.Verify(x => x.StartAsync(It.IsAny<DashMpdCliOptions>()), Times.Once());
         Mock.Mock<INotificationIntegration>().Verify();
+        calendar.Verify();
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<TimeProvider>().Verify();
         Mock.Mock<IDownloadTaskScheduler>().Verify();

@@ -264,9 +264,6 @@ public class DownloadTaskUpdateDispatcherMovieUnitTests : BaseUnitTest<DownloadT
         Mock.Mock<IDownloadTaskScheduler>()
             .Setup(x => x.IsServerDownloading(movieFile.PlexServerId))
             .ReturnsAsync(true);
-        Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.IsAny<UpdateScheduledDownloadLimitsCommand>(), CancellationToken.None))
-            .ReturnsAsync(Result.Ok());
 
         var capturedDeletedIds = new List<IReadOnlyCollection<Guid>?>();
         var capturedUpserts = new List<IReadOnlyCollection<DownloadPatchDTO>>();
@@ -427,9 +424,6 @@ public class DownloadTaskUpdateDispatcherMovieUnitTests : BaseUnitTest<DownloadT
         Mock.Mock<IDownloadTaskScheduler>()
             .Setup(x => x.IsServerDownloading(movieFile.PlexServerId))
             .ReturnsAsync(true);
-        Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.IsAny<UpdateScheduledDownloadLimitsCommand>(), CancellationToken.None))
-            .ReturnsAsync(Result.Ok());
 
         var sut = Sut;
         await sut.StartAsync(CancellationToken.None);
@@ -497,9 +491,6 @@ public class DownloadTaskUpdateDispatcherMovieUnitTests : BaseUnitTest<DownloadT
         var hubEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseHub = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Mock.Mock<IDownloadTaskScheduler>().Setup(x => x.IsServerDownloading(file.PlexServerId)).ReturnsAsync(true);
-        Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.IsAny<UpdateScheduledDownloadLimitsCommand>(), CancellationToken.None))
-            .ReturnsAsync(Result.Ok());
         var hub = Mock.Mock<IDownloadHubService>();
         hub.Setup(x =>
                 x.SendDownloadPatchAsync(
@@ -624,7 +615,7 @@ public class DownloadTaskUpdateDispatcherMovieUnitTests : BaseUnitTest<DownloadT
             Mock.Container.Resolve<ILogger>(),
             factory.Object,
             Mock.Container.Resolve<IDownloadHubService>(),
-            Mock.Container.Resolve<ICommandExecutor>(),
+            Mock.Container.Resolve<IServerDownloadCalendar>(),
             Mock.Container.Resolve<IDownloadTaskScheduler>(),
             Mock.Container.Resolve<ITelemetry>(),
             Mock.Container.Resolve<INotificationIntegration>()
@@ -734,9 +725,6 @@ public class DownloadTaskUpdateDispatcherMovieUnitTests : BaseUnitTest<DownloadT
         Mock.Mock<IDownloadTaskScheduler>()
             .Setup(x => x.IsServerDownloading(movieFile.PlexServerId))
             .ReturnsAsync(true);
-        Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.IsAny<UpdateScheduledDownloadLimitsCommand>(), CancellationToken.None))
-            .ReturnsAsync(Result.Ok());
         var initialProgress = new DownloadTaskProgress
         {
             DataTotal = 1000,
@@ -768,7 +756,7 @@ public class DownloadTaskUpdateDispatcherMovieUnitTests : BaseUnitTest<DownloadT
             new LoggerConfiguration().CreateLogger(),
             delayedDbContextFactory.Object,
             downloadHubService.Object,
-            Mock.Mock<ICommandExecutor>().Object,
+            Mock.Container.Resolve<IServerDownloadCalendar>(),
             Mock.Mock<IDownloadTaskScheduler>().Object,
             Mock.Mock<ITelemetry>().Object,
             Mock.Container.Resolve<INotificationIntegration>()
@@ -817,9 +805,6 @@ public class DownloadTaskUpdateDispatcherMovieUnitTests : BaseUnitTest<DownloadT
         Mock.Mock<IDownloadTaskScheduler>()
             .Setup(x => x.IsServerDownloading(movieFile.PlexServerId))
             .ReturnsAsync(true);
-        Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.IsAny<UpdateScheduledDownloadLimitsCommand>(), CancellationToken.None))
-            .ReturnsAsync(Result.Ok());
 
         var sut = Sut;
         sut.OnProgressUpdated(
@@ -851,15 +836,6 @@ public class DownloadTaskUpdateDispatcherMovieUnitTests : BaseUnitTest<DownloadT
         Mock.Mock<IDownloadTaskScheduler>()
             .Setup(x => x.IsServerDownloading(movieFile.PlexServerId))
             .ReturnsAsync(true);
-        Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.IsAny<UpdateScheduledDownloadLimitsCommand>(), CancellationToken.None))
-            .ReturnsAsync(Result.Ok());
-        Mock.Mock<IDownloadTaskScheduler>()
-            .Setup(x => x.IsServerDownloading(movieFile.PlexServerId))
-            .ReturnsAsync(true);
-        Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.IsAny<UpdateScheduledDownloadLimitsCommand>(), CancellationToken.None))
-            .ReturnsAsync(Result.Ok());
 
         var sequences = new ConcurrentBag<long>();
         Mock.Mock<IDownloadHubService>()
@@ -921,7 +897,7 @@ public class DownloadTaskUpdateDispatcherMovieUnitTests : BaseUnitTest<DownloadT
             Mock.Container.Resolve<ILogger>(),
             factory.Object,
             Mock.Container.Resolve<IDownloadHubService>(),
-            Mock.Container.Resolve<ICommandExecutor>(),
+            Mock.Container.Resolve<IServerDownloadCalendar>(),
             Mock.Container.Resolve<IDownloadTaskScheduler>(),
             Mock.Container.Resolve<ITelemetry>(),
             Mock.Container.Resolve<INotificationIntegration>()
@@ -1045,9 +1021,6 @@ public class DownloadTaskUpdateDispatcherMovieUnitTests : BaseUnitTest<DownloadT
         Mock.Mock<IDownloadTaskScheduler>()
             .Setup(x => x.IsServerDownloading(movieFile.PlexServerId))
             .ReturnsAsync(true);
-        Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.IsAny<UpdateScheduledDownloadLimitsCommand>(), CancellationToken.None))
-            .ReturnsAsync(Result.Ok());
 
         var sequences = new ConcurrentBag<long>();
         Mock.Mock<IDownloadHubService>()

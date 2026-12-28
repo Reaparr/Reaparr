@@ -14,7 +14,7 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
     private readonly ILogger _log;
     private readonly IReaparrDbContextFactory _dbContextFactory;
     private readonly IDownloadHubService _downloadHubService;
-    private readonly ICommandExecutor _commandExecutor;
+    private readonly IServerDownloadCalendar _calendar;
     private readonly IDownloadTaskScheduler _downloadTaskScheduler;
     private readonly INotificationIntegration _notifications;
     private readonly ITelemetry _telemetry;
@@ -48,7 +48,7 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
         ILogger log,
         IReaparrDbContextFactory dbContextFactory,
         IDownloadHubService downloadHubService,
-        ICommandExecutor commandExecutor,
+        IServerDownloadCalendar calendar,
         IDownloadTaskScheduler downloadTaskScheduler,
         ITelemetry telemetry,
         INotificationIntegration notifications
@@ -57,7 +57,7 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
         _log = log.ForContext<DownloadTaskUpdateDispatcher>();
         _dbContextFactory = dbContextFactory;
         _downloadHubService = downloadHubService;
-        _commandExecutor = commandExecutor;
+        _calendar = calendar;
         _downloadTaskScheduler = downloadTaskScheduler;
         _telemetry = telemetry;
         _notifications = notifications;
@@ -354,10 +354,7 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
                         && await _downloadTaskScheduler.IsServerDownloading(key.PlexServerId)
                 )
                 {
-                    var refresh = await _commandExecutor.Send(
-                        new UpdateScheduledDownloadLimitsCommand(),
-                        CancellationToken.None
-                    );
+                    var refresh = await _calendar.UpdateScheduledLimitsAsync(cancellationToken: CancellationToken.None);
                     refresh.LogIfFailed();
                 }
                 var changedParentStatuses = await dbContext.DetermineDownloadStatus(

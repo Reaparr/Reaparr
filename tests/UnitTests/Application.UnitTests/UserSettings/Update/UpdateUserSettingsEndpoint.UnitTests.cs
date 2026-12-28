@@ -706,16 +706,14 @@ public class UpdateUserSettingsEndpointUnitTests
                 },
             },
         };
-        using var limits = new DownloadSpeedLimitProvider();
-        var allocator = new UpdateScheduledDownloadLimitsCommandHandler(
-            Mock.Container.Resolve<ILogger>(),
+        using var limits = new ServerDownloadCalendar(
+            Log,
             settings,
             Mock.Container.Resolve<IReaparrDbContextFactory>(),
-            limits,
             TimeProvider.System
         );
-        var command = new UpdateScheduledDownloadLimitsCommand(DateTimeOffset.Parse("2026-10-05T12:00:00Z"));
-        var initial = await allocator.ExecuteAsync(command, CancellationToken);
+        var localTime = DateTimeOffset.Parse("2026-10-05T12:00:00Z");
+        var initial = await limits.UpdateScheduledLimitsAsync(localTime, CancellationToken);
         initial.IsSuccess.ShouldBeTrue();
         initial.Errors.Count.ShouldBe(0);
         foreach (var machine in machines)
@@ -731,7 +729,7 @@ public class UpdateUserSettingsEndpointUnitTests
             .Setup(x => x.TriggerJob(UpdateScheduledDownloadLimitsJob.GetJobKey(), null, CancellationToken.None))
             .Returns(async () =>
             {
-                allocationResult = await allocator.ExecuteAsync(command, CancellationToken.None);
+                allocationResult = await limits.UpdateScheduledLimitsAsync(localTime, CancellationToken.None);
             })
             .Verifiable(Times.Once());
 

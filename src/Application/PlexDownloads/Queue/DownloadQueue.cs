@@ -36,7 +36,7 @@ public class DownloadQueue : IDownloadQueue
     private readonly ILogger _log;
     private readonly IReaparrDbContextFactory _dbContextFactory;
     private readonly IDownloadTaskScheduler _downloadTaskScheduler;
-    private readonly IServerSettingsModule _serverSettings;
+    private readonly IServerDownloadCalendar _calendar;
     private readonly ICommandExecutor _commandExecutor;
     private readonly TimeProvider _timeProvider;
     private readonly ITelemetry _telemetry;
@@ -54,7 +54,7 @@ public class DownloadQueue : IDownloadQueue
         ILogger log,
         IReaparrDbContextFactory dbContextFactory,
         IDownloadTaskScheduler downloadTaskScheduler,
-        IServerSettingsModule serverSettings,
+        IServerDownloadCalendar calendar,
         ICommandExecutor commandExecutor,
         TimeProvider timeProvider,
         ITelemetry telemetry
@@ -63,7 +63,7 @@ public class DownloadQueue : IDownloadQueue
         _log = log.ForContext<DownloadQueue>();
         _dbContextFactory = dbContextFactory;
         _downloadTaskScheduler = downloadTaskScheduler;
-        _serverSettings = serverSettings;
+        _calendar = calendar;
         _commandExecutor = commandExecutor;
         _timeProvider = timeProvider;
         _telemetry = telemetry;
@@ -210,42 +210,35 @@ public class DownloadQueue : IDownloadQueue
         // Create a new DbContext for this operation to avoid threading issues
         using var dbContext = await _dbContextFactory.CreateAsync();
 
-        var server = await dbContext
-            .PlexServers.Where(x => x.Id == plexServerId)
+        var serverQuery = dbContext
+            .PlexServers.Where(x => x.Id == plexServerId && !x.IsDownloadsPausedByUser)
             .Select(x => new
             {
                 x.Name,
-                x.IsDownloadsPausedByUser,
                 x.MachineIdentifier,
                 x.LocationTimeZone,
-            })
-            .SingleOrDefaultAsync(CancellationToken.None);
-        if (server is null || server.IsDownloadsPausedByUser)
+                IsOnline = x.ServerStatus.Any(status => status.IsSuccessful),
+            });
+        var server = await serverQuery.SingleOrDefaultAsync(CancellationToken.None);
+        if (server is null)
             return Result.Ok();
 
         var plexServerName = server.Name;
-        var schedule = ServerDownloadCalendar.GetStatus(
-            _serverSettings,
-            _timeProvider,
-            server.MachineIdentifier,
-            server.LocationTimeZone
-        );
+        var schedule = _calendar.GetQueueState(server.MachineIdentifier, server.LocationTimeZone);
         // Arm both edges, including when a job is already running or there is nothing to download.
-        if (schedule?.NextChangeAt is { } transition)
+        if (schedule.NextChangeAt is { } transition)
             _serverChecksAt[plexServerId] = transition;
-        if (schedule is { IsAllowed: false })
+        if (schedule.IsPaused)
         {
-            var paused = await PausePlexServerDownloadsCommandHandler.PauseActiveDownloadsAsync(
-                plexServerId,
-                _downloadTaskScheduler,
-                _commandExecutor,
+            var paused = await _commandExecutor.Send(
+                new PausePlexServerDownloadsCommand(plexServerId) { Scheduled = true },
                 cancellationToken
             );
             return paused.ToResult<DownloadTaskGeneric?>();
         }
 
         // Check if the server is online
-        if (!await dbContext.IsServerOnline(plexServerId))
+        if (!server.IsOnline)
         {
             return Result.Fail(
                 "PlexServer {PlexServerName} is offline; cannot check the download queue",
@@ -277,7 +270,7 @@ public class DownloadQueue : IDownloadQueue
 
         if (nextDownloadTaskResult.Value is not { } nextTask)
         {
-            if (nextRetryAt is { } retry && (schedule?.NextChangeAt is not { } edge || retry < edge))
+            if (nextRetryAt is { } retry && (schedule.NextChangeAt is not { } edge || retry < edge))
                 _serverChecksAt[plexServerId] = retry;
 
             _log.Here().Verbose("No available download tasks for {PlexServerName}", plexServerName);
@@ -285,16 +278,13 @@ public class DownloadQueue : IDownloadQueue
         }
 
         // A pause, disable or disconnect can win while the scheduler and candidate queries are in flight.
-        var online = await dbContext
-            .PlexServers.Where(x => x.Id == plexServerId && !x.IsDownloadsPausedByUser)
-            .Select(x => (bool?)x.ServerStatus.Any(status => status.IsSuccessful))
-            .FirstOrDefaultAsync(CancellationToken.None);
-        if (online is null)
+        var current = await serverQuery.SingleOrDefaultAsync(CancellationToken.None);
+        if (current is null)
             return Result.Ok();
-        if (!online.Value)
-            return Result.Fail("PlexServer {PlexServerName} is offline; cannot start the download", plexServerName);
+        if (!current.IsOnline)
+            return Result.Fail("PlexServer {PlexServerName} is offline; cannot start the download", current.Name);
 
-        if (await ServerDownloadCalendar.IsHeldAsync(dbContext, _serverSettings, _timeProvider, plexServerId))
+        if (_calendar.IsPausedBySchedule(current.MachineIdentifier, current.LocationTimeZone))
             return Result.Ok();
 
         return await ScheduleDownloadWithCooldownAsync(nextTask, cancellationToken);

@@ -6,7 +6,7 @@ using Downloader;
 
 namespace Reaparr.Application.UnitTests;
 
-public class DownloadScheduleThrottleUnitTests : BaseCommandUnitTest<UpdateScheduledDownloadLimitsCommand>
+public class DownloadScheduleThrottleUnitTests : BaseUnitTest
 {
     [Test]
     [Arguments(1)]
@@ -42,10 +42,9 @@ public class DownloadScheduleThrottleUnitTests : BaseCommandUnitTest<UpdateSched
         SetupDependencies(builder =>
         {
             builder.RegisterInstance(settings).As<IUserSettings>();
-            builder.RegisterType<DownloadSpeedLimitProvider>().As<IDownloadSpeedLimitProvider>().SingleInstance();
             builder.RegisterInstance(new PayloadHandler(payload)).AsSelf();
         });
-        var speedLimits = Mock.Container.Resolve<IDownloadSpeedLimitProvider>();
+        var speedLimits = Mock.Container.Resolve<ServerDownloadCalendar>();
         var configuration = new DownloadConfiguration
         {
             ChunkCount = segments,
@@ -64,16 +63,14 @@ public class DownloadScheduleThrottleUnitTests : BaseCommandUnitTest<UpdateSched
         var localTime = DateTimeOffset.Parse("2026-10-05T00:00:00Z");
 
         // Act
-        var initial = await TestHandlerExecuteAsync(new UpdateScheduledDownloadLimitsCommand(localTime));
+        var initial = await speedLimits.UpdateScheduledLimitsAsync(localTime, CancellationToken);
         var transfer = downloader.DownloadFileTaskAsync("https://schedule.test/payload", CancellationToken);
         var unlimitedRate = await MeasureRateAsync(progressSamples.Reader, 256 * 1024, CancellationToken);
-        var limited = await TestHandlerExecuteAsync(new UpdateScheduledDownloadLimitsCommand(localTime.AddMinutes(30)));
+        var limited = await speedLimits.UpdateScheduledLimitsAsync(localTime.AddMinutes(30), CancellationToken);
         var limitedRate = await MeasureRateAsync(progressSamples.Reader, 128 * 1024, CancellationToken);
-        var increased = await TestHandlerExecuteAsync(new UpdateScheduledDownloadLimitsCommand(localTime.AddHours(1)));
+        var increased = await speedLimits.UpdateScheduledLimitsAsync(localTime.AddHours(1), CancellationToken);
         var increasedRate = await MeasureRateAsync(progressSamples.Reader, 1024 * 1024, CancellationToken);
-        var released = await TestHandlerExecuteAsync(
-            new UpdateScheduledDownloadLimitsCommand(localTime.AddMinutes(90))
-        );
+        var released = await speedLimits.UpdateScheduledLimitsAsync(localTime.AddMinutes(90), CancellationToken);
         var releasedRate = await MeasureRateAsync(progressSamples.Reader, 1024 * 1024, CancellationToken);
         await using var downloaded = await transfer.WaitAsync(TimeSpan.FromSeconds(20), CancellationToken);
         using var contents = new MemoryStream();
@@ -141,10 +138,9 @@ public class DownloadScheduleThrottleUnitTests : BaseCommandUnitTest<UpdateSched
         SetupDependencies(builder =>
         {
             builder.RegisterInstance(settings).As<IUserSettings>();
-            builder.RegisterType<DownloadSpeedLimitProvider>().As<IDownloadSpeedLimitProvider>().SingleInstance();
             builder.RegisterInstance(new PayloadHandler(payload)).AsSelf();
         });
-        var limits = Mock.Container.Resolve<IDownloadSpeedLimitProvider>();
+        var limits = Mock.Container.Resolve<ServerDownloadCalendar>();
         var firstConfig = new DownloadConfiguration
         {
             ChunkCount = 4,
@@ -173,10 +169,10 @@ public class DownloadScheduleThrottleUnitTests : BaseCommandUnitTest<UpdateSched
             firstSamples.Writer.TryWrite((progress.ReceivedBytesSize, Stopwatch.GetTimestamp()));
         secondDownloader.DownloadProgressChanged += (_, progress) =>
             secondSamples.Writer.TryWrite((progress.ReceivedBytesSize, Stopwatch.GetTimestamp()));
-        var command = new UpdateScheduledDownloadLimitsCommand(DateTimeOffset.Parse("2026-10-05T12:00:00Z"));
+        var localTime = DateTimeOffset.Parse("2026-10-05T12:00:00Z");
 
         // Act
-        var initial = await TestHandlerExecuteAsync(command);
+        var initial = await limits.UpdateScheduledLimitsAsync(localTime, CancellationToken);
         var firstTransfer = firstDownloader.DownloadFileTaskAsync("https://schedule.test/first", CancellationToken);
         var soloRate = await MeasureRateAsync(firstSamples.Reader, 128 * 1024, CancellationToken);
         await dbContext
@@ -185,7 +181,7 @@ public class DownloadScheduleThrottleUnitTests : BaseCommandUnitTest<UpdateSched
                 setters => setters.SetProperty(x => x.DownloadStatus, Domain.DownloadStatus.Downloading),
                 CancellationToken
             );
-        var joined = await TestHandlerExecuteAsync(command);
+        var joined = await limits.UpdateScheduledLimitsAsync(localTime, CancellationToken);
         var secondTransfer = secondDownloader.DownloadFileTaskAsync("https://schedule.test/second", CancellationToken);
         var sharedRates = await Task.WhenAll(
             MeasureRateAsync(firstSamples.Reader, 128 * 1024, CancellationToken),
@@ -199,10 +195,10 @@ public class DownloadScheduleThrottleUnitTests : BaseCommandUnitTest<UpdateSched
                 setters => setters.SetProperty(x => x.DownloadStatus, Domain.DownloadStatus.Paused),
                 CancellationToken
             );
-        var paused = await TestHandlerExecuteAsync(command);
+        var paused = await limits.UpdateScheduledLimitsAsync(localTime, CancellationToken);
         var remainingRate = await MeasureRateAsync(secondSamples.Reader, 128 * 1024, CancellationToken);
         settings.DownloadManagerSettings.DownloadSchedule = new DownloadSchedule();
-        var released = await TestHandlerExecuteAsync(command);
+        var released = await limits.UpdateScheduledLimitsAsync(localTime, CancellationToken);
         await using var downloaded = await secondTransfer.WaitAsync(TimeSpan.FromSeconds(20), CancellationToken);
         using var contents = new MemoryStream();
         await downloaded.CopyToAsync(contents, CancellationToken);

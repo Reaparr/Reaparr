@@ -1,14 +1,7 @@
 namespace Reaparr.Application.Contracts;
 
-public interface IDownloadSpeedLimitProvider : IDisposable
+public interface IDownloadSpeedLimitProvider
 {
-    /// <summary>
-    /// Copies and replaces scheduled allocations. An empty map clears them.
-    /// </summary>
-    /// <param name="limits">Positive limits in bytes per second, keyed by Plex server machine identifier.</param>
-    /// <exception cref="ArgumentOutOfRangeException">An allocation is zero or negative.</exception>
-    void SetScheduledDownloadSpeedLimits(IReadOnlyDictionary<string, long> limits);
-
     /// <summary>
     /// Gets the current scheduled allocation for a server.
     /// </summary>
