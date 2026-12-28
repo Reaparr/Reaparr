@@ -1,4 +1,4 @@
-import type { CaptureResult, CapturedNetworkRequest, PostHog } from 'posthog-js';
+import type { CaptureResult, CapturedNetworkRequest } from 'posthog-js';
 import type { Router } from 'vue-router';
 import { watch } from 'vue';
 import { telemetryApi } from '@api';
@@ -191,7 +191,97 @@ export function maskReplayNetworkRequest(data: CapturedNetworkRequest): Captured
 	return masked;
 }
 
-function sanitizeValue(value: unknown, propertyName: string): unknown {
+// Session entry, previous page and buffered heatmap points can belong to different routes.
+function routeTemplate(value: unknown, router: Router): string | undefined {
+	if (typeof value !== 'string') return;
+	let path: string;
+	if (value.startsWith('/') && !value.startsWith('//')) {
+		path = value.split(/[?#]/, 1)[0]!;
+	} else {
+		if (!URL.canParse(value)) return;
+		const url = new URL(value);
+		if (url.origin !== window.location.origin) return;
+		path = url.pathname;
+	}
+	const base = router.options.history.base;
+	if (base && base !== '/') {
+		if (path !== base && !path.startsWith(`${base}/`)) return;
+		path = path.slice(base.length) || '/';
+	}
+	const current = router.currentRoute.value;
+	const route = current.path === path && current.matched.length ? current : router.resolve({ path });
+	return route.matched.at(-1)?.path;
+}
+
+function heatmapByRoute(value: Record<string, unknown>, router: Router): Record<string, unknown[]> {
+	const grouped: Record<string, unknown[]> = {};
+	for (const [url, points] of Object.entries(value)) {
+		const route = routeTemplate(url, router);
+		if (!route || !Array.isArray(points)) continue;
+		const bucket = grouped[route] ??= [];
+		for (const { x, y, target_fixed, type } of points) {
+			if (typeof x === 'number' && typeof y === 'number' && /^(click|mousemove|rageclick|deadclick)$/.test(type)) {
+				bucket.push({ x, y, target_fixed: target_fixed === true, type });
+			}
+		}
+	}
+	return grouped;
+}
+
+const routeProperties: Record<string, true> = {
+	$current_url: true, $pathname: true, $initial_current_url: true, $initial_pathname: true,
+	$session_entry_url: true, $session_entry_pathname: true, $prev_pageview_pathname: true,
+};
+const browserProperties: Record<string, true> = {
+	token: true, distinct_id: true, $anon_distinct_id: true, $user_id: true, $device_id: true, $is_identified: true,
+	$had_persisted_distinct_id: true, $session_id: true, $window_id: true, $pageview_id: true, $prev_pageview_id: true,
+	$process_person_profile: true, $insert_id: true, $time: true, $lib: true, $lib_version: true, $config_defaults: true,
+	$app_version: true, build_date: true, runtime_mode: true, platform: true, runtime_identifier: true, release_channel: true,
+	runtime_environment: true, $browser: true, $os: true, $device_type: true, $viewport_width: true, $viewport_height: true,
+	$device_model: true, $timezone: true, $timezone_offset: true,
+	$initial_browser: true, $initial_os: true, $initial_device_type: true, $duration: true, $recording_status: true,
+	$event_type: true, $ce_version: true, $copy_type: true, $dead_swipe_direction: true,
+};
+// PostHog can still attach campaign IDs persisted before save_campaign_params was disabled.
+const campaignProperties: Record<string, true> = {
+	ph_keyword: true, gad_source: true, mc_cid: true, gclid: true, gclsrc: true, dclid: true, gbraid: true, wbraid: true,
+	fbclid: true, msclkid: true, twclid: true, li_fat_id: true, igshid: true, ttclid: true, rdt_cid: true, epik: true,
+	qclid: true, sccid: true, sscid: true, oppref: true, bfcid: true, irclid: true, _kx: true,
+};
+
+// The SDK also sends a serialized chain, sometimes without an accompanying $elements array.
+const structuralChain = /^[a-z][a-z0-9-]*:nth-child="\d+"nth-of-type="\d+"(?:;[a-z][a-z0-9-]*:nth-child="\d+"nth-of-type="\d+")*$/;
+const staticControlSelectors: Record<string, true> = {
+	'.q-btn': true, '.q-field': true, '.q-toggle': true, '.login-button': true, '.update-button': true,
+	'.download-confirmation-actions': true, '[data-cy="navigation-drawer-toggle"]': true, '[data-cy="account-selector-btn"]': true,
+	'[data-cy="notifications-button"]': true, '[data-cy="login-submit-button"]': true,
+	'[data-cy="download-confirmation-submit"]': true, '[data-cy="download-confirmation-retry"]': true,
+};
+
+function structuralElement(element: Record<string, unknown>): Record<string, unknown> {
+	const { tag_name, nth_child, nth_of_type, classes } = element;
+	const result: Record<string, unknown> = { tag_name, nth_child, nth_of_type };
+	if (Array.isArray(classes)) result.classes = classes.filter((name) => staticControlSelectors[`.${name}`] === true);
+	const control = element['attr__data-cy'];
+	if (typeof control === 'string' && staticControlSelectors[`[data-cy="${control}"]`] === true) result['attr__data-cy'] = control;
+	return result;
+}
+
+function webVital(metric: Record<string, unknown>): Record<string, unknown> {
+	const { name, value, delta, rating, id, navigationType, timestamp, $session_id, $window_id, attribution } = metric;
+	const result: Record<string, unknown> = { name, value, delta, rating, id, navigationType, timestamp, $session_id, $window_id };
+	// Attribution also includes resource URLs and DOM targets. Retain only performance measurements.
+	if (attribution) result.attribution = Object.fromEntries(Object.entries(attribution).filter(([, field]) => typeof field === 'number'));
+	return result;
+}
+
+function isBrowserMetadata(key: string, name: string): boolean {
+	return key.startsWith('utm_') || campaignProperties[key] === true || replayUrlPropertyNames[name] === true
+		|| name === 'title' || name === 'host' || name === 'pathname' || name === 'ip'
+		|| name.endsWith('url') || name.endsWith('referrer');
+}
+
+function sanitizeValue(value: unknown, propertyName: string, applicationEvent = false): unknown {
 	if (typeof value === 'string') {
 		const normalizedName = normalizedPropertyName(propertyName);
 		if (normalizedName === 'exceptionmessage' || normalizedName === 'exceptionstacktraceraw') return redactPersonalText(value);
@@ -210,20 +300,19 @@ function sanitizeValue(value: unknown, propertyName: string): unknown {
 					: record;
 			});
 		}
-		return value.map((item) => sanitizeValue(item, propertyName));
+		return value.map((item) => sanitizeValue(item, propertyName, applicationEvent));
 	}
 	if (!value || typeof value !== 'object') return value;
 
-	const normalizedName = normalizedPropertyName(propertyName);
-	if (normalizedName === 'snapshotdata') return value;
-
 	const sanitized: Record<string, unknown> = {};
 	for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-		if (isCredentialProperty(key) || plexAccountPropertyNames[normalizedPropertyName(key)] === true) {
+		const name = normalizedPropertyName(key);
+		if (applicationEvent && (key.startsWith('$') || isBrowserMetadata(key, name))) continue;
+		if (isCredentialProperty(key) || plexAccountPropertyNames[name] === true) {
 			sanitized[key] = '[redacted]';
 			continue;
 		}
-		sanitized[key] = sanitizeValue(child, key);
+		sanitized[key] = sanitizeValue(child, key, applicationEvent);
 	}
 	return sanitized;
 }
@@ -246,18 +335,64 @@ function isIgnoredBrowserException(result: CaptureResult): boolean {
 	});
 }
 
-/** Retain diagnostic properties and original exception context while dropping known browser noise and redacting credentials. */
-export function sanitizeCapture(result: CaptureResult): CaptureResult | null {
+function browserEventProperties(properties: CaptureResult['properties'], router: Router, event: string): CaptureResult['properties'] {
+	const output: CaptureResult['properties'] = {};
+	for (const [key, value] of Object.entries(properties)) {
+		if (browserProperties[key] === true) {
+			output[key] = value;
+		} else if (routeProperties[key] === true) {
+			const route = routeTemplate(value, router);
+			if (route) output[key] = route;
+		} else if (key === '$set' || key === '$set_once') {
+			if (value) output[key] = browserEventProperties(value, router, key);
+		} else if (key === '$browser_version' || key === '$initial_browser_version') {
+			const major = Number.parseInt(String(value), 10);
+			if (Number.isFinite(major)) output[key] = major;
+		} else if (key === '$heatmap_data') {
+			output[key] = heatmapByRoute(value, router);
+		} else if (key === '$elements' && Array.isArray(value)) {
+			output[key] = value.map(structuralElement);
+		} else if (key === '$elements_chain' && typeof value === 'string' && structuralChain.test(value)) {
+			output[key] = value;
+		} else if (key === '$element_selectors' && Array.isArray(value)) {
+			output[key] = value.filter((selector) => staticControlSelectors[selector] === true);
+		} else if (/^\$web_vitals_\w+_event$/.test(key)) {
+			output[key] = webVital(value);
+		} else if (/^\$(prev_pageview_|dead_click_|dead_swipe_|web_vitals_)/.test(key) && (typeof value === 'number' || typeof value === 'boolean')) {
+			output[key] = value;
+		} else if (event === '$exception' && key.startsWith('$exception_')) {
+			output[key] = sanitizeValue(value, key);
+		} else if ((!event.startsWith('$') || event === '$exception') && !key.startsWith('$')) {
+			// Only explicit application events and errors have application-specific properties.
+			const name = normalizedPropertyName(key);
+			if (isBrowserMetadata(key, name)) continue;
+			output[key] = isCredentialProperty(key) || plexAccountPropertyNames[name] === true
+				? '[redacted]'
+				: sanitizeValue(value, key, event !== '$exception');
+		}
+	}
+	return output;
+}
+
+/** Restrict SDK-added context after enrichment, without rewriting recorder data. */
+export function sanitizeCapture(result: CaptureResult, router: Router): CaptureResult | null {
 	if (isIgnoredBrowserException(result)) return null;
+	if (result.event === '$snapshot') {
+		const { $snapshot_data, token, ...metadata } = result.properties;
+		return {
+			...result,
+			properties: { ...sanitizeValue(metadata, '') as CaptureResult['properties'], token, $snapshot_data },
+			$set: result.$set && sanitizeValue(result.$set, '') as CaptureResult['$set'],
+			$set_once: result.$set_once && sanitizeValue(result.$set_once, '') as CaptureResult['$set_once'],
+		};
+	}
+	const properties = browserEventProperties(result.properties, router, result.event);
+	properties.$geoip_disable = false;
 	return {
 		...result,
-		properties: {
-			...(sanitizeValue(result.properties, '') as CaptureResult['properties']),
-			// The native public project key is a required transport field, not a user credential.
-			token: result.properties.token,
-		},
-		$set: result.$set ? sanitizeValue(result.$set, '') as CaptureResult['$set'] : result.$set,
-		$set_once: result.$set_once ? sanitizeValue(result.$set_once, '') as CaptureResult['$set_once'] : result.$set_once,
+		properties,
+		$set: result.$set && browserEventProperties(result.$set, router, '$set'),
+		$set_once: result.$set_once && browserEventProperties(result.$set_once, router, '$set_once'),
 	};
 }
 
@@ -267,14 +402,6 @@ function getBackendHostname(baseUrl: string): string | undefined {
 	} catch {
 		return undefined;
 	}
-}
-
-function capturePageview(client: PostHog): void {
-	const properties: Record<string, string> = {
-		$current_url: redactUrlCredentials(window.location.href),
-	};
-	if (document.referrer) properties.$referrer = redactUrlCredentials(document.referrer);
-	client.capture('$pageview', properties);
 }
 
 export default defineNuxtPlugin({
@@ -302,7 +429,7 @@ export default defineNuxtPlugin({
 					.replace(/\/e\/e\/$/, '/e/submit-batch/');
 				return url;
 			},
-			before_send: sanitizeCapture,
+			before_send: (result) => sanitizeCapture(result, router),
 			mask_all_text: true,
 			mask_all_element_attributes: true,
 			session_recording: {
@@ -351,7 +478,7 @@ export default defineNuxtPlugin({
 			client.startExceptionAutocapture(exceptionAutocaptureConfig);
 			client.startSessionRecording();
 			activeIdentity = bootstrap.distinctId;
-			capturePageview(client);
+			client.capture('$pageview');
 		}
 
 		let bootstrapRequestStarted = false;
@@ -372,7 +499,7 @@ export default defineNuxtPlugin({
 
 		router.afterEach((to, from, failure) => {
 			if (!activeIdentity || failure || to.path === from.path) return;
-			capturePageview(client);
+			client.capture('$pageview');
 		});
 		nuxtApp.hook('vue:error', (error) => {
 			if (activeIdentity) client.captureException(error);

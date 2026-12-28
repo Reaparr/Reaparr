@@ -271,7 +271,7 @@ describe('Telemetry diagnostics', () => {
 			body: { result: 'safe-plex-response-marker', customAuthenticationToken: 'network-credential-sentinel' },
 			headers: { 'content-type': 'application/json', 'x-debug-response': 'safe-plex-header-marker' },
 		});
-		cy.visit(route('/').replace('localhost', 'reaparr.localhost'));
+		cy.visit(`${route('/').replace('localhost', 'reaparr.localhost')}?utm_source=private-campaign&search=private-query`);
 		cy.getCy('account-selector-btn').should('be.visible').click();
 		cy.wrap(null, { timeout: 30000 }).should(() => {
 			expect(nativeCaptures.some((capture) => capture.event === '$snapshot'), 'native recorder started').to.equal(true);
@@ -303,8 +303,15 @@ describe('Telemetry diagnostics', () => {
 			expect(recorded).not.to.contain('safe-plex-header-marker');
 			expect(recorded).not.to.contain('network-credential-sentinel');
 			const pageview = nativeCaptures.find((capture) => capture.event === '$pageview');
-			expect(pageview?.properties.$current_url).to.contain('/');
+			expect(pageview?.properties.$current_url).to.equal('/');
 			expect(pageview?.properties.$geoip_disable).to.equal(false);
+			const analytics = nativeCaptures.filter((capture) => capture.event !== '$snapshot');
+			const payload = JSON.stringify(analytics);
+			expect(payload).not.to.contain('private-campaign');
+			expect(payload).not.to.contain('private-query');
+			for (const { properties } of analytics) {
+				expect(properties).not.to.have.any.keys('$host', '$referrer', '$referring_domain', '$raw_user_agent', 'title');
+			}
 			expect(pageview?.properties.release_channel).to.equal('dev');
 			expect(pageview?.properties.runtime_environment).to.equal('Production');
 			expect(pageview?.properties.platform).to.equal('browser');
@@ -419,7 +426,7 @@ describe('Telemetry diagnostics', () => {
 			expect(mutations.some((mutation) => mutation.text === '*'.repeat('post-logout-input-secret'.length)), 'native masked input after logout').to.equal(true);
 			expect(JSON.stringify(nativeCaptures.filter((event) => event.event === '$snapshot'))).not.to.contain('post-logout-input-secret');
 			const pageviews = nativeCaptures.filter((event) => event.event === '$pageview');
-			expect(pageviews.at(-1)?.properties.$current_url).to.contain('/login');
+			expect(pageviews.at(-1)?.properties.$current_url).to.equal('/login');
 			pageviews.forEach((event) => {
 				expect(event.properties.distinct_id).to.equal(identity);
 				expect(event.properties.$session_id).to.equal(session);
@@ -479,9 +486,8 @@ describe('Telemetry diagnostics', () => {
 			}, 0);
 		});
 		cy.wrap(null, { timeout: 15000 }).should(() => {
-			const pageviews = nativeCaptures.filter((event) => event.event === '$pageview' && String(event.properties.$current_url).endsWith('/login'));
+			const pageviews = nativeCaptures.filter((event) => event.event === '$pageview' && event.properties.$current_url === '/login');
 			expect(pageviews, 'fresh login startup pageview').to.have.length(1);
-			expect(pageviews[0]?.properties.$current_url, 'login startup pageview').to.contain('/login');
 			expect(pageviews[0]?.properties.distinct_id, 'public bootstrap identity').to.equal(bootstrap.distinctId);
 		});
 		let snapshotsBeforeCredentials = 0;
@@ -498,6 +504,9 @@ describe('Telemetry diagnostics', () => {
 			const probe = document.createElement('div');
 			probe.dataset.cy = 'native-interaction-probe';
 			probe.dataset.probeSecret = 'native-attribute-secret';
+			probe.id = 'native-dynamic-id-secret';
+			probe.setAttribute('data-ph-capture-attribute-private-label', 'native-augment-secret');
+			probe.setAttribute('aria-label', 'native-label-secret');
 			probe.setAttribute('role', 'button');
 			probe.textContent = 'native-rendered-text-secret';
 			probe.style.cssText = 'position:fixed;top:80px;left:20px;z-index:10000;cursor:pointer;user-select:none';
@@ -528,8 +537,12 @@ describe('Telemetry diagnostics', () => {
 				expect(event.properties.distinct_id).to.equal(bootstrap.distinctId);
 				expect(event.properties.$session_id).to.be.a('string').and.not.equal('');
 			});
-			expect(JSON.stringify(interactions), 'native autocapture masks text').not.to.contain('native-rendered-text-secret');
-			expect(JSON.stringify(interactions), 'native autocapture masks attributes').not.to.contain('native-attribute-secret');
+			expect(interactions.some(({ properties }) => Boolean(properties.$elements_chain)
+				|| (Array.isArray(properties.$elements) && properties.$elements.length > 0)), 'native click hierarchy').to.equal(true);
+			const interactionPayload = JSON.stringify(interactions);
+			for (const secret of ['native-rendered-text-secret', 'native-attribute-secret', 'native-augment-secret', 'native-dynamic-id-secret', 'native-label-secret']) {
+				expect(interactionPayload).not.to.contain(secret);
+			}
 			const snapshots = nativeCaptures.filter((event) => event.event === '$snapshot');
 			expect(snapshots.length, 'login replay snapshot').to.be.greaterThan(0);
 			expect(snapshots.length, 'login credential replay snapshot').to.be.greaterThan(snapshotsBeforeCredentials);
@@ -557,9 +570,13 @@ describe('Telemetry diagnostics', () => {
 					&& list.some((exception) => asRecord(exception)?.value === expectedExceptionMessage);
 			}), 'native original exception').to.equal(true);
 			expect(nativeCaptures.some((event) => event.event === '$rageclick'), 'native rageclick').to.equal(true);
-			expect(nativeCaptures.some((event) => event.event === '$$heatmap'), 'native heatmap').to.equal(true);
+			const heatmapRoutes = nativeCaptures.filter((event) => event.event === '$$heatmap')
+				.flatMap((event) => Object.keys(asRecord(event.properties.$heatmap_data) ?? {}));
+			expect(heatmapRoutes, 'native heatmap').not.to.be.empty;
+			expect(heatmapRoutes.every((path) => path === '/' || path === '/login'), 'heatmap route templates').to.equal(true);
 			const vitals = nativeCaptures.find((event) => event.event === '$web_vitals' && typeof event.properties.$web_vitals_FCP_value === 'number');
 			expect(vitals?.properties.$web_vitals_FCP_value, 'native web vitals FCP').to.be.a('number').and.greaterThan(0);
+			expect(asRecord(vitals?.properties.$web_vitals_FCP_event)).not.to.have.any.keys('$current_url', 'navigationURL');
 		});
 	});
 });

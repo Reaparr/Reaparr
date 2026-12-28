@@ -1,7 +1,7 @@
 import { beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { ref } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
-import type { Router } from 'vue-router';
+import { createMemoryHistory, createRouter, type Router } from 'vue-router';
 import type { CaptureResult, CapturedNetworkRequest, PostHogConfig } from 'posthog-js';
 import { mockNuxtImport } from '@nuxt/test-utils/runtime';
 
@@ -61,6 +61,16 @@ const bootstrap: BrowserTelemetryBootstrapDTO = {
 	platform: 'Linux',
 };
 
+const privacyRouter = createRouter({
+	history: createMemoryHistory('/reaparr'),
+	routes: [
+		{ path: '/', component: {} },
+		{ path: '/login', component: {} },
+		{ path: '/movies/:libraryId/details/:movieId', component: {} },
+		{ path: '/settings/advanced', component: {} },
+	],
+});
+
 function runPlugin(router: Router, hooks: Map<string, PluginHook>): void {
 	const app: PluginApp = {
 		$router: router,
@@ -92,7 +102,108 @@ describe('PostHog browser plugin', () => {
 		posthogMock.client.get_distinct_id.mockReturnValue(bootstrap.distinctId);
 	});
 
-	test('Should retain diagnostic URLs and payloads while redacting credentials', () => {
+	test.each(['$pageview', '$pageleave', 'navigation'])('Should use registered routes and retain GeoIP and correlation for %s', (event) => {
+		const path = '/reaparr/movies/42/details/321';
+		const url = `${window.location.origin}${path}?search=private#details`;
+		const route = '/movies/:libraryId/details/:movieId';
+		const result = sanitizeCapture({
+			uuid: '00000000-0000-4000-8000-000000000030', event,
+			properties: {
+				token: bootstrap.projectToken, distinct_id: bootstrap.distinctId, $session_id: 'session', $window_id: 'window',
+				$pageview_id: 'page', $app_version: bootstrap.releaseVersion, $geoip_disable: true,
+				$current_url: url, $pathname: path, $session_entry_url: `${window.location.origin}/reaparr/login?from=private`,
+				$prev_pageview_pathname: '/reaparr/settings/advanced', $prev_pageview_duration: 4.25,
+				$browser: 'Chrome', $browser_version: '140.3.1', $os: 'Linux', $device_type: 'Desktop',
+				$raw_user_agent: 'private', $device_model: 'Pixel 7', $host: 'private', $referrer: url, title: 'private',
+				$timezone: 'Europe/Amsterdam', $timezone_offset: -60,
+				$lib_custom_api_host: 'private', $session_entry_referring_domain: 'private',
+				utm_source: 'private', gclid: 'private', ph_keyword: 'private',
+				$set: { $current_url: url, $host: 'private' },
+				$set_once: { $initial_pathname: path, $initial_referrer: url, $initial_browser_version: 140.3 },
+			},
+			$set: { $app_version: bootstrap.releaseVersion, $current_url: '/outside-base', $geoip_disable: true },
+			$set_once: { $initial_current_url: url, $initial_referring_domain: 'private', $initial_pathname: '/reaparr/unregistered' },
+		}, privacyRouter);
+
+		expect(result?.properties).toEqual({
+			token: bootstrap.projectToken, distinct_id: bootstrap.distinctId, $session_id: 'session', $window_id: 'window',
+			$pageview_id: 'page', $app_version: bootstrap.releaseVersion, $geoip_disable: false,
+			$current_url: route, $pathname: route, $session_entry_url: '/login',
+			$prev_pageview_pathname: '/settings/advanced', $prev_pageview_duration: 4.25,
+			$browser: 'Chrome', $browser_version: 140, $os: 'Linux', $device_type: 'Desktop',
+			$device_model: 'Pixel 7', $timezone: 'Europe/Amsterdam', $timezone_offset: -60,
+			$set: { $current_url: route }, $set_once: { $initial_pathname: route, $initial_browser_version: 140 },
+		});
+		expect(result?.$set).toEqual({ $app_version: bootstrap.releaseVersion });
+		expect(result?.$set_once).toEqual({ $initial_current_url: route });
+	});
+
+	test.each(['$autocapture', '$rageclick', '$dead_click'])('Should keep only structural interaction details for %s', (event) => {
+		const result = sanitizeCapture({
+			uuid: '00000000-0000-4000-8000-000000000031', event,
+			properties: {
+				$event_type: 'click', $dead_click_last_mutation_timestamp: 1234, $input_value: 'private',
+				$selected_content: 'private', $external_click_url: 'https://private.test', custom_label: 'private',
+				$elements_chain: 'button.private:text="private"nth-child="2"nth-of-type="1"',
+				$element_selectors: ['.q-btn', '#private', '[data-cy="account-card-id-7"]'],
+				$elements: [{
+					tag_name: 'button', nth_child: 2, nth_of_type: 1, classes: ['q-btn', 'private'],
+					'attr__data-cy': 'login-submit-button', $el_text: 'private', attr__href: 'https://private.test',
+					attr__title: 'private', 'attr__aria-label': 'private', attr__id: 'private', attr__value: 'private',
+				}, { tag_name: 'div', nth_child: 1, nth_of_type: 1, 'attr__data-cy': 'account-card-id-7' }],
+			},
+		}, privacyRouter);
+
+		expect(result?.properties).toEqual({
+			$geoip_disable: false, $event_type: 'click', $dead_click_last_mutation_timestamp: 1234,
+			$element_selectors: ['.q-btn'],
+			$elements: [
+				{ tag_name: 'button', nth_child: 2, nth_of_type: 1, classes: ['q-btn'], 'attr__data-cy': 'login-submit-button' },
+				{ tag_name: 'div', nth_child: 1, nth_of_type: 1 },
+			],
+		});
+	});
+
+	test('Should retain the masked SDK hierarchy when no element array is sent', () => {
+		const chain = 'button:nth-child="2"nth-of-type="1";body:nth-child="1"nth-of-type="1"';
+		const result = sanitizeCapture({
+			uuid: '00000000-0000-4000-8000-000000000032', event: '$autocapture', properties: { $elements_chain: chain },
+		}, privacyRouter);
+		expect(result?.properties.$elements_chain).toBe(chain);
+	});
+
+	test('Should merge buffered heatmap points by registered route without exposing URLs', () => {
+		const click = { x: 10, y: 20, target_fixed: true, type: 'click' };
+		const movement = { x: 13, y: 24, target_fixed: false, type: 'mousemove' };
+		const result = sanitizeCapture({
+			uuid: '00000000-0000-4000-8000-000000000033', event: '$$heatmap',
+			properties: { $heatmap_data: {
+				[`${window.location.origin}/reaparr/movies/1/details/2?q=private`]: [{ ...click, label: 'private' }],
+				[`${window.location.origin}/reaparr/movies/3/details/4#private`]: [movement],
+				'https://external.test/reaparr/login': [click],
+			} },
+		}, privacyRouter);
+		expect(result?.properties.$heatmap_data).toEqual({ '/movies/:libraryId/details/:movieId': [click, movement] });
+	});
+
+	test('Should retain Web Vitals measurements without navigation URLs or DOM targets', () => {
+		const result = sanitizeCapture({
+			uuid: '00000000-0000-4000-8000-000000000034', event: '$web_vitals',
+			properties: {
+				$web_vitals_LCP_value: 123.45,
+				$web_vitals_LCP_event: {
+					name: 'LCP', value: 123.45, timestamp: 456, $session_id: 'session', $current_url: 'private', navigationURL: 'private',
+					attribution: { url: 'private', target: '#private', resourceLoadDuration: 42.75 },
+				},
+			},
+		}, privacyRouter);
+		expect(result?.properties.$web_vitals_LCP_value).toBe(123.45);
+		expect(result?.properties.$web_vitals_LCP_event).toEqual({
+			name: 'LCP', value: 123.45, timestamp: 456, $session_id: 'session', attribution: { resourceLoadDuration: 42.75 },
+		});
+	});
+
+	test('Should preserve replay URLs and diagnostic payloads while excluding external browser URLs', () => {
 		// Arrange / Act
 		const url = redactUrlCredentials('https://user:password@example.test/path?q=movie&token=secret#details');
 		expect(url).toBe('https://example.test/path?q=movie&token=%5Bredacted%5D#details');
@@ -114,14 +225,14 @@ describe('PostHog browser plugin', () => {
 			token: bootstrap.projectToken, request: { body: { search: 'movie', password: 'secret' } },
 			response: { headers: { Authorization: 'Bearer secret', 'Content-Type': 'application/json' }, data: { found: true } },
 			$current_url: 'https://user:password@example.test/page?q=movie#fragment',
-		}, $set_once: { $initial_current_url: 'https://example.test/start?q=movie#details' } } satisfies CaptureResult);
+		}, $set_once: { $initial_current_url: 'https://example.test/start?q=movie#details' } } satisfies CaptureResult, privacyRouter);
 		expect(exception).not.toBeNull();
 		expect(exception!.properties).toMatchObject({ token: bootstrap.projectToken,
 			request: { body: { search: 'movie', password: '[redacted]' } },
 			response: { headers: { Authorization: '[redacted]' }, data: { found: true } },
-			$current_url: 'https://example.test/page?q=movie#fragment',
 		});
-		expect(exception!.$set_once).toEqual({ $initial_current_url: 'https://example.test/start?q=movie#details' });
+		expect(exception!.properties).not.toHaveProperty('$current_url');
+		expect(exception!.$set_once).toEqual({});
 
 		const snapshot = sanitizeCapture({
 			uuid: '00000000-0000-4000-8000-000000000002',
@@ -135,7 +246,7 @@ describe('PostHog browser plugin', () => {
 					},
 				}],
 			},
-		} satisfies CaptureResult);
+		} satisfies CaptureResult, privacyRouter);
 		expect(snapshot).not.toBeNull();
 		expect(snapshot!.properties.token).toBe(bootstrap.projectToken);
 		expect(snapshot!.properties?.$snapshot_data).toEqual([{
@@ -171,8 +282,8 @@ describe('PostHog browser plugin', () => {
 		};
 
 		// Act / Assert
-		expect(sanitizeCapture(listEvent)).toBeNull();
-		expect(sanitizeCapture(flatEvent)).toBeNull();
+		expect(sanitizeCapture(listEvent, privacyRouter)).toBeNull();
+		expect(sanitizeCapture(flatEvent, privacyRouter)).toBeNull();
 	});
 
 	test('Should retain genuine application exceptions with $exception_list', () => {
@@ -187,7 +298,7 @@ describe('PostHog browser plugin', () => {
 		};
 
 		// Act
-		const sanitized = sanitizeCapture(appException);
+		const sanitized = sanitizeCapture(appException, privacyRouter);
 
 		// Assert
 		expect(sanitized).not.toBeNull();
@@ -263,11 +374,14 @@ describe('PostHog browser plugin', () => {
 			properties: {
 				token: bootstrap.projectToken, activeAccountId: 7, access: [{ plexAccountId: 7, plexAccountName: 'private-user' }],
 				title: 'Inception', plexLibraryId: 3, plexServerId: 1, uuid: 'media-uuid',
+				context: [{ target: 'navigation_drawer', href: 'https://private.test', $host: 'private.test', title: 'private' }],
 			},
-		});
+		}, privacyRouter);
+		expect(masked?.properties).not.toHaveProperty('title');
+		expect(masked?.properties.context).toEqual([{ target: 'navigation_drawer' }]);
 		expect(masked?.properties).toMatchObject({
 			activeAccountId: '[redacted]', access: [{ plexAccountId: '[redacted]', plexAccountName: '[redacted]' }],
-			title: 'Inception', plexLibraryId: 3, plexServerId: 1, uuid: 'media-uuid',
+			plexLibraryId: 3, plexServerId: 1, uuid: 'media-uuid',
 		});
 	});
 
@@ -285,7 +399,7 @@ describe('PostHog browser plugin', () => {
 		};
 
 		// Act
-		const sanitized = sanitizeCapture(exception);
+		const sanitized = sanitizeCapture(exception, privacyRouter);
 
 		// Assert
 		expect(sanitized).not.toBeNull();
@@ -376,6 +490,7 @@ describe('PostHog browser plugin', () => {
 		});
 		expect(posthogMock.client.startExceptionAutocapture).toHaveBeenCalledOnce();
 		expect(posthogMock.client.reset).toHaveBeenCalledOnce();
+		expect(posthogMock.client.capture.mock.calls.filter(([event]) => event === '$pageview')).toHaveLength(3);
 		expect(posthogMock.client.stopSessionRecording).not.toHaveBeenCalled();
 		expect(posthogMock.client.stopExceptionAutocapture).not.toHaveBeenCalled();
 		expect(posthogMock.client.identify).toHaveBeenCalledExactlyOnceWith(bootstrap.distinctId, {

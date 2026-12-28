@@ -42,6 +42,7 @@ Use available generic framework skills only for gaps, not to replace project con
 - Use Vue Composition API and `<script setup lang="ts">`. Follow Nuxt's registered auto-imports in SFCs; import Reaparr stores explicitly from `@store`, never `#imports`, even when older code differs. Use VueUse `get`/`set` for refs in scripts; templates unwrap refs.
 - Keep existing RxJS flows observable. Component subscriptions use `useSubscription` from `@vueuse/rxjs`; store and plugin lifetimes are different. Follow `reaparr-pinia-store` for setup, reset and teardown rather than copying component cleanup.
 - Use `consola` for application logging; ESLint enforces the console restriction in client sources. Preserve actionable failure context without credentials.
+- `src/plugins/2.posthog.client.ts` restricts PostHog event and person properties after SDK enrichment. Use registered route templates for page context and heatmap keys, never real URLs, hosts, titles or referrers. Keep structural autocapture, not DOM content or dynamic selectors. Preserve native identity, session and performance fields. Session recording has separate masking hooks; leave its snapshot payload opaque.
 
 ### Utility Functions
 
