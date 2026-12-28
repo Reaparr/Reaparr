@@ -501,9 +501,12 @@ public class StartDownloadTaskCommandHandoffUnitTests : BaseCommandUnitTest<Star
     )
     {
         // Arrange
+        var calendar = new Mock<IServerDownloadCalendar>(MockBehavior.Strict);
         SetupDependencies(builder =>
-            builder.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>().SingleInstance()
-        );
+        {
+            builder.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>().SingleInstance();
+            builder.RegisterInstance(calendar.Object).As<IServerDownloadCalendar>();
+        });
         await SetupDatabase(31831, config =>
         {
             config.PlexServerCount = 1;
@@ -594,9 +597,16 @@ public class StartDownloadTaskCommandHandoffUnitTests : BaseCommandUnitTest<Star
             else
                 stopSetup.ReturnsAsync(stopFails ? Result.Fail("Stop failed") : Result.Ok()).Verifiable(Times.Once());
         }
+        calendar
+            .Setup(x => x.IsHeldAsync(startedKey.PlexServerId))
+            .ReturnsAsync(false)
+            .Verifiable(Times.Once());
         if (startedStatusDuringHandoff == DownloadStatus.Downloading && !stopFails)
         {
-            Mock.SetupCommand(It.IsAny<UpdateScheduledDownloadLimitsCommand>).ReturnOk().Verifiable(Times.Once());
+            calendar
+                .Setup(x => x.UpdateScheduledLimitsAsync(null, CancellationToken.None))
+                .ReturnsAsync(Result.Ok())
+                .Verifiable(Times.Once());
         }
 
         // Act
@@ -643,6 +653,7 @@ public class StartDownloadTaskCommandHandoffUnitTests : BaseCommandUnitTest<Star
         );
         (await dbContext.GetDownloadStatusAsync(activeKey)).ShouldBe(DownloadStatus.Downloading);
         Mock.Mock<IDownloadTaskScheduler>().Verify();
+        calendar.Verify();
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<IDownloadTaskScheduler>()
             .Verify(

@@ -2371,9 +2371,12 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
             if (scenario == "ambiguous-source")
                 fs.AddFile(plain, new MockFileData(original));
         });
+        var calendar = new Mock<IServerDownloadCalendar>(MockBehavior.Strict);
         SetupDependencies(b =>
-            b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>().SingleInstance()
-        );
+        {
+            b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>().SingleInstance();
+            b.RegisterInstance(calendar.Object).As<IServerDownloadCalendar>();
+        });
         Mock.Mock<IDownloadManagerSettings>().SetupGet(x => x.KeepCompletedInDownloadFolder).Returns(false);
         var notifications = Mock.Mock<INotificationIntegration>();
         notifications
@@ -2456,11 +2459,10 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
             file.Exists(stage).ShouldBeFalse();
             file.Exists(task.DownloadFilePath).ShouldBeFalse();
         }
-        Mock.Mock<ICommandExecutor>()
-            .Verify(
-                x => x.Send(It.IsAny<UpdateScheduledDownloadLimitsCommand>(), It.IsAny<CancellationToken>()),
-                Times.Never()
-            );
+        calendar.Verify(
+            x => x.UpdateScheduledLimitsAsync(It.IsAny<DateTimeOffset?>(), It.IsAny<CancellationToken>()),
+            Times.Never()
+        );
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
         Mock.Mock<IEventPublisher>().Verify();

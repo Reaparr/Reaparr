@@ -59,14 +59,16 @@ public class DownloadTaskUpdateDispatcherPhotoUnitTests : BaseUnitTest<DownloadT
                     CancellationToken
                 );
         }
+        var calendar = new Mock<IServerDownloadCalendar>(MockBehavior.Strict);
+        SetupDependencies(builder => builder.RegisterInstance(calendar.Object).As<IServerDownloadCalendar>());
         if (!progressOnly && status == DownloadStatus.Downloading)
         {
             Mock.Mock<IDownloadTaskScheduler>()
                 .Setup(x => x.IsServerDownloading(target.PlexServerId))
                 .ReturnsAsync(true)
                 .Verifiable(Times.Once());
-            Mock.Mock<ICommandExecutor>()
-                .Setup(x => x.Send(It.IsAny<UpdateScheduledDownloadLimitsCommand>(), CancellationToken.None))
+            calendar
+                .Setup(x => x.UpdateScheduledLimitsAsync(null, CancellationToken.None))
                 .ReturnsAsync(Result.Ok())
                 .Verifiable(Times.Once());
         }
@@ -195,7 +197,7 @@ public class DownloadTaskUpdateDispatcherPhotoUnitTests : BaseUnitTest<DownloadT
             targetLogs.ShouldContain(x => x.Status == status);
         logs.ShouldNotContain(x => x.DownloadTaskFileId == sibling.Id);
         Mock.Mock<IDownloadTaskScheduler>().Verify();
-        Mock.Mock<ICommandExecutor>().Verify();
+        calendar.Verify();
         Mock.Mock<IDownloadHubService>().Verify();
         Mock.Mock<IDownloadHubService>()
             .Verify(
@@ -239,6 +241,8 @@ public class DownloadTaskUpdateDispatcherPhotoUnitTests : BaseUnitTest<DownloadT
         file.DownloadStatus = DownloadStatus.Queued;
         dbContext.DownloadTaskPhotoFolders.Add(folder);
         await dbContext.SaveChangesAsync(CancellationToken);
+        var calendar = new Mock<IServerDownloadCalendar>(MockBehavior.Strict);
+        SetupDependencies(builder => builder.RegisterInstance(calendar.Object).As<IServerDownloadCalendar>());
         var patchReceived = new TaskCompletionSource<IReadOnlyCollection<DownloadPatchDTO>>(
             TaskCreationOptions.RunContinuationsAsynchronously
         );
@@ -292,11 +296,10 @@ public class DownloadTaskUpdateDispatcherPhotoUnitTests : BaseUnitTest<DownloadT
         (await dbContext.DownloadTaskPhotoFolders.SingleAsync(CancellationToken)).ParentId.ShouldBeNull();
         (await dbContext.DownloadTaskPhotoImageFiles.SingleAsync(CancellationToken)).ParentId.ShouldBe(folder.Id);
         Mock.Mock<IDownloadHubService>().Verify();
-        Mock.Mock<ICommandExecutor>()
-            .Verify(
-                x => x.Send(It.IsAny<UpdateScheduledDownloadLimitsCommand>(), It.IsAny<CancellationToken>()),
-                Times.Never()
-            );
+        calendar.Verify(
+            x => x.UpdateScheduledLimitsAsync(It.IsAny<DateTimeOffset?>(), It.IsAny<CancellationToken>()),
+            Times.Never()
+        );
     }
 
     [Test]
@@ -304,6 +307,8 @@ public class DownloadTaskUpdateDispatcherPhotoUnitTests : BaseUnitTest<DownloadT
     {
         // Arrange
         await SetupDatabase(88106, c => c.PlexPhotoLibraryCount = 1);
+        var calendar = new Mock<IServerDownloadCalendar>(MockBehavior.Strict);
+        SetupDependencies(builder => builder.RegisterInstance(calendar.Object).As<IServerDownloadCalendar>());
         var key = new DownloadTaskKey
         {
             Id = Guid.NewGuid(),
@@ -341,10 +346,9 @@ public class DownloadTaskUpdateDispatcherPhotoUnitTests : BaseUnitTest<DownloadT
         upserts.ShouldBeEmpty();
         deletedIds.ShouldBe([key.Id]);
         Mock.Mock<IDownloadHubService>().Verify();
-        Mock.Mock<ICommandExecutor>()
-            .Verify(
-                x => x.Send(It.IsAny<UpdateScheduledDownloadLimitsCommand>(), It.IsAny<CancellationToken>()),
-                Times.Never()
-            );
+        calendar.Verify(
+            x => x.UpdateScheduledLimitsAsync(It.IsAny<DateTimeOffset?>(), It.IsAny<CancellationToken>()),
+            Times.Never()
+        );
     }
 }

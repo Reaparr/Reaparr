@@ -1,55 +1,93 @@
 using NodaTime;
+using NodaTime.TimeZones;
 
 namespace Reaparr.Application;
 
 /// <summary>
-/// Validates and evaluates opt-in weekly Plex server download windows in the server's local wall-clock time.
+/// Resolves the active week and wall clock for admission, queue transitions, speed limits and server status.
 /// </summary>
-/// <remarks>
-/// Windows use ISO weekdays (1 = Monday through 7 = Sunday). A window with an end earlier than its start
-/// (or an end of <c>1440</c> for <c>24:00</c>) continues into the following day. During daylight-saving
-/// transitions, wall-clock hours are authoritative: skipped times never open a window, while repeated
-/// times can match the window more than once.
-/// </remarks>
-internal static class ServerDownloadCalendar
+public sealed partial class ServerDownloadCalendar : IServerDownloadCalendar, IDownloadSpeedLimitProvider, IDisposable
 {
-    private const int MinutesPerDay = 24 * 60;
-    private const int DaysPerWeek = 7;
-    private const int MinutesPerWeek = DaysPerWeek * MinutesPerDay;
+    private const int MINUTES_PER_DAY = 24 * 60;
 
-    // Include a second occurrence if this week's only window falls entirely in a DST gap.
-    private const int WeeksToSearch = 3;
-    private const long TicksPerMinute = TimeSpan.TicksPerMinute;
-    private const long TicksPerDay = TimeSpan.TicksPerDay;
+    // Covers a full week plus a skipped DST slot occurring in the following week.
+    private const int MAX_SEARCH_DAYS = 15;
 
-    internal static PlexServerDTO ToServerDTO(
-        this PlexServer server,
-        IServerSettingsModule settings,
+    private readonly ILogger _log;
+    private readonly IUserSettings _settings;
+    private readonly IReaparrDbContextFactory _dbContextFactory;
+    private readonly TimeProvider _clock;
+
+    public ServerDownloadCalendar(
+        ILogger log,
+        IUserSettings settings,
+        IReaparrDbContextFactory dbContextFactory,
         TimeProvider clock
     )
     {
-        var dto = server.ToDTO();
-        dto.DownloadScheduleStatus = GetStatus(settings, clock, server.MachineIdentifier, server.LocationTimeZone);
-        return dto;
+        _log = log.ForContext<ServerDownloadCalendar>();
+        _settings = settings;
+        _dbContextFactory = dbContextFactory;
+        _clock = clock;
     }
 
-    internal static ServerDownloadScheduleStatusDTO? GetStatus(
-        IServerSettingsModule settings,
-        TimeProvider clock,
-        string machineIdentifier,
-        string? detectedTimeZone
-    ) =>
-        settings.GetDownloadSchedule(machineIdentifier) is { Enabled: true } schedule
-            ? Evaluate(schedule, detectedTimeZone, clock.GetUtcNow())
-            : null;
+    #region IServerDownloadCalendar Queries
 
-    internal static async Task<bool> IsHeldAsync(
-        IReaparrDbContext db,
-        IServerSettingsModule settings,
-        TimeProvider clock,
-        int serverId
+    /// <inheritdoc />
+    public ServerDownloadScheduleStatusDTO? GetStatus(string machineIdentifier, string? detectedTimeZone)
+    {
+        var schedule = GetEffectiveSchedule(machineIdentifier);
+        return schedule.Enabled
+            ? Evaluate(schedule, _settings.DateTimeSettings.TimeZone, detectedTimeZone, _clock.GetUtcNow())
+            : null;
+    }
+
+    /// <inheritdoc />
+    public IReadOnlyDictionary<string, ServerDownloadScheduleStatusDTO?> GetStatuses(
+        IReadOnlyCollection<PlexServer> servers
     )
     {
+        var globalSchedule = _settings.DownloadManagerSettings.DownloadSchedule;
+        if (servers.Count == 0 || (!globalSchedule.Enabled && !HasEnabledServerSchedule()))
+            return new Dictionary<string, ServerDownloadScheduleStatusDTO?>(StringComparer.Ordinal);
+
+        var customSchedules = BuildCustomScheduleLookup();
+        var now = _clock.GetUtcNow();
+        var reaparrTimeZone = _settings.DateTimeSettings.TimeZone;
+        ServerDownloadScheduleStatusDTO? inheritedStatus = null;
+        var statuses = new Dictionary<string, ServerDownloadScheduleStatusDTO?>(servers.Count, StringComparer.Ordinal);
+
+        foreach (var server in servers)
+        {
+            if (statuses.ContainsKey(server.MachineIdentifier))
+                continue;
+
+            if (customSchedules.GetValueOrDefault(server.MachineIdentifier) is { Enabled: true } customSchedule)
+                statuses[server.MachineIdentifier] = Evaluate(
+                    customSchedule,
+                    reaparrTimeZone,
+                    server.LocationTimeZone,
+                    now
+                );
+            else if (globalSchedule.Enabled)
+                statuses[server.MachineIdentifier] = inheritedStatus ??= Evaluate(
+                    globalSchedule,
+                    reaparrTimeZone,
+                    null,
+                    now
+                );
+        }
+
+        return statuses;
+    }
+
+    /// <inheritdoc />
+    public bool IsScheduleEnabled(string machineIdentifier) => GetEffectiveSchedule(machineIdentifier).Enabled;
+
+    /// <inheritdoc />
+    public async Task<bool> IsHeldAsync(int serverId)
+    {
+        using var db = await _dbContextFactory.CreateAsync();
         var server = await db
             .PlexServers.Where(x => x.Id == serverId)
             .Select(x => new
@@ -59,216 +97,226 @@ internal static class ServerDownloadCalendar
                 x.LocationTimeZone,
             })
             .SingleOrDefaultAsync(CancellationToken.None);
-        if (server is null || server.IsDownloadsPausedByUser)
-            return true;
-        if (settings.GetDownloadSchedule(server.MachineIdentifier) is not { Enabled: true } schedule)
-            return false;
 
-        // Dispatch only needs the current decision, not a search for the next transition.
-        var zone = ResolveZone(schedule.TimeZone ?? server.LocationTimeZone);
-        return zone is null
-            || !IsValid(schedule)
-            || !IsActive(
-                Instant.FromDateTimeOffset(clock.GetUtcNow()).InZone(zone).LocalDateTime,
-                BuildWeeklyIntervals(schedule.Windows)
-            );
+        return server is null
+            || server.IsDownloadsPausedByUser
+            || IsPausedBySchedule(server.MachineIdentifier, server.LocationTimeZone);
     }
 
-    /// <summary>
-    /// Returns whether a schedule is structurally valid. A <see langword="null"/> schedule is valid, and a
-    /// disabled schedule may have no windows, but every present list must be non-null and every value valid.
-    /// </summary>
-    internal static bool IsValid(ServerDownloadSchedule? schedule)
+    /// <inheritdoc />
+    public bool IsPausedBySchedule(string machineIdentifier, string? detectedTimeZone)
     {
-        if (schedule is null)
-            return true;
-
-        if (schedule.Windows is null)
-            return false;
-
-        if (schedule.TimeZone is not null && ResolveZone(schedule.TimeZone) is null)
-            return false;
-
-        foreach (var window in schedule.Windows)
-        {
-            if (window is null || window.Days is null || window.Days.Count == 0)
-                return false;
-
-            foreach (var day in window.Days)
-            {
-                if (day is < 1 or > 7)
-                    return false;
-            }
-
-            if (window.FromMinute is < 0 or >= MinutesPerDay)
-                return false;
-
-            if (window.UntilMinute is < 0 or > MinutesPerDay)
-                return false;
-
-            if (window.FromMinute == window.UntilMinute)
-                return false;
-        }
-
-        return !schedule.Enabled || schedule.Windows.Count > 0;
+        var schedule = GetEffectiveSchedule(machineIdentifier);
+        return schedule.Enabled
+            && GetCurrentPoint(schedule, _settings.DateTimeSettings.TimeZone, detectedTimeZone, _clock.GetUtcNow())
+                == DownloadSchedule.Pause;
     }
 
-    /// <summary>
-    /// Evaluates the schedule at <paramref name="now"/>, returning <see langword="null"/> only when the schedule
-    /// is absent or disabled. An active schedule without a usable time zone or with invalid data is denied.
-    /// The returned instant, when present, is the next real state change (opening or closing) after <paramref name="now"/>.
-    /// </summary>
-    internal static ServerDownloadScheduleStatusDTO? Evaluate(
-        ServerDownloadSchedule? schedule,
+    /// <inheritdoc />
+    public (bool IsPaused, DateTimeOffset? NextChangeAt) GetQueueState(
+        string machineIdentifier,
+        string? detectedTimeZone
+    )
+    {
+        var schedule = GetEffectiveSchedule(machineIdentifier);
+        if (!schedule.Enabled)
+            return default;
+
+        if (!TryResolveSchedule(schedule, _settings.DateTimeSettings.TimeZone, detectedTimeZone, out var zone, out _))
+            return (true, null);
+
+        // Rate changes are handled by the speed-limit job, not by queue admission.
+        if (!schedule.Days.Values.Any(day => day.ContainsValue(DownloadSchedule.Pause)))
+            return default;
+
+        var now = Instant.FromDateTimeOffset(_clock.GetUtcNow());
+        var isPaused = EvaluatePointAt(schedule, now.InZone(zone!).LocalDateTime) == DownloadSchedule.Pause;
+        var currentPoint = isPaused ? DownloadSchedule.Pause : (int?)null;
+        return (isPaused, FindNextChange(schedule, zone!, now, currentPoint, pausesOnly: true));
+    }
+
+    #endregion
+
+    #region Schedule Evaluation
+
+    internal static int? GetCurrentPoint(
+        DownloadSchedule schedule,
+        string reaparrTimeZone,
         string? detectedTimeZone,
         DateTimeOffset now
     )
     {
-        if (schedule is null || !schedule.Enabled)
+        if (!schedule.Enabled)
             return null;
 
-        if (!IsValid(schedule))
-            return new ServerDownloadScheduleStatusDTO(null, false, null);
+        if (!TryResolveSchedule(schedule, reaparrTimeZone, detectedTimeZone, out var zone, out _))
+            return DownloadSchedule.Pause;
 
-        var zone = ResolveZone(schedule.TimeZone ?? detectedTimeZone);
-        if (zone is null)
-            return new ServerDownloadScheduleStatusDTO(null, false, null);
-
-        var intervals = BuildWeeklyIntervals(schedule.Windows);
-        if (IsAlwaysOpen(intervals))
-            return new ServerDownloadScheduleStatusDTO(zone.Id, true, null);
-
-        var nowInstant = Instant.FromDateTimeOffset(now);
-        var localNow = nowInstant.InZone(zone).LocalDateTime;
-        var isAllowed = IsActive(localNow, intervals);
-
-        var candidates = CollectChangeCandidates(zone, localNow, intervals, nowInstant);
-        foreach (var candidate in candidates)
-        {
-            if (candidate <= nowInstant)
-                continue;
-
-            var candidateIsAllowed = IsActive(candidate.InZone(zone).LocalDateTime, intervals);
-            if (candidateIsAllowed != isAllowed)
-                return new ServerDownloadScheduleStatusDTO(zone.Id, isAllowed, candidate.ToDateTimeOffset());
-        }
-
-        return new ServerDownloadScheduleStatusDTO(zone.Id, isAllowed, null);
+        return EvaluatePointAt(schedule, Instant.FromDateTimeOffset(now).InZone(zone!).LocalDateTime);
     }
 
-    private static DateTimeZone? ResolveZone(string? timeZone)
-    {
-        if (string.IsNullOrEmpty(timeZone))
-            return null;
-
-        return DateTimeZoneProviders.Tzdb.GetZoneOrNull(timeZone);
-    }
-
-    private static List<WeeklyInterval> BuildWeeklyIntervals(IReadOnlyList<ServerDownloadWindow> windows)
-    {
-        var raw = new List<WeeklyInterval>();
-        foreach (var window in windows)
-        {
-            var duration =
-                window.UntilMinute > window.FromMinute
-                    ? window.UntilMinute - window.FromMinute
-                    : window.UntilMinute + MinutesPerDay - window.FromMinute;
-
-            foreach (var day in window.Days)
-            {
-                var start = (day - 1) * MinutesPerDay + window.FromMinute;
-                var end = start + duration;
-                if (end <= MinutesPerWeek)
-                {
-                    raw.Add(new WeeklyInterval(start, end));
-                }
-                else
-                {
-                    raw.Add(new WeeklyInterval(start, MinutesPerWeek));
-                    raw.Add(new WeeklyInterval(0, end - MinutesPerWeek));
-                }
-            }
-        }
-
-        raw.Sort(
-            static (left, right) =>
-            {
-                var startComparison = left.StartMinute.CompareTo(right.StartMinute);
-                return startComparison != 0 ? startComparison : left.EndMinute.CompareTo(right.EndMinute);
-            }
-        );
-
-        var merged = new List<WeeklyInterval>();
-        foreach (var interval in raw)
-        {
-            if (merged.Count == 0 || interval.StartMinute > merged[^1].EndMinute)
-            {
-                merged.Add(interval);
-                continue;
-            }
-
-            var current = merged[^1];
-            if (interval.EndMinute > current.EndMinute)
-                merged[^1] = new WeeklyInterval(current.StartMinute, interval.EndMinute);
-        }
-
-        return merged;
-    }
-
-    private static bool IsAlwaysOpen(List<WeeklyInterval> intervals) =>
-        intervals.Count == 1 && intervals[0].StartMinute == 0 && intervals[0].EndMinute == MinutesPerWeek;
-
-    private static bool IsActive(LocalDateTime localDateTime, List<WeeklyInterval> intervals)
-    {
-        var tickOfWeek = ((int)localDateTime.Date.DayOfWeek - 1) * TicksPerDay + localDateTime.TimeOfDay.TickOfDay;
-        foreach (var interval in intervals)
-        {
-            if (tickOfWeek >= interval.StartMinute * TicksPerMinute && tickOfWeek < interval.EndMinute * TicksPerMinute)
-                return true;
-        }
-
-        return false;
-    }
-
-    private static SortedSet<Instant> CollectChangeCandidates(
-        DateTimeZone zone,
-        LocalDateTime localNow,
-        List<WeeklyInterval> intervals,
-        Instant nowInstant
+    internal static ServerDownloadScheduleStatusDTO Evaluate(
+        DownloadSchedule schedule,
+        string reaparrTimeZone,
+        string? detectedTimeZone,
+        DateTimeOffset now
     )
     {
-        var candidates = new SortedSet<Instant>();
-        var boundaryMinutes = new HashSet<int>();
-        foreach (var interval in intervals)
+        var isCustom = schedule is ServerDownloadSchedule;
+        if (!TryResolveSchedule(schedule, reaparrTimeZone, detectedTimeZone, out var zone, out var usesFallback))
+            return new ServerDownloadScheduleStatusDTO(null, false, null, null, usesFallback, isCustom);
+
+        var instant = Instant.FromDateTimeOffset(now);
+        var point = EvaluatePointAt(schedule, instant.InZone(zone!).LocalDateTime);
+        return new ServerDownloadScheduleStatusDTO(
+            zone!.Id,
+            point != DownloadSchedule.Pause,
+            FindNextChange(schedule, zone, instant, point),
+            point is > 0 ? point : null,
+            usesFallback,
+            isCustom
+        );
+    }
+
+    #endregion
+
+    #region Helpers
+
+    private DownloadSchedule GetEffectiveSchedule(string machineIdentifier) =>
+        _settings.ServerSettings.GetDownloadSchedule(machineIdentifier) is { Enabled: true } customSchedule
+            ? customSchedule
+            : _settings.DownloadManagerSettings.DownloadSchedule;
+
+    private bool HasEnabledServerSchedule() =>
+        _settings.ServerSettings.Data.Any(x => x.DownloadSchedule is { Enabled: true });
+
+    // Match the first settings row for each machine, matching PlexServerSettingsModule.GetDownloadSchedule.
+    private Dictionary<string, ServerDownloadSchedule?> BuildCustomScheduleLookup()
+    {
+        var rows = _settings.ServerSettings.Data;
+        var schedules = new Dictionary<string, ServerDownloadSchedule?>(rows.Count, StringComparer.Ordinal);
+        foreach (var row in rows)
+            schedules.TryAdd(row.MachineIdentifier, row.DownloadSchedule);
+        return schedules;
+    }
+
+    private static bool TryResolveSchedule(
+        DownloadSchedule schedule,
+        string reaparrTimeZone,
+        string? detectedTimeZone,
+        out DateTimeZone? zone,
+        out bool usesFallbackTimeZone
+    )
+    {
+        zone = ResolveZone(schedule, reaparrTimeZone, detectedTimeZone, out usesFallbackTimeZone);
+        return zone is not null && DownloadSchedule.IsValidDays(schedule.Days);
+    }
+
+    private static DateTimeZone? ResolveZone(
+        DownloadSchedule schedule,
+        string reaparrTimeZone,
+        string? detectedTimeZone,
+        out bool usesFallbackTimeZone
+    )
+    {
+        usesFallbackTimeZone = false;
+        if (schedule is ServerDownloadSchedule { UseReaparrTime: false })
         {
-            boundaryMinutes.Add(interval.StartMinute % MinutesPerWeek);
-            boundaryMinutes.Add(interval.EndMinute % MinutesPerWeek);
+            if (detectedTimeZone is not null && DateTimeZoneProviders.Tzdb.GetZoneOrNull(detectedTimeZone) is { } zone)
+                return zone;
+
+            usesFallbackTimeZone = true;
         }
 
-        var weekStart = localNow.Date.PlusDays(1 - (int)localNow.Date.DayOfWeek);
-        for (var week = 0; week < WeeksToSearch; week++)
+        // The application setting also accepts platform time-zone IDs.
+        return DateTimeZoneProviders.Tzdb.GetZoneOrNull(reaparrTimeZone)
+            ?? (
+                TimeZoneInfo.TryFindSystemTimeZoneById(reaparrTimeZone, out var info)
+                    ? BclDateTimeZone.FromTimeZoneInfo(info)
+                    : null
+            );
+    }
+
+    private static int? EvaluatePointAt(DownloadSchedule schedule, LocalDateTime localTime) =>
+        InspectDayAt(schedule, localTime, referencePoint: null, pausesOnly: false).CurrentPoint;
+
+    private static (int? CurrentPoint, int NextCandidateMinute) InspectDayAt(
+        DownloadSchedule schedule,
+        LocalDateTime localTime,
+        int? referencePoint,
+        bool pausesOnly
+    )
+    {
+        var nextCandidateMinute = MINUTES_PER_DAY;
+        if (!schedule.Days.TryGetValue(Enum.GetName(localTime.DayOfWeek)!, out var changePoints))
+            return (null, nextCandidateMinute);
+
+        var currentMinuteOfDay = localTime.Hour * 60 + localTime.Minute;
+        var latestChangeMinute = -1;
+        int? activePoint = null;
+
+        foreach (var (time, rawPoint) in changePoints)
         {
-            foreach (var boundaryMinute in boundaryMinutes)
+            var pointMinute = ParseMinuteOfDay(time);
+            var effectivePoint = pausesOnly && rawPoint != DownloadSchedule.Pause ? null : rawPoint;
+
+            if (pointMinute > currentMinuteOfDay)
             {
-                var localDateTime = weekStart
-                    .PlusDays(week * DaysPerWeek + boundaryMinute / MinutesPerDay)
-                    .At(new LocalTime(boundaryMinute % MinutesPerDay / 60, boundaryMinute % 60));
-                var mapping = zone.MapLocal(localDateTime);
-                if (mapping.Count >= 1)
-                    candidates.Add(mapping.First().ToInstant());
-                if (mapping.Count == 2)
-                    candidates.Add(mapping.Last().ToInstant());
+                if (effectivePoint != referencePoint)
+                    nextCandidateMinute = Math.Min(nextCandidateMinute, pointMinute);
+            }
+            else if (pointMinute > latestChangeMinute)
+            {
+                latestChangeMinute = pointMinute;
+                activePoint = effectivePoint;
             }
         }
 
-        // Transitions are needed both for skipped wall-clock times and for wall-clock jumps into or out of a window.
-        var horizonEnd = nowInstant.Plus(Duration.FromDays(WeeksToSearch * DaysPerWeek + 1));
-        foreach (var zoneInterval in zone.GetZoneIntervals(nowInstant, horizonEnd).Skip(1))
-            candidates.Add(zoneInterval.Start);
-
-        return candidates;
+        return (activePoint, nextCandidateMinute);
     }
 
-    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Auto)]
-    private readonly record struct WeeklyInterval(int StartMinute, int EndMinute);
+    // DownloadSchedule.IsValidDays guarantees validated "HH:00" or "HH:30" half-hour keys.
+    private static int ParseMinuteOfDay(string time)
+    {
+        var hours = (time[0] - '0') * 10 + (time[1] - '0');
+        var minutes = (time[3] - '0') * 10;
+        return hours * 60 + minutes;
+    }
+
+    private static DateTimeOffset? FindNextChange(
+        DownloadSchedule schedule,
+        DateTimeZone zone,
+        Instant now,
+        int? currentPoint,
+        bool pausesOnly = false
+    )
+    {
+        if (schedule.Days.Count == 0)
+            return null;
+
+        // Walk actual instants, stopping at offset transitions before the next point or midnight.
+        // A skipped weekly slot may not occur until the following week. Repeated slots occur twice.
+        var searchEnd = now.Plus(Duration.FromDays(MAX_SEARCH_DAYS));
+        var cursor = now;
+
+        while (cursor < searchEnd)
+        {
+            var localTime = cursor.InZone(zone).LocalDateTime;
+            var (pointAtCursor, nextCandidateMinute) = InspectDayAt(schedule, localTime, currentPoint, pausesOnly);
+            if (pointAtCursor != currentPoint)
+                return cursor.ToDateTimeOffset();
+
+            var interval = zone.GetZoneInterval(cursor);
+            var nextLocalInstant = localTime
+                .Date.AtMidnight()
+                .PlusMinutes(nextCandidateMinute)
+                .WithOffset(interval.WallOffset)
+                .ToInstant();
+            cursor = interval.HasEnd && interval.End < nextLocalInstant ? interval.End : nextLocalInstant;
+        }
+
+        return null;
+    }
+
+    #endregion
 }

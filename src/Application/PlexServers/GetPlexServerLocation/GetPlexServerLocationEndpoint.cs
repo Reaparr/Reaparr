@@ -14,22 +14,24 @@ public sealed class GetPlexServerLocationEndpoint
     : Endpoint<GetPlexServerLocationRequest, ResultDTO<PlexServerLocationDTO>>
 {
     private readonly ICommandExecutor _commands;
-
     private readonly IUserSettings _settings;
     private readonly IReaparrDbContext _db;
     private readonly IDownloadQueue _queue;
+    private readonly IServerDownloadCalendar _calendar;
 
     public GetPlexServerLocationEndpoint(
         ICommandExecutor commands,
         IUserSettings settings,
         IReaparrDbContext db,
-        IDownloadQueue queue
+        IDownloadQueue queue,
+        IServerDownloadCalendar calendar
     )
     {
         _commands = commands;
         _settings = settings;
         _db = db;
         _queue = queue;
+        _calendar = calendar;
     }
 
     public override void Configure()
@@ -63,7 +65,7 @@ public sealed class GetPlexServerLocationEndpoint
         )
         {
             (await _queue.CheckDownloadQueue([req.PlexServerId], CancellationToken.None)).LogIfFailed();
-            (await _commands.Send(new UpdateScheduledDownloadLimitsCommand(), CancellationToken.None)).LogIfFailed();
+            (await _calendar.UpdateScheduledLimitsAsync(cancellationToken: CancellationToken.None)).LogIfFailed();
         }
         await Send.FluentResult(result, ct);
     }

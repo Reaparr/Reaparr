@@ -1,16 +1,9 @@
 namespace Reaparr.Settings.Contracts;
 
-public sealed record ServerDownloadSchedule
+/// <summary>An enabled override replaces the entire global week, including its shared speed budget.</summary>
+public sealed record ServerDownloadSchedule : DownloadSchedule
 {
-    public required bool Enabled { get; init; }
-    public string? TimeZone { get; init; }
-    public required List<ServerDownloadWindow> Windows { get; init; }
-}
+    public bool UseReaparrTime { get; init; }
 
-/// <summary>ISO weekdays (Monday = 1). The end is exclusive and may cross midnight.</summary>
-public sealed record ServerDownloadWindow
-{
-    public required List<int> Days { get; init; }
-    public required int FromMinute { get; init; }
-    public required int UntilMinute { get; init; }
+    public static bool IsValid(ServerDownloadSchedule? schedule) => schedule is null || IsValidDays(schedule.Days);
 }

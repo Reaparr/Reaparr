@@ -935,8 +935,7 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
         var downloadTask = await dbContext.DownloadTaskMovieFile.FirstAsync(CancellationToken);
         var serverMachineIdentifier = await dbContext.GetPlexServerMachineIdentifierById(downloadTask.PlexServerId);
 
-        using var speedLimits = new DownloadSpeedLimitProvider();
-        var setScheduledSpeedLimits = speedLimits.SetScheduledDownloadSpeedLimits;
+        var speedLimits = Mock.Container.Resolve<ServerDownloadCalendar>();
         speedLimits.SetScheduledDownloadSpeedLimits(
             new Dictionary<string, long> { [serverMachineIdentifier] = 1000L * 1024 }
         );
@@ -960,7 +959,9 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
                     SetupVerifiedFile(fileMock, Mock.Mock<IFileInfoFactory>(), targetPath, downloadTask.DataTotal);
                     capturedConfig.ShouldNotBeNull();
                     capturedConfig.MaximumBytesPerSecond.ShouldBe(1000L * 1024);
-                    setScheduledSpeedLimits(new Dictionary<string, long> { [serverMachineIdentifier] = 2000L * 1024 });
+                    speedLimits.SetScheduledDownloadSpeedLimits(
+                        new Dictionary<string, long> { [serverMachineIdentifier] = 2000L * 1024 }
+                    );
                     capturedConfig.MaximumBytesPerSecond.ShouldBe(2000L * 1024);
 
                     await Task.Delay(50, cancellationToken); // allow observable subscriptions to run

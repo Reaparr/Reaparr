@@ -36,7 +36,16 @@ public class RecoverInterruptedDownloadsCommandMovieUnitTests : BaseUnitTest<Rec
             files[index].CurrentFileTransferBytesOffset = 128 + index;
         }
         await db.SaveChangesAsync(CancellationToken);
-        SetupDependencies(b => b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>());
+        var calendar = new Mock<IServerDownloadCalendar>(MockBehavior.Strict);
+        calendar
+            .Setup(x => x.UpdateScheduledLimitsAsync(null, CancellationToken.None))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        SetupDependencies(b =>
+        {
+            b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>();
+            b.RegisterInstance(calendar.Object).As<IServerDownloadCalendar>();
+        });
         var notifications = Mock.Mock<INotificationIntegration>();
         notifications
             .Setup(x => x.TrackDownloadPausedAsync(files[0].Id, DownloadTaskType.MovieData, DownloadStatus.AutoPaused))
@@ -47,9 +56,6 @@ public class RecoverInterruptedDownloadsCommandMovieUnitTests : BaseUnitTest<Rec
                 x.TrackDownloadPausedAsync(files[1].Id, DownloadTaskType.MovieData, DownloadStatus.AutoMovePaused)
             )
             .ReturnsAsync(true)
-            .Verifiable(Times.Once());
-        Mock.SetupCommand(() => new UpdateScheduledDownloadLimitsCommand())
-            .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
 
         // Act
@@ -69,7 +75,7 @@ public class RecoverInterruptedDownloadsCommandMovieUnitTests : BaseUnitTest<Rec
         after
             .Select(x => (x.DownloadSpeed, x.FileTransferSpeed, x.TimeRemaining))
             .ShouldBe([(0L, 0L, 0), (0L, 0L, 0), (0L, 0L, 0), (103L, 203L, 33)]);
-        Mock.Mock<ICommandExecutor>().Verify();
+        calendar.Verify();
         notifications.Verify();
         // Recovery has no verified moved output from which to publish a completion notification.
         notifications.VerifyNoOtherCalls();

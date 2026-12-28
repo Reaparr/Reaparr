@@ -1,12 +1,14 @@
 namespace Reaparr.Application.UnitTests;
 
-public class ServerDownloadCalendarUnitTests
+public class ServerDownloadCalendarUnitTests : BaseUnitTest
 {
+    private ServerDownloadCalendar CreateCalendar(IUserSettings settings, TimeProvider clock) =>
+        new(Log, settings, Mock.Container.Resolve<IReaparrDbContextFactory>(), clock);
     [Test]
     public void ShouldBeValid_WhenScheduleIsNull()
     {
         // Act
-        var isValid = ServerDownloadCalendar.IsValid(null);
+        var isValid = ServerDownloadSchedule.IsValid(null);
 
         // Assert
         isValid.ShouldBeTrue();
@@ -18,13 +20,13 @@ public class ServerDownloadCalendarUnitTests
     public void ShouldValidateEvenDisabledOverridesAndAcceptEmptyWeeks(bool enabled)
     {
         var schedule = new ServerDownloadSchedule { Enabled = enabled };
-        ServerDownloadCalendar.IsValid(schedule).ShouldBeTrue();
-        ServerDownloadCalendar.IsValid(schedule with { Days = null! }).ShouldBeFalse();
-        ServerDownloadCalendar.IsValid(schedule with { Days = new() { ["Sunday"] = null! } }).ShouldBeFalse();
-        ServerDownloadCalendar
+        ServerDownloadSchedule.IsValid(schedule).ShouldBeTrue();
+        ServerDownloadSchedule.IsValid(schedule with { Days = null! }).ShouldBeFalse();
+        ServerDownloadSchedule.IsValid(schedule with { Days = new() { ["Sunday"] = null! } }).ShouldBeFalse();
+        ServerDownloadSchedule
             .IsValid(schedule with { Days = new() { ["Monday"] = new() { ["09:15"] = 1 } } })
             .ShouldBeFalse();
-        ServerDownloadCalendar
+        ServerDownloadSchedule
             .IsValid(schedule with { Days = new() { ["Monday"] = new() { ["09:00"] = 0 } } })
             .ShouldBeFalse();
     }
@@ -137,7 +139,8 @@ public class ServerDownloadCalendarUnitTests
         clock.SetupSequence(x => x.GetUtcNow()).Returns(boundary.AddSeconds(-1)).Returns(boundary);
 
         // Act
-        var result = servers.ToServerDTOs(settings, clock.Object);
+        using var calendar = CreateCalendar(settings, clock.Object);
+        var result = servers.ToDTO(calendar.GetStatuses(servers));
 
         // Assert
         result.Select(x => x.MachineIdentifier).ShouldBe(servers.Select(x => x.MachineIdentifier));
@@ -171,15 +174,14 @@ public class ServerDownloadCalendarUnitTests
         var clock = new Mock<TimeProvider>();
         clock.Setup(x => x.GetUtcNow()).Returns(DateTimeOffset.UnixEpoch);
 
-        var queue = ServerDownloadCalendar.GetQueueState(settings, clock.Object, "server", null);
+        using var calendar = CreateCalendar(settings, clock.Object);
+        var queue = calendar.GetQueueState("server", null);
         queue.IsPaused.ShouldBeFalse();
         queue.NextChangeAt.ShouldBeNull();
-        ServerDownloadCalendar
-            .GetStatus(settings, clock.Object, "server", null)!
-            .NextChangeAt.ShouldBe(DateTimeOffset.UnixEpoch.AddMinutes(30));
+        calendar.GetStatus("server", null)!.NextChangeAt.ShouldBe(DateTimeOffset.UnixEpoch.AddMinutes(30));
 
         schedule.Days["Thursday"]["00:30"] = 0;
-        var invalid = ServerDownloadCalendar.GetQueueState(settings, clock.Object, "server", null);
+        var invalid = calendar.GetQueueState("server", null);
         invalid.IsPaused.ShouldBeTrue();
         invalid.NextChangeAt.ShouldBeNull();
     }
@@ -189,7 +191,8 @@ public class ServerDownloadCalendarUnitTests
     {
         var settings = new UserSettings();
         settings.DateTimeSettings.TimeZone = "UTC";
-        ServerDownloadCalendar.GetStatus(settings, TimeProvider.System, "server", "Asia/Tokyo").ShouldBeNull();
+        using var calendar = CreateCalendar(settings, TimeProvider.System);
+        calendar.GetStatus("server", "Asia/Tokyo").ShouldBeNull();
         settings.DownloadManagerSettings.DownloadSchedule = new DownloadSchedule
         {
             Enabled = true,
@@ -199,7 +202,7 @@ public class ServerDownloadCalendarUnitTests
         var row = PlexServerSettingItemModule.Create("", "server");
         settings.ServerSettings.Data.Add(row with { DownloadSchedule = new ServerDownloadSchedule { Enabled = true } });
 
-        var unlimited = ServerDownloadCalendar.GetStatus(settings, TimeProvider.System, "server", "Asia/Tokyo");
+        var unlimited = calendar.GetStatus("server", "Asia/Tokyo");
         unlimited.ShouldNotBeNull().IsAllowed.ShouldBeTrue();
         unlimited.TimeZone.ShouldBe("Asia/Tokyo");
         unlimited.NextChangeAt.ShouldBeNull();
@@ -207,7 +210,7 @@ public class ServerDownloadCalendarUnitTests
         {
             DownloadSchedule = new ServerDownloadSchedule { Enabled = false },
         };
-        var paused = ServerDownloadCalendar.GetStatus(settings, TimeProvider.System, "server", "Asia/Tokyo");
+        var paused = calendar.GetStatus("server", "Asia/Tokyo");
         paused.ShouldNotBeNull().IsAllowed.ShouldBeFalse();
         paused.IsCustom.ShouldBeFalse();
         paused.TimeZone.ShouldBe("UTC");

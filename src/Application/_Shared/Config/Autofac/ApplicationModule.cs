@@ -59,6 +59,10 @@ public class ApplicationModule : Module
             .SingleInstance();
 
         builder.RegisterType<LibrarySyncProgressStore>().As<ILibrarySyncProgressStore>().SingleInstance();
-        builder.RegisterType<DownloadSpeedLimitProvider>().As<IDownloadSpeedLimitProvider>().SingleInstance();
+        builder
+            .RegisterType<ServerDownloadCalendar>()
+            .As<IServerDownloadCalendar>()
+            .As<IDownloadSpeedLimitProvider>()
+            .SingleInstance();
     }
 }

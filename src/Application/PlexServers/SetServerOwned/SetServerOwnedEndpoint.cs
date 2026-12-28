@@ -22,15 +22,13 @@ public class SetServerOwnedEndpoint : Endpoint<SetServerOwnedRequest, ResultDTO<
     private readonly IReaparrDbContext _dbContext;
     private readonly ICommandExecutor _commandExecutor;
     private readonly ITelemetry _telemetry;
-    private readonly IUserSettings _settings;
-    private readonly TimeProvider _clock;
+    private readonly IServerDownloadCalendar _calendar;
 
     public SetServerOwnedEndpoint(
         ILogger log,
         IReaparrDbContext dbContext,
         ICommandExecutor commandExecutor,
-        IUserSettings settings,
-        TimeProvider clock,
+        IServerDownloadCalendar calendar,
         ITelemetry telemetry
     )
     {
@@ -38,8 +36,7 @@ public class SetServerOwnedEndpoint : Endpoint<SetServerOwnedRequest, ResultDTO<
         _dbContext = dbContext;
         _commandExecutor = commandExecutor;
         _telemetry = telemetry;
-        _settings = settings;
-        _clock = clock;
+        _calendar = calendar;
     }
 
     public override void Configure()
@@ -95,7 +92,11 @@ public class SetServerOwnedEndpoint : Endpoint<SetServerOwnedRequest, ResultDTO<
             .ToListAsync(ct);
         if (libraries.Count == 0)
         {
-            await Send.FluentResult(Result.Ok(plexServer), x => x.ToServerDTO(_settings, _clock), ct);
+            await Send.FluentResult(
+                Result.Ok(plexServer),
+                server => server.ToDTO(_calendar.GetStatus(server.MachineIdentifier, server.LocationTimeZone)),
+                ct
+            );
             return;
         }
 
@@ -127,6 +128,10 @@ public class SetServerOwnedEndpoint : Endpoint<SetServerOwnedRequest, ResultDTO<
             return;
         }
 
-        await Send.FluentResult(Result.Ok(plexServer), x => x.ToServerDTO(_settings, _clock), ct);
+        await Send.FluentResult(
+            Result.Ok(plexServer),
+            server => server.ToDTO(_calendar.GetStatus(server.MachineIdentifier, server.LocationTimeZone)),
+            ct
+        );
     }
 }

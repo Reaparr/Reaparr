@@ -449,7 +449,16 @@ public class PauseDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<PauseD
             .ToListAsync(CancellationToken);
         siblingBefore.Count.ShouldBe(6);
         siblingBefore.Single(x => x.Id == siblingActive.Id).DownloadStatus.ShouldBe(DownloadStatus.Downloading);
-        SetupDependencies(b => b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>());
+        var calendar = new Mock<IServerDownloadCalendar>(MockBehavior.Strict);
+        calendar
+            .Setup(x => x.UpdateScheduledLimitsAsync(null, CancellationToken.None))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        SetupDependencies(b =>
+        {
+            b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>();
+            b.RegisterInstance(calendar.Object).As<IServerDownloadCalendar>();
+        });
         var downloads = Mock.Mock<IDownloadTaskScheduler>();
         downloads
             .Setup(x => x.IsDownloading(downloading, CancellationToken))
@@ -460,10 +469,6 @@ public class PauseDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<PauseD
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
         downloads.Setup(x => x.IsDownloading(queued, CancellationToken)).ReturnsAsync(false).Verifiable(Times.Once());
-        Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.IsAny<UpdateScheduledDownloadLimitsCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Ok())
-            .Verifiable(Times.Once());
 
         // Act
         var result = await TestHandlerExecuteAsync(new PauseDownloadTaskCommand(album.Id, AutoPause: true));
@@ -505,7 +510,7 @@ public class PauseDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<PauseD
         Mock.Mock<IMoveDownloadFileScheduler>().VerifyNoOtherCalls();
         Mock.Mock<IMoveDownloadFileQueue>()
             .Verify(x => x.CheckMoveDownloadFileJobQueue(It.IsAny<CancellationToken>()), Times.Never());
-        Mock.Mock<ICommandExecutor>().Verify();
+        calendar.Verify();
         Mock.Mock<ICommandExecutor>()
             .Verify(
                 x => x.Send(It.IsAny<DeleteDownloadTaskFilesCommand>(), It.IsAny<CancellationToken>()),

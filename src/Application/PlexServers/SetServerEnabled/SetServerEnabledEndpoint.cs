@@ -22,16 +22,14 @@ public class SetServerEnabledEndpoint : Endpoint<SetServerEnabledRequest, Result
     private readonly IReaparrDbContext _dbContext;
     private readonly ICommandExecutor _commandExecutor;
     private readonly ITelemetry _telemetry;
-    private readonly IUserSettings _settings;
-    private readonly TimeProvider _clock;
+    private readonly IServerDownloadCalendar _calendar;
     private readonly IDownloadQueue _downloadQueue;
 
     public SetServerEnabledEndpoint(
         ILogger log,
         IReaparrDbContext dbContext,
         ICommandExecutor commandExecutor,
-        IUserSettings settings,
-        TimeProvider clock,
+        IServerDownloadCalendar calendar,
         IDownloadQueue downloadQueue,
         ITelemetry telemetry
     )
@@ -40,8 +38,7 @@ public class SetServerEnabledEndpoint : Endpoint<SetServerEnabledRequest, Result
         _dbContext = dbContext;
         _commandExecutor = commandExecutor;
         _telemetry = telemetry;
-        _settings = settings;
-        _clock = clock;
+        _calendar = calendar;
         _downloadQueue = downloadQueue;
     }
 
@@ -135,7 +132,7 @@ public class SetServerEnabledEndpoint : Endpoint<SetServerEnabledRequest, Result
 
         if (updateCount > 0 && previousIsEnabled != req.IsEnabled)
         {
-            if (req.IsEnabled && ServerDownloadCalendar.GetSchedule(_settings, machineIdentifier).Enabled)
+            if (req.IsEnabled && _calendar.IsScheduleEnabled(machineIdentifier))
                 (await _downloadQueue.CheckDownloadQueue([plexServer.Id], CancellationToken.None)).LogIfFailed();
 
             _telemetry.PlexServerChanged(
@@ -148,6 +145,10 @@ public class SetServerEnabledEndpoint : Endpoint<SetServerEnabledRequest, Result
         var rebuildResult = await _commandExecutor.Send(new QueueMediaOverviewRebuildCommand(), ct);
         rebuildResult.LogIfFailed();
 
-        await Send.FluentResult(Result.Ok(plexServer), x => x.ToServerDTO(_settings, _clock), ct);
+        await Send.FluentResult(
+            Result.Ok(plexServer),
+            server => server.ToDTO(_calendar.GetStatus(server.MachineIdentifier, server.LocationTimeZone)),
+            ct
+        );
     }
 }

@@ -367,9 +367,6 @@ public class DownloadTaskUpdateDispatcherEpisodeUnitTests : BaseUnitTest<Downloa
 
         var completedEpisodeFile = episodeFiles[0];
         var siblingEpisodeFile = episodeFiles[1];
-        Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.IsAny<UpdateScheduledDownloadLimitsCommand>(), CancellationToken.None))
-            .ReturnsAsync(Result.Ok());
         Mock.Mock<IDownloadTaskScheduler>()
             .Setup(x => x.IsServerDownloading(completedEpisodeFile.PlexServerId))
             .ReturnsAsync(true);
@@ -513,9 +510,6 @@ public class DownloadTaskUpdateDispatcherEpisodeUnitTests : BaseUnitTest<Downloa
         Mock.Mock<IDownloadTaskScheduler>()
             .Setup(x => x.IsServerDownloading(episodeFile.PlexServerId))
             .ReturnsAsync(true);
-        Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.IsAny<UpdateScheduledDownloadLimitsCommand>(), CancellationToken.None))
-            .ReturnsAsync(Result.Ok());
         var season = await IDbContext.DownloadTaskTvShowSeason.FirstAsync(CancellationToken);
         var tvShow = await IDbContext.DownloadTaskTvShow.FirstAsync(CancellationToken);
 

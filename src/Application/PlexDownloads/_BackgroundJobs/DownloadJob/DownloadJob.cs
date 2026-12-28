@@ -22,8 +22,7 @@ public class DownloadJob : IJob
     private readonly IIndex<PlexDownloadClientType, IPlexDownloadClient> _plexDownloadClientFactory;
     private readonly ITelemetry _telemetry;
     private readonly IHostApplicationLifetime _appLifetime;
-    private readonly IUserSettings _settings;
-    private readonly TimeProvider _timeProvider;
+    private readonly IServerDownloadCalendar _calendar;
 
     public DownloadJob(
         ILogger log,
@@ -33,8 +32,7 @@ public class DownloadJob : IJob
         IEventPublisher eventPublisher,
         IIndex<PlexDownloadClientType, IPlexDownloadClient> plexDownloadClientFactory,
         IHostApplicationLifetime appLifetime,
-        IUserSettings settings,
-        TimeProvider timeProvider,
+        IServerDownloadCalendar calendar,
         ITelemetry telemetry
     )
     {
@@ -45,8 +43,7 @@ public class DownloadJob : IJob
         _eventPublisher = eventPublisher;
         _plexDownloadClientFactory = plexDownloadClientFactory;
         _appLifetime = appLifetime;
-        _settings = settings;
-        _timeProvider = timeProvider;
+        _calendar = calendar;
         _telemetry = telemetry;
     }
 
@@ -84,14 +81,7 @@ public class DownloadJob : IJob
                 return ResultExtensions.EntityNotFound(nameof(DownloadTaskFileBase), downloadTaskKey.Id).LogError();
             }
 
-            if (
-                await ServerDownloadCalendar.IsHeldAsync(
-                    _dbContext,
-                    _settings,
-                    _timeProvider,
-                    downloadTaskKey.PlexServerId
-                )
-            )
+            if (await _calendar.IsHeldAsync(downloadTaskKey.PlexServerId))
                 return ResultExtensions.TaskIsCancelled(nameof(DownloadJob));
 
             if (!downloadTask.IsDownloadable || !CanStartDownload(downloadTask.DownloadStatus))
@@ -143,15 +133,7 @@ public class DownloadJob : IJob
             }
 
             // Client selection can outlive a pause, stop or window change, even when Plex returns an error.
-            if (
-                cancellationToken.IsCancellationRequested
-                || await ServerDownloadCalendar.IsHeldAsync(
-                    _dbContext,
-                    _settings,
-                    _timeProvider,
-                    downloadTask.PlexServerId
-                )
-            )
+            if (cancellationToken.IsCancellationRequested || await _calendar.IsHeldAsync(downloadTask.PlexServerId))
                 return ResultExtensions.TaskIsCancelled(nameof(DownloadJob));
 
             var currentStatus = await _dbContext.GetDownloadTaskStatusAsync(downloadTaskKey, cancellationToken);

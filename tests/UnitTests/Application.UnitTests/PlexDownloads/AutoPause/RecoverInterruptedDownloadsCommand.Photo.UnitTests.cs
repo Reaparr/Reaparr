@@ -40,10 +40,16 @@ public class RecoverInterruptedDownloadsCommandPhotoUnitTests : BaseCommandUnitT
             file.DataReceived = 512;
         dbContext.DownloadTaskPhotoFolders.Add(root);
         await dbContext.SaveChangesAsync(CancellationToken);
-        SetupDependencies(b => b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>());
-        Mock.SetupCommand(() => new UpdateScheduledDownloadLimitsCommand())
+        var calendar = new Mock<IServerDownloadCalendar>(MockBehavior.Strict);
+        calendar
+            .Setup(x => x.UpdateScheduledLimitsAsync(null, CancellationToken.None))
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
+        SetupDependencies(b =>
+        {
+            b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>();
+            b.RegisterInstance(calendar.Object).As<IServerDownloadCalendar>();
+        });
 
         // Act
         var result = await TestHandlerExecuteAsync(new RecoverInterruptedDownloadsCommand());
@@ -89,7 +95,7 @@ public class RecoverInterruptedDownloadsCommandPhotoUnitTests : BaseCommandUnitT
         );
         idleRootFile.DownloadStatus.ShouldBe(DownloadStatus.Queued);
         idleRootFile.DataReceived.ShouldBe(0);
-        Mock.Mock<ICommandExecutor>().Verify();
+        calendar.Verify();
         Mock.Mock<IDownloadTaskScheduler>()
             .Verify(
                 x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()),
@@ -240,10 +246,16 @@ public class RecoverInterruptedDownloadsCommandPhotoUnitTests : BaseCommandUnitT
         file.DataReceived = 512;
         dbContext.DownloadTaskPhotoFolders.Add(folder);
         await dbContext.SaveChangesAsync(CancellationToken);
-        SetupDependencies(b => b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>());
-        Mock.SetupCommand(() => new UpdateScheduledDownloadLimitsCommand())
+        var calendar = new Mock<IServerDownloadCalendar>(MockBehavior.Strict);
+        calendar
+            .Setup(x => x.UpdateScheduledLimitsAsync(null, CancellationToken.None))
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
+        SetupDependencies(b =>
+        {
+            b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>();
+            b.RegisterInstance(calendar.Object).As<IServerDownloadCalendar>();
+        });
 
         // Act
         var result = await TestHandlerExecuteAsync(new RecoverInterruptedDownloadsCommand());
@@ -257,7 +269,7 @@ public class RecoverInterruptedDownloadsCommandPhotoUnitTests : BaseCommandUnitT
         var persistedFolder = await dbContext.DownloadTaskPhotoFolders.SingleAsync(CancellationToken);
         persistedFolder.ParentId.ShouldBeNull();
         persistedFolder.DownloadStatus.ShouldBe(DownloadStatus.AutoPaused);
-        Mock.Mock<ICommandExecutor>().Verify();
+        calendar.Verify();
         Mock.Mock<IDownloadTaskScheduler>()
             .Verify(
                 x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()),

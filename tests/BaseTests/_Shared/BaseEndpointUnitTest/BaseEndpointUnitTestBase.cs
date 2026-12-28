@@ -159,6 +159,7 @@ public abstract class BaseEndpointUnitTestBase<TEndpoint, TResponse> : BaseUnitT
                 s.AddSingleton(_ => Mock.Mock<IServerSettingsModule>().Object);
                 s.AddSingleton(_ => Mock.Container.Resolve<IUserSettings>());
                 s.AddSingleton(TimeProvider.System);
+                s.AddSingleton<IServerDownloadCalendar, ServerDownloadCalendar>();
                 s.AddSingleton(_ => Mock.Container.Resolve<IPathProvider>());
                 s.AddSingleton(_ => Mock.Container.Resolve<IAppBuildInfo>());
                 s.AddSingleton(_ => Mock.Mock<IHostApplicationLifetime>().Object);

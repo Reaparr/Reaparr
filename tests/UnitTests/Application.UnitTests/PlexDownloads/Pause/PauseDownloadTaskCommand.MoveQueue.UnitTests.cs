@@ -222,7 +222,16 @@ public class PauseDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Pa
         var later = keys[1];
         (await db.SetDownloadStatus(first, DownloadStatus.Queued)).ShouldBe(1);
         (await db.SetDownloadStatus(later, DownloadStatus.Moving)).ShouldBe(1);
-        SetupDependencies(b => b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>());
+        var calendar = new Mock<IServerDownloadCalendar>(MockBehavior.Strict);
+        calendar
+            .Setup(x => x.UpdateScheduledLimitsAsync(null, CancellationToken.None))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        SetupDependencies(b =>
+        {
+            b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>();
+            b.RegisterInstance(calendar.Object).As<IServerDownloadCalendar>();
+        });
         async Task RestartAsync()
         {
             await db
@@ -267,9 +276,6 @@ public class PauseDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Pa
                 return Result.Ok();
             })
             .Verifiable(duringMoveStop ? Times.Once() : Times.Never());
-        Mock.SetupCommand(() => new UpdateScheduledDownloadLimitsCommand())
-            .ReturnsAsync(Result.Ok())
-            .Verifiable(Times.Once());
 
         // Act
         var result = await TestHandlerExecuteAsync(new PauseDownloadTaskCommand(show.Id, automatic));
@@ -292,6 +298,7 @@ public class PauseDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Pa
         moves.Verify();
         moves.VerifyNoOtherCalls();
         Mock.Mock<IMoveDownloadFileQueue>().VerifyNoOtherCalls();
+        calendar.Verify();
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<ICommandExecutor>()
             .Verify(
@@ -319,7 +326,19 @@ public class PauseDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Pa
         await db.SaveChangesAsync(CancellationToken);
         var key = file.ToKey();
         await db.DetermineDownloadStatus(key, CancellationToken);
-        SetupDependencies(b => b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>());
+        var calendar = new Mock<IServerDownloadCalendar>(MockBehavior.Strict);
+        if (!moving)
+        {
+            calendar
+                .Setup(x => x.UpdateScheduledLimitsAsync(null, CancellationToken.None))
+                .ReturnsAsync(Result.Ok())
+                .Verifiable(Times.Once());
+        }
+        SetupDependencies(b =>
+        {
+            b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>();
+            b.RegisterInstance(calendar.Object).As<IServerDownloadCalendar>();
+        });
         using var request = new CancellationTokenSource();
         var token = request.Token;
         var downloads = Mock.Mock<IDownloadTaskScheduler>();
@@ -339,9 +358,6 @@ public class PauseDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Pa
             downloads
                 .Setup(x => x.StopDownloadTaskJob(key, token))
                 .Callback(request.Cancel)
-                .ReturnsAsync(Result.Ok())
-                .Verifiable(Times.Once());
-            Mock.SetupCommand(() => new UpdateScheduledDownloadLimitsCommand())
                 .ReturnsAsync(Result.Ok())
                 .Verifiable(Times.Once());
         }
@@ -368,7 +384,7 @@ public class PauseDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Pa
         (await db.DownloadTaskMovie.AsNoTracking().SingleAsync(CancellationToken)).DownloadStatus.ShouldBe(expected);
         downloads.Verify();
         moves.Verify();
-        Mock.Mock<ICommandExecutor>().Verify();
+        calendar.Verify();
         Mock.Mock<IMoveDownloadFileQueue>().Verify();
     }
 
