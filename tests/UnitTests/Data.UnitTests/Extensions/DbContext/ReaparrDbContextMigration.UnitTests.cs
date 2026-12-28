@@ -1013,8 +1013,8 @@ public class ReaparrDbContextMigrationUnitTests : BaseUnitTest
         await migrator.MigrateAsync("AddLibrarySyncResumePending", CancellationToken);
         await database.ExecuteSqlAsync(
             $"""
-            INSERT INTO "BackgroundJobLibrarySyncJobQueues" ("PlexServerId", "PlexLibraryId", "Priority", "Status", "CreatedAt", "IsServerOffline", "ForceMediaRefresh")
-            VALUES ({library.PlexServerId}, {library.Id}, 1, 'Processing', {DateTime.UnixEpoch}, 0, 1)
+            INSERT INTO "BackgroundJobLibrarySyncJobQueues" ("PlexServerId", "PlexLibraryId", "Priority", "Status", "CreatedAt", "IsServerOffline", "ForceMediaRefresh", "ResumePending")
+            VALUES ({library.PlexServerId}, {library.Id}, 1, 'Processing', {DateTime.UnixEpoch}, 0, 1, 1)
             """,
             CancellationToken
         );
@@ -1028,6 +1028,7 @@ public class ReaparrDbContextMigrationUnitTests : BaseUnitTest
             (library.PlexServerId, library.Id, LibrarySyncJobStatus.Processing, DateTime.UnixEpoch)
         );
         admission.ForceMediaRefresh.ShouldBeTrue();
+        admission.ResumePending.ShouldBeTrue();
         admission.PendingCancellationAccountId.ShouldBeNull();
     }
 
