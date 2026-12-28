@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import {
+	DOWNLOAD_SCHEDULE_PAUSE,
 	decodeDownloadScheduleDays,
 	encodeDownloadScheduleDays,
 	getDownloadScheduleSlots,
@@ -66,8 +67,8 @@ describe('Download schedule selection', () => {
 		expect(slots).toEqual([]);
 	});
 
-	test.each([null, 1, MAX_DOWNLOAD_SCHEDULE_LIMIT])(
-		'Should accept %s as an Unlimited or positive integer cap boundary',
+	test.each([null, DOWNLOAD_SCHEDULE_PAUSE, 1, MAX_DOWNLOAD_SCHEDULE_LIMIT])(
+		'Should accept %s as an Unlimited, Pause, or positive integer cap boundary',
 		(value) => {
 			// Act
 			const isValid = isDownloadScheduleLimit(value);
@@ -77,8 +78,8 @@ describe('Download schedule selection', () => {
 		},
 	);
 
-	test.each([0, -1, 1.5, MAX_DOWNLOAD_SCHEDULE_LIMIT + 1])(
-		'Should reject %s outside the positive Int32 cap boundaries',
+	test.each([0, DOWNLOAD_SCHEDULE_PAUSE - 1, 1.5, MAX_DOWNLOAD_SCHEDULE_LIMIT + 1])(
+		'Should reject %s outside the Unlimited, Pause, or positive Int32 cap boundaries',
 		(value) => {
 			// Act
 			const isValid = isDownloadScheduleLimit(value);
@@ -120,4 +121,49 @@ describe('Download schedule selection', () => {
 			Sunday: { '23:30': 3000 },
 		});
 	});
+
+	test('Should decode and re-encode Pause limits with independent midnight defaults', () => {
+		// Arrange
+		const days = {
+			Monday: { '09:00': DOWNLOAD_SCHEDULE_PAUSE, '10:00': 2000, '17:30': null },
+			Tuesday: { '00:00': DOWNLOAD_SCHEDULE_PAUSE, '12:00': null },
+		};
+
+		// Act
+		const limits = decodeDownloadScheduleDays(days);
+
+		// Assert
+		expect(limits.slice(0, 3)).toEqual([null, null, null]);
+		expect(limits.slice(18, 21)).toEqual([DOWNLOAD_SCHEDULE_PAUSE, DOWNLOAD_SCHEDULE_PAUSE, 2000]);
+		expect(limits.slice(48, 50)).toEqual([DOWNLOAD_SCHEDULE_PAUSE, DOWNLOAD_SCHEDULE_PAUSE]);
+		expect(limits[72]).toBeNull();
+		expect(encodeDownloadScheduleDays(limits)).toEqual(days);
+	});
+
+	test('Should encode an overnight Pause selection without carrying across midnight', () => {
+		// Arrange
+		const limits: (number | null)[] = Array(336).fill(null);
+
+		// Act
+		for (const slot of getDownloadScheduleSlots({ days: [6], from: 47, until: 1 })) limits[slot] = DOWNLOAD_SCHEDULE_PAUSE;
+		const days = encodeDownloadScheduleDays(limits);
+
+		// Assert
+		expect(days).toEqual({
+			Monday: { '00:00': DOWNLOAD_SCHEDULE_PAUSE, '00:30': null },
+			Sunday: { '23:30': DOWNLOAD_SCHEDULE_PAUSE },
+		});
+	});
+
+	test.each([0, DOWNLOAD_SCHEDULE_PAUSE - 1, 1.5, MAX_DOWNLOAD_SCHEDULE_LIMIT + 1])(
+		'Should reject encoding %s as a schedule limit',
+		(value) => {
+			// Arrange
+			const limits: (number | null)[] = Array(336).fill(null);
+			limits[0] = value;
+
+			// Act & Assert
+			expect(() => encodeDownloadScheduleDays(limits)).toThrow(RangeError);
+		},
+	);
 });

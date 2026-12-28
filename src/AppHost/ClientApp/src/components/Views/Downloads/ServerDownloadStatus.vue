@@ -1,5 +1,17 @@
 <template>
+	<QToggle
+		v-if="asToggle"
+		size="lg"
+		:model-value="isDownloadsPausedByUser"
+		:aria-label="t('components.server-download-status.settings-label')"
+		:aria-busy="changing"
+		:disable="changing"
+		data-cy="server-pause-downloads-toggle"
+		@update:model-value="changeStatus">
+		<QSpinner v-if="changing" color="primary" size="sm" />
+	</QToggle>
 	<div
+		v-else
 		class="server-download-status row items-center q-gutter-sm"
 		data-cy="server-download-status">
 		<QBadge
@@ -10,10 +22,9 @@
 			data-cy="server-download-status-paused-manually" />
 		<QBadge
 			v-if="isOutsideSchedule"
-			color="warning"
-			text-color="black"
+			color="negative"
 			class="text-wrap"
-			:label="t('components.server-download-status.outside-window')"
+			:label="t('components.server-download-status.scheduled-pause')"
 			data-cy="server-download-status-outside-window" />
 		<span
 			v-if="nextAllowedStart"
@@ -47,6 +58,7 @@ const props = defineProps<{
 	disabled?: boolean;
 	plexServerId: number;
 	isDownloadsPausedByUser: boolean;
+	asToggle?: boolean;
 	downloadScheduleStatus?: PlexServerDTO['downloadScheduleStatus'];
 }>();
 
@@ -58,7 +70,8 @@ const isOutsideSchedule = computed(() => props.downloadScheduleStatus?.isAllowed
 
 const nextAllowedStart = computed(() => {
 	const status = props.downloadScheduleStatus;
-	if (!status || status.isAllowed || !status.timeZone || !status.nextChangeAt) return null;
+	if (!status || status.isAllowed) return null;
+	if (!status.nextChangeAt || !status.timeZone) return t('components.server-download-status.no-start');
 	const date = new Date(status.nextChangeAt);
 	if (Number.isNaN(date.getTime())) return null;
 	try {

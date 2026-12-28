@@ -2,6 +2,7 @@ export const DOWNLOAD_SCHEDULE_SLOTS_PER_DAY = 48;
 export const DOWNLOAD_SCHEDULE_SLOT_COUNT = 7 * DOWNLOAD_SCHEDULE_SLOTS_PER_DAY;
 export const DOWNLOAD_SCHEDULE_DAY_KEYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'] as const;
 export const MAX_DOWNLOAD_SCHEDULE_LIMIT = 2_147_483_647;
+export const DOWNLOAD_SCHEDULE_PAUSE = -1;
 
 export type DownloadScheduleLimit = number | null;
 export type DownloadScheduleDays = Record<string, Record<string, DownloadScheduleLimit>>;
@@ -31,7 +32,9 @@ export function getDownloadScheduleSlots(range: DownloadScheduleRange): number[]
 }
 
 export function isDownloadScheduleLimit(value: number | null): boolean {
-	return value === null || (Number.isInteger(value) && value > 0 && value <= MAX_DOWNLOAD_SCHEDULE_LIMIT);
+	return value === null
+		|| value === DOWNLOAD_SCHEDULE_PAUSE
+		|| (Number.isInteger(value) && value > 0 && value <= MAX_DOWNLOAD_SCHEDULE_LIMIT);
 }
 
 export function formatDownloadScheduleTime(slot: number): string {
@@ -63,7 +66,7 @@ export function encodeDownloadScheduleDays(limits: readonly DownloadScheduleLimi
 		let previous: DownloadScheduleLimit = null;
 		for (let slot = 0; slot < DOWNLOAD_SCHEDULE_SLOTS_PER_DAY; slot++) {
 			const limit = limits[day * DOWNLOAD_SCHEDULE_SLOTS_PER_DAY + slot]!;
-			if (!isDownloadScheduleLimit(limit)) throw new RangeError('Schedule limits must be Unlimited or a positive Int32 value.');
+			if (!isDownloadScheduleLimit(limit)) throw new RangeError('Schedule limits must be Unlimited, Pause, or a positive Int32 value.');
 			if (limit !== previous) {
 				changes[formatDownloadScheduleTime(slot)] = limit;
 				previous = limit;

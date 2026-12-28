@@ -4,7 +4,7 @@ import { defer, from, of, Subject, type Observable, type Subscription } from 'rx
 import { debounceTime, finalize, switchMap, tap, map, catchError } from 'rxjs/operators';
 import { reactive, computed, ref, toRefs } from 'vue';
 import { get, set } from '@vueuse/core';
-import { JobTypes, PlexMediaType, type PlexServerSettingItemModule, type ServerDownloadSchedule, type SettingsModelDTO, ViewMode } from '@dto';
+import { type DownloadScheduleDTO, JobTypes, PlexMediaType, type PlexServerSettingItemModule, type ServerDownloadSchedule, type SettingsModelDTO, ViewMode } from '@dto';
 import { useBackgroundJobsStore } from '@store';
 import { StoreNames, type ISetupResult } from '@interfaces';
 import { settingsApi } from '@api';
@@ -150,21 +150,11 @@ export const useSettingsStore = defineStore(StoreNames.SettingsStore, () => {
 				actions.setSettingsState(settings);
 			}
 		}))),
-		saveServerDownloadSchedule(machineIdentifier: string, schedule: ServerDownloadSchedule): Observable<boolean> {
-			return serializeSettingsWrite(() => {
-				const submitted = cloneDeep(state);
-				const beforeSave = confirmedSettings ?? cloneDeep(state);
-				mergeServerSettings(submitted, machineIdentifier, { downloadSchedule: cloneDeep(schedule) });
-				return settingsApi.updateUserSettingsEndpoint(submitted).pipe(
-					tap((result) => {
-						if (!result.isSuccess) return;
-						confirmSettingsSave(beforeSave, submitted);
-						applyServerScheduleToState(machineIdentifier, schedule);
-					}),
-					map((result) => result.isSuccess),
-					catchError(() => of(false)),
-				);
-			});
+		saveDownloadSchedule(schedule: DownloadScheduleDTO): Observable<boolean> {
+			return saveSchedule({ schedule });
+		},
+		saveServerDownloadSchedule(machineIdentifier: string, schedule: ServerDownloadSchedule | null): Observable<boolean> {
+			return saveSchedule({ machineIdentifier, schedule });
 		},
 		setSettingsState(settings: SettingsModelDTO) {
 			// Special handling to preserve reactivity of nested objects and arrays
@@ -185,11 +175,8 @@ export const useSettingsStore = defineStore(StoreNames.SettingsStore, () => {
 				forwardedPathHeader: settings.networkSettings.forwardedPathHeader,
 			});
 		},
-		updateDownloadLimit(machineIdentifier: string, downloadLimit: number) {
-			updateServerSettings(machineIdentifier, { downloadSpeedLimit: downloadLimit });
-		},
 		updateAllowStreamDownloader(machineIdentifier: string, allowStreamDownloader: boolean) {
-			updateServerSettings(machineIdentifier, { allowStreamDownloader });
+			mergeServerSettings(state, machineIdentifier, { allowStreamDownloader });
 		},
 		updateDisplayMode(type: PlexMediaType, viewMode: ViewMode) {
 			switch (type) {
@@ -303,30 +290,45 @@ export const useSettingsStore = defineStore(StoreNames.SettingsStore, () => {
 		}
 	}
 
-	type ServerSettingsChanges = Partial<Pick<PlexServerSettingItemModule, 'downloadSpeedLimit' | 'allowStreamDownloader' | 'downloadSchedule'>>;
+	type ServerSettingsChanges = Partial<Pick<PlexServerSettingItemModule, 'allowStreamDownloader' | 'downloadSchedule'>>;
 	function mergeServerSettings(settings: SettingsModelDTO, machineIdentifier: string, changes: ServerSettingsChanges) {
 		const servers = settings.serverSettings.data;
 		const index = servers.findIndex((server) => server.machineIdentifier === machineIdentifier);
 		if (index === -1) {
-			servers.push({ machineIdentifier, plexServerName: '', downloadSpeedLimit: 0, allowStreamDownloader: false, ...changes });
+			servers.push({ machineIdentifier, plexServerName: '', allowStreamDownloader: false, ...changes });
 		} else {
 			servers.splice(index, 1, { ...servers[index]!, ...changes });
 		}
 	}
 
-	function updateServerSettings(machineIdentifier: string, changes: ServerSettingsChanges) {
-		mergeServerSettings(state, machineIdentifier, changes);
-	}
-
-	function applyServerScheduleToState(machineIdentifier: string, schedule: ServerDownloadSchedule) {
-		const existing = state.serverSettings.data.find((server) => server.machineIdentifier === machineIdentifier);
-		if (existing && isEqual(existing.downloadSchedule, schedule)) return;
-		applyingSnapshot = true;
-		try {
-			mergeServerSettings(state, machineIdentifier, { downloadSchedule: cloneDeep(schedule) });
-		} finally {
-			applyingSnapshot = false;
+	function saveSchedule(change: { schedule: DownloadScheduleDTO } | { machineIdentifier: string; schedule: ServerDownloadSchedule | null }) {
+		function applyTo(target: SettingsModelDTO) {
+			if ('machineIdentifier' in change) {
+				mergeServerSettings(target, change.machineIdentifier, { downloadSchedule: cloneDeep(change.schedule) });
+			} else {
+				target.downloadManagerSettings.downloadSchedule = cloneDeep(change.schedule);
+			}
 		}
+		return serializeSettingsWrite(() => {
+			const submitted = cloneDeep(state);
+			const beforeSave = confirmedSettings;
+			applyTo(submitted);
+			return settingsApi.updateUserSettingsEndpoint(submitted).pipe(
+				map((result) => result.isSuccess),
+				tap((success) => {
+					if (!success) return;
+					confirmSettingsSave(beforeSave, submitted);
+					// Apply only the acknowledged change, without triggering a second, debounced PUT.
+					applyingSnapshot = true;
+					try {
+						applyTo(state);
+					} finally {
+						applyingSnapshot = false;
+					}
+				}),
+				catchError(() => of(false)),
+			);
+		});
 	}
 
 	function confirmSettingsSave(beforeSave: SettingsModelDTO | undefined, submitted: SettingsModelDTO) {

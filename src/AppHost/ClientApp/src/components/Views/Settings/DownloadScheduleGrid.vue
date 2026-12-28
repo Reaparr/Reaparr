@@ -4,6 +4,7 @@
 		role="grid"
 		data-cy="schedule-grid"
 		:aria-label="label"
+		:aria-disabled="disabled"
 		:aria-rowcount="8"
 		:aria-colcount="49"
 		aria-multiselectable="true">
@@ -53,7 +54,8 @@
 								class="schedule-cell"
 								:class="{
 									'selected': selectedSlots.has(dayIndex * 48 + halfHour - 1),
-									'limited': slotLimit(dayIndex * 48 + halfHour - 1) !== null,
+									'limited': (slotLimit(dayIndex * 48 + halfHour - 1) ?? 0) > 0,
+									'paused': slotLimit(dayIndex * 48 + halfHour - 1) === DOWNLOAD_SCHEDULE_PAUSE,
 									'selection-top': selectedSlots.has(dayIndex * 48 + halfHour - 1) && !selectedSlots.has((dayIndex - 1) * 48 + halfHour - 1),
 									'selection-bottom': selectedSlots.has(dayIndex * 48 + halfHour - 1) && !selectedSlots.has((dayIndex + 1) * 48 + halfHour - 1),
 									'selection-start': selectedSlots.has(dayIndex * 48 + halfHour - 1) && (halfHour === 1 || !selectedSlots.has(dayIndex * 48 + halfHour - 2)),
@@ -73,10 +75,19 @@
 								v-for="band in bands[dayIndex]"
 								:key="band.from"
 								class="schedule-band-label"
-								:class="{ 'text-weight-bold': band.selected, 'schedule-zone-start': band.boundary }"
+								:class="{
+									'text-weight-bold': band.selected,
+									'schedule-band-paused': band.limit === DOWNLOAD_SCHEDULE_PAUSE,
+								}"
 								aria-hidden="true"
 								:style="{ insetInlineStart: `${band.from / 48 * 100}%`, width: `${(band.until - band.from) / 48 * 100}%` }">
-								{{ band.limit === null ? unlimitedLabel : `${numberFormat.format(band.limit)} kB/s` }}
+								<QIcon
+									v-if="band.limit !== undefined"
+									:name="band.limit === DOWNLOAD_SCHEDULE_PAUSE ? 'mdi-pause' : band.limit === null ? 'mdi-infinity' : 'mdi-speedometer'"
+									:color="band.limit === DOWNLOAD_SCHEDULE_PAUSE ? 'negative' : undefined"
+									size="12px"
+									aria-hidden="true" />
+								<span class="ellipsis">{{ limitLabel(band.limit) }}</span>
 							</div>
 						</div>
 					</td>
@@ -88,16 +99,24 @@
 
 <script setup lang="ts">
 import { get, set, useEventListener } from '@vueuse/core';
-import { DOWNLOAD_SCHEDULE_DAY_KEYS, formatDownloadScheduleTime, type DownloadScheduleDays, type DownloadScheduleRange } from '@composables/download-schedule';
+import {
+	DOWNLOAD_SCHEDULE_DAY_KEYS,
+	DOWNLOAD_SCHEDULE_PAUSE,
+	formatDownloadScheduleTime,
+	type DownloadScheduleDays,
+	type DownloadScheduleRange,
+} from '@composables/download-schedule';
 
 const props = defineProps<{
 	limits: (number | null)[];
 	changePoints?: DownloadScheduleDays;
 	selection: number[];
 	previewLimit?: number | null;
+	disabled?: boolean;
 	days: string[];
 	label: string;
 	unlimitedLabel: string;
+	pauseLabel: string;
 	locale: string;
 	timeFormat: string;
 	timeZone: string;
@@ -107,48 +126,64 @@ let touchSelection = false;
 
 const focusedSlot = ref(0);
 const anchor = ref(0);
-const dragging = ref(false);
+let dragPointer: number | undefined;
 
 const grid = useTemplateRef<HTMLElement>('grid');
 const times = useDownloadScheduleTimes(() => props.timeFormat, () => props.locale);
 useEventListener(grid, 'pointermove', (event: PointerEvent) => {
-	if (!get(dragging)) return;
+	if (event.pointerId !== dragPointer) return;
 	const button = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLButtonElement>('button[data-schedule-slot]');
 	if (!button || !get(grid)?.contains(button)) return;
 	const slot = Number(button.dataset.scheduleSlot);
+	if (slot === get(focusedSlot)) return;
 	set(focusedSlot, slot);
 	selectBetween(get(anchor), slot);
 });
-useEventListener(grid, 'pointerup', () => set(dragging, false));
-useEventListener(grid, 'pointercancel', () => set(dragging, false));
+useEventListener(grid, 'pointerup', (event: PointerEvent) => {
+	if (event.pointerId !== dragPointer) return;
+	dragPointer = undefined;
+	emit('paint', false);
+});
+useEventListener(grid, ['pointercancel', 'lostpointercapture'], (event: PointerEvent) => {
+	if (event.pointerId !== dragPointer) return;
+	dragPointer = undefined;
+	emit('cancel');
+});
 
 const selectedSlots = computed(() => new Set(props.selection));
 const numberFormat = computed(() => new Intl.NumberFormat(props.locale));
 const bands = computed(() => props.days.map((_, day) => {
-	const result: { from: number; until: number; limit: number | null; selected: boolean; boundary: boolean }[] = [];
+	const result: { from: number; until: number; limit: number | null | undefined; selected: boolean }[] = [];
+	const changes = props.changePoints?.[DOWNLOAD_SCHEDULE_DAY_KEYS[day]!];
 	for (let halfHour = 0; halfHour < 48; halfHour++) {
 		const limit = slotLimit(day * 48 + halfHour);
-		const selected = get(selectedSlots).has(day * 48 + halfHour);
+		const selected = props.previewLimit !== undefined && get(selectedSlots).has(day * 48 + halfHour);
 		const previous = result.at(-1);
-		const changePoint = Object.hasOwn(props.changePoints?.[DOWNLOAD_SCHEDULE_DAY_KEYS[day]!] ?? {}, formatDownloadScheduleTime(halfHour));
-		const boundary = halfHour > 0 && (changePoint || slotLimit(day * 48 + halfHour - 1) !== limit);
-		if (previous?.limit === limit && previous.selected === selected && !changePoint) {
+		const changePoint = !selected && changes && Object.hasOwn(changes, formatDownloadScheduleTime(halfHour));
+		if (previous && previous.limit === limit && previous.selected === selected && !changePoint) {
 			previous.until = halfHour + 1;
 		} else {
-			result.push({ from: halfHour, until: halfHour + 1, limit, selected, boundary });
+			result.push({ from: halfHour, until: halfHour + 1, limit, selected });
 		}
 	}
 	return result;
 }));
 
-function slotLimit(slot: number): number | null {
-	return get(selectedSlots).has(slot) && props.previewLimit !== undefined ? props.previewLimit : props.limits[slot]!;
+function slotLimit(slot: number): number | null | undefined {
+	return props.previewLimit !== undefined && get(selectedSlots).has(slot) ? props.previewLimit : props.limits[slot];
+}
+function limitLabel(limit: number | null | undefined): string {
+	if (limit === undefined) return '';
+	if (limit === null) return props.unlimitedLabel;
+	if (limit === DOWNLOAD_SCHEDULE_PAUSE) return props.pauseLabel;
+	return `${get(numberFormat).format(limit)} kB/s`;
 }
 function cellLabel(day: string, slot: number): string {
 	const daySlot = slot % 48;
 	const until = get(times)[daySlot + 1]!.label;
-	const limit = slotLimit(slot);
-	return `${day} ${get(times)[daySlot]!.label}–${until}: ${limit === null ? props.unlimitedLabel : `${get(numberFormat).format(limit)} kB/s`}`;
+	const interval = `${day} ${get(times)[daySlot]!.label}–${until}`;
+	const label = limitLabel(slotLimit(slot));
+	return label ? `${interval}: ${label}` : interval;
 }
 function selectBetween(first: number, last: number) {
 	const firstDay = Math.min(Math.floor(first / 48), Math.floor(last / 48));
@@ -160,24 +195,26 @@ function selectBetween(first: number, last: number) {
 	});
 }
 function onPointerDown(event: PointerEvent, slot: number) {
-	if (!event.isPrimary || event.button !== 0) return;
+	if (props.disabled || !event.isPrimary || event.button !== 0) return;
 	touchSelection = event.pointerType === 'touch';
 	if (touchSelection) return;
 	set(anchor, slot);
 	set(focusedSlot, slot);
-	selectBetween(slot, slot);
 	event.preventDefault();
 	const button = event.currentTarget as HTMLButtonElement;
 	button.focus();
+	selectBetween(slot, slot);
 	button.setPointerCapture(event.pointerId);
-	set(dragging, true);
+	dragPointer = event.pointerId;
 }
 function onClick(event: Event, slot: number) {
-	if (!touchSelection && event instanceof MouseEvent && event.detail !== 0) return;
+	if (props.disabled || (!touchSelection && event instanceof MouseEvent && event.detail !== 0)) return;
 	touchSelection = false;
-	if (!(event instanceof MouseEvent) || !event.shiftKey) set(anchor, slot);
+	const extend = event instanceof MouseEvent && event.shiftKey;
+	if (!extend) set(anchor, slot);
 	set(focusedSlot, slot);
 	selectBetween(get(anchor), slot);
+	emit('paint', extend);
 }
 function onKeyDown(event: KeyboardEvent, slot: number) {
 	let target = slot;
@@ -202,28 +239,35 @@ function onKeyDown(event: KeyboardEvent, slot: number) {
 		case 'End':
 			target = event.ctrlKey ? 335 : day * 48 + 47;
 			break;
+		case 'Escape':
+			dragPointer = undefined;
+			return;
 		case ' ':
 		case 'Enter':
 			event.preventDefault();
+			if (props.disabled || event.repeat) return;
 			if (!event.shiftKey) set(anchor, slot);
 			selectBetween(get(anchor), slot);
+			emit('paint', event.shiftKey);
 			return;
 		default:
 			return;
 	}
 	event.preventDefault();
-	if (event.shiftKey) selectBetween(get(anchor), target);
-	else set(anchor, target);
+	if (event.shiftKey && !props.disabled) {
+		selectBetween(get(anchor), target);
+		emit('paint', true);
+	} else set(anchor, target);
 	set(focusedSlot, target);
 	get(grid)?.querySelector<HTMLButtonElement>(`button[data-schedule-slot="${target}"]`)?.focus();
 }
 
-const emit = defineEmits<{ select: [range: DownloadScheduleRange] }>();
+const emit = defineEmits<{ select: [range: DownloadScheduleRange]; paint: [extend: boolean]; cancel: [] }>();
 </script>
 
 <style scoped lang="scss">
 .schedule-grid-window :deep(table) {
-  min-width: 1000px;
+  min-width: 1040px;
   table-layout: fixed;
 }
 
@@ -235,7 +279,7 @@ const emit = defineEmits<{ select: [range: DownloadScheduleRange] }>();
   position: sticky;
   inset-inline-start: 0;
   z-index: 3;
-  width: 88px;
+  width: 144px;
   padding-inline: 12px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -261,11 +305,20 @@ const emit = defineEmits<{ select: [range: DownloadScheduleRange] }>();
   min-width: 0;
   border-radius: 0;
   border-inline-end: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+  background: color-mix(in srgb, var(--q-positive) 20%, transparent);
   cursor: crosshair;
 }
 
+[aria-disabled='true'] .schedule-cell {
+  cursor: not-allowed;
+}
+
 .schedule-cell.limited {
-  background: color-mix(in srgb, var(--q-primary) 15%, transparent);
+  background: color-mix(in srgb, var(--q-warning) 22%, transparent);
+}
+
+.schedule-cell.paused {
+  background: color-mix(in srgb, var(--q-negative) 22%, transparent);
 }
 
 .schedule-cell.selected::after {
@@ -305,7 +358,8 @@ const emit = defineEmits<{ select: [range: DownloadScheduleRange] }>();
   display: flex;
   align-items: center;
   justify-content: center;
-  padding-inline: 4px;
+  gap: 4px;
+  padding-inline: 1px;
   overflow: hidden;
   pointer-events: none;
   font-size: 11px;
@@ -313,8 +367,7 @@ const emit = defineEmits<{ select: [range: DownloadScheduleRange] }>();
   white-space: nowrap;
 }
 
-.schedule-band-label.schedule-zone-start {
-  border-inline-start: 3px solid currentColor;
-  box-sizing: border-box;
+.schedule-band-label.schedule-band-paused {
+  color: var(--q-negative);
 }
 </style>

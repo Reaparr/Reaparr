@@ -55,7 +55,7 @@ describe('ServerConfigTabContent - disable recovery', () => {
 				plugins: [pinia, createI18n({ legacy: false, locale: 'en-US', messages: { 'en-US': messages } })],
 				stubs: {
 					HelpRow: { template: '<div><slot /></div>' },
-					DownloadLimitInput: true, ConfirmationDialog: Confirmation,
+					ConfirmationDialog: Confirmation,
 				},
 			},
 		});
@@ -147,6 +147,46 @@ describe('ServerConfigTabContent - disable recovery', () => {
 			[endpoint, { isEnabled: false }], [endpoint, { isEnabled: false }], [endpoint, { isEnabled: false }],
 		]);
 	});
+	test('Should toggle the manual server pause independently of a scheduled pause', async () => {
+		// Arrange
+		const server = generatePlexServers({ config: { seed: 77921, plexServerCount: 1 } })[0]!;
+		server.isDownloadsPausedByUser = false;
+		server.downloadScheduleStatus = { isAllowed: false, isCustom: false, usesFallbackTimeZone: false, timeZone: 'UTC', nextChangeAt: null };
+		mock.onGet(PlexServerPaths.getAllPlexServersEndpoint()).reply(200, generateResultDTO([server]));
+		const store = useServerStore();
+		await subscribeSpyTo(store.setup()).onComplete();
+		const pending = Promise.withResolvers<[number, unknown]>();
+		const pause = PlexServerPaths.pausePlexServerDownloadsEndpoint(server.id);
+		const resume = PlexServerPaths.resumePlexServerDownloadsEndpoint(server.id);
+		mock.onPut(pause).reply(() => pending.promise);
+		mock.onPut(resume).reply(200, generateResultDTO({}));
+		const refresh = PlexServerPaths.getPlexServerByIdEndpoint(server.id);
+		mock.onGet(refresh).replyOnce(200, generateResultDTO({ ...server, isDownloadsPausedByUser: true }))
+			.onGet(refresh).reply(200, generateResultDTO(server));
+		const rendered = await render(server);
+		const toggle = rendered.get('[data-cy="server-pause-downloads-toggle"]');
+		expect(toggle.attributes('aria-label')).toBe('Pause downloads from this server');
+		expect(toggle.attributes('aria-checked')).toBe('false');
+
+		// Act: the server refresh, not the click, determines the switch position.
+		await toggle.trigger('click');
+		await toggle.trigger('click');
+		expect(toggle.attributes('aria-disabled')).toBe('true');
+		expect(toggle.attributes('aria-checked')).toBe('false');
+		pending.resolve([200, generateResultDTO({})]);
+		await flushPromises();
+		await rendered.setProps({ plexServer: store.getServer(server.id) });
+		expect(toggle.attributes('aria-checked')).toBe('true');
+		await toggle.trigger('click');
+		await flushPromises();
+		await rendered.setProps({ plexServer: store.getServer(server.id) });
+
+		// Assert
+		expect(mock.history.put.map((request) => request.url)).toEqual([pause, resume]);
+		expect(toggle.attributes('aria-checked')).toBe('false');
+		expect(store.getServer(server.id)?.downloadScheduleStatus?.isAllowed).toBe(false);
+	});
+
 	test('Should capture one structured server intent when stream downloader is enabled', async () => {
 		// Arrange
 		const server = generatePlexServers({ config: { seed: 55002, plexServerCount: 1 } })[0]!;
@@ -157,7 +197,6 @@ describe('ServerConfigTabContent - disable recovery', () => {
 		settingsStore.serverSettings.data.push({
 			machineIdentifier: server.machineIdentifier,
 			plexServerName: '',
-			downloadSpeedLimit: 0,
 			allowStreamDownloader: false,
 		});
 		const rendered = await render(server);

@@ -110,7 +110,6 @@ describe('PhotoBrowsingStore - range request contracts', () => {
 		settings.serverSettings.data = [{
 			machineIdentifier: server.machineIdentifier,
 			plexServerName: 'Custom NAS',
-			downloadSpeedLimit: 0,
 			allowStreamDownloader: false,
 		}];
 		settings.setNameMode('library', 'masked');

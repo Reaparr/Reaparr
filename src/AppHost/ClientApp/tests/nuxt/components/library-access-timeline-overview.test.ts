@@ -131,7 +131,6 @@ describe('LibraryAccessTimelineOverview local filters', () => {
 		settingsStore.serverSettings.data = [{
 			machineIdentifier: first!.machineIdentifier,
 			plexServerName: 'Alpha',
-			downloadSpeedLimit: 0,
 			allowStreamDownloader: false,
 		}];
 		mock.onGet(PlexLibraryPaths.getPlexLibraryAccessTimelineEndpoint()).reply(200, generateResultDTO({ events: [], currentState: [] }));
