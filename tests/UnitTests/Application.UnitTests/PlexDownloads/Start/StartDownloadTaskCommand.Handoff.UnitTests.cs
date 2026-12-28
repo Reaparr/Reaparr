@@ -180,7 +180,7 @@ public class StartDownloadTaskCommandHandoffUnitTests : BaseCommandUnitTest<Star
         await db.SetDownloadStatus(started, DownloadStatus.Paused);
         await db.SetDownloadStatus(sibling, DownloadStatus.Paused);
         var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
-        using var realDispatcher = Mock.Create<DownloadTaskUpdateDispatcher>();
+        var realDispatcher = Mock.Create<DownloadTaskUpdateDispatcher>();
         await realDispatcher.OnStatusChangedAsync(sibling, DownloadStatus.Paused, CancellationToken);
         var revision = realDispatcher.GetLifecycleRevision(sibling.Id);
         revision.ShouldBe(1L);

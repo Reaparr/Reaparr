@@ -188,7 +188,7 @@ public class StopDownloadTaskCommandDisabledLibraryUnitTests : BaseCommandUnitTe
     {
         // Arrange
         await SetupDatabase(33011, config => config.MovieDownloadTasksCount = 1);
-        using var db = IDbContext;
+        var db = IDbContext;
         var task = await db.DownloadTaskMovieFile.AsTracking().SingleAsync(CancellationToken);
         task.DownloadStatus = DownloadStatus.Queued;
         task.DataReceived = 0;
