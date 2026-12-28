@@ -14,7 +14,16 @@ import {
 } from 'quasar';
 import { defineNuxtPlugin } from '#imports';
 
-export default defineNuxtPlugin(() => {
+export default defineNuxtPlugin((nuxtApp) => {
+	// Keep Quasar's notification host in the browser's top layer, above nested dialogs.
+	nuxtApp.hook('app:created', () => {
+		const host = document.getElementById('q-notify');
+		if (host && typeof host.showPopover === 'function') {
+			host.popover = 'manual';
+			host.showPopover();
+		}
+	});
+
 	// Reaparr is dark-only, including calls to Dark.toggle() and Dark.set('auto').
 	Dark.set = Dark.set.bind(Dark, true);
 	Dark.set(true);
