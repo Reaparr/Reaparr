@@ -61,7 +61,7 @@ public sealed partial class Telemetry
     private static string SourceBasename(string path) => path[(Math.Max(path.LastIndexOf('/'), path.LastIndexOf('\\')) + 1)..];
 
     // Text-only stacks can contain arbitrary messages, arguments and absolute paths. Keep only frame names.
-    [GeneratedRegex(@"^[ \t]*at[ \t]+([A-Za-z_][A-Za-z0-9_`+<>.]*\.[A-Za-z_<>][A-Za-z0-9_<>]*)\(", RegexOptions.Multiline)]
+    [GeneratedRegex(@"^[ \t]*at[ \t]+(?<method>[A-Za-z_][A-Za-z0-9_`+<>.]*\.[A-Za-z_<>][A-Za-z0-9_<>]*)\(", RegexOptions.Multiline, 100)]
     private static partial Regex StackFrameName();
 
     private static void AddExceptionDiagnostics(Exception exception, Dictionary<string, object> properties)
@@ -79,7 +79,7 @@ public sealed partial class Telemetry
             remaining--;
             if (current.TargetSite is null && current.StackTrace is { Length: > 0 } text)
             {
-                var stack = string.Join('\n', StackFrameName().Matches(text).Take(50).Select(match => match.Groups[1].Value));
+                var stack = string.Join('\n', StackFrameName().Matches(text).Take(50).Select(match => match.Groups["method"].Value));
                 if (stack.Length > 0)
                     (traces ??= []).Add(new { type = current.GetType().FullName, stack_trace = stack });
             }
