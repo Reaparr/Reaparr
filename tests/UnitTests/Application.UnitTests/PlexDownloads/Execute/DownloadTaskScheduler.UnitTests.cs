@@ -239,12 +239,13 @@ public class DownloadTaskSchedulerUnitTests : BaseUnitTest<DownloadTaskScheduler
             .Verifiable(Times.Once());
         scheduler.Setup(x => x.Exists(jobKey, token)).ReturnsAsync(false).Verifiable(Times.Once());
         scheduler.Setup(x => x.Interrupt(jobKey, token)).ReturnsAsync(interrupted).Verifiable(Times.Once());
+        Action cancelRequest = request.Cancel;
         scheduler.Setup(x => x.QueryFireInstances(
                 It.Is<FireInstanceQuery>(q => IsRunningQuery(q, 0)),
                 It.Is<CancellationToken>(t => t.CanBeCanceled && t != token)))
             .Callback((FireInstanceQuery _, CancellationToken completion) =>
             {
-                request.Cancel();
+                cancelRequest();
                 completion.IsCancellationRequested.ShouldBe(!interrupted);
             })
             .ReturnsAsync(new PagedResult<FireInstance>([], false))
