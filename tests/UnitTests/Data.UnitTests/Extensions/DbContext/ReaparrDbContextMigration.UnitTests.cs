@@ -1010,7 +1010,7 @@ public class ReaparrDbContextMigrationUnitTests : BaseUnitTest
         var library = await context.PlexLibraries.SingleAsync(CancellationToken);
         var database = ((DbContext)context).Database;
         var migrator = database.GetService<IMigrator>();
-        await migrator.MigrateAsync("20261223225136_AddPlexServerDeletionState", CancellationToken);
+        await migrator.MigrateAsync("AddLibrarySyncResumePending", CancellationToken);
         await database.ExecuteSqlAsync(
             $"""
             INSERT INTO "BackgroundJobLibrarySyncJobQueues" ("PlexServerId", "PlexLibraryId", "Priority", "Status", "CreatedAt", "IsServerOffline", "ForceMediaRefresh")
