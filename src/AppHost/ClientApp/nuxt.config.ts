@@ -221,6 +221,8 @@ export default defineNuxtConfig({
 			tracing_headers: [], // Plugin enables native correlation headers for the backend hostname only after bootstrap.
 			disable_capture_url_hashes: false, // Preserve diagnostic fragments; the replay hooks redact credential values.
 			ip: true, // Allow native GeoIP enrichment using the trusted proxy source address.
+			save_referrer: false,
+			save_campaign_params: false,
 		},
 		serverConfig: {
 			disabled: true, // .NET owns backend telemetry; do not run a second SDK in Nuxt/Nitro.
