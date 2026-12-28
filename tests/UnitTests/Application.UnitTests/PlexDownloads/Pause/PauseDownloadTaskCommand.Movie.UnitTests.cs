@@ -199,10 +199,14 @@ public class PauseDownloadTaskCommandMovieUnitTests : BaseUnitTest<PauseDownload
                 x.OnStatusChangedAsync(
                     It.Is<DownloadTaskKey>(key => key.Id == fileTask.Id),
                     DownloadStatus.MovePaused,
-                    CancellationToken
+                    CancellationToken.None
                 )
             )
             .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+        Mock.Mock<IMoveDownloadFileQueue>()
+            .Setup(x => x.CheckMoveDownloadFileJobQueue(CancellationToken.None))
+            .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
 
         // Act
@@ -215,6 +219,8 @@ public class PauseDownloadTaskCommandMovieUnitTests : BaseUnitTest<PauseDownload
         after.ShouldNotBeNull();
         after.DataTotal.ShouldBe(400_000_000L);
         after.DataReceived.ShouldBe(400_000_000L);
+        Mock.Mock<IMoveDownloadFileScheduler>().Verify();
+        Mock.Mock<IMoveDownloadFileQueue>().Verify();
         Mock.Mock<IMoveDownloadFileScheduler>()
             .Verify(
                 x => x.StopMoveDownloadFileJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()),
