@@ -219,22 +219,27 @@ describe('PostHog browser plugin', () => {
 
 	test('Should preserve masked replay metadata while excluding exception requests and responses', () => {
 		// Arrange / Act
-		const url = redactUrlCredentials('https://user:password@example.test/path?q=movie&token=secret#details');
-		expect(url).toBe('https://example.test/path?q=movie&token=%5Bredacted%5D#details');
+		const url = redactUrlCredentials('https://user:password@example.test/path?q=movie&path=%2Fhome%2Falice%2FMovies&token=secret&page=2#details');
+		expect(url).toBe('https://example.test/path?q=%5Bredacted%5D&path=%5Bredacted%5D&token=%5Bredacted%5D&page=2#details');
 		expect(redactUrlCredentials('https://example.test/#/login?token=secret&tab=details'))
 			.toBe('https://example.test/#/login?token=%5Bredacted%5D&tab=details');
 		expect(redactUrlCredentials('https://example.test/#access_token=secret&tab=details'))
 			.toBe('https://example.test/#access_token=%5Bredacted%5D&tab=details');
-		expect(maskReplayAttribute('href', 'https://user:password@example.test/path?q=movie#fragment')).toBe('https://example.test/path?q=movie#fragment');
+		expect(maskReplayAttribute('href', 'https://user:password@example.test/path?q=movie&page=2#fragment'))
+			.toBe('https://example.test/path?q=%5Bredacted%5D&page=2#fragment');
 		const maskedNetwork = maskReplayNetworkRequest({
-			name: 'https://user:password@example.test/api?q=movie#fragment', entryType: 'resource', startTime: 0, duration: 12,
+			name: 'https://user:password@example.test/api/FolderPath/directory?path=%2Fhome%2Falice%2FMovies&q=movie&page=2#fragment',
+			entryType: 'resource', startTime: 0, duration: 12,
 			requestHeaders: { Authorization: 'Bearer secret', 'Content-Type': 'application/json' },
 			responseHeaders: { 'Set-Cookie': 'secret', 'X-Request-ID': 'request-123' },
 			requestBody: JSON.stringify({ search: 'exact search', password: 'secret', nested: { apiKey: 'secret', page: 2 } }),
 			responseBody: JSON.stringify({ result: 'found', accessToken: 'secret' }),
 		} satisfies CapturedNetworkRequest);
 		// Assert
-		expect(maskedNetwork).toEqual({ name: 'https://example.test/api?q=movie#fragment', entryType: 'resource', startTime: 0, duration: 12 });
+		expect(maskedNetwork).toEqual({
+			name: 'https://example.test/api/FolderPath/directory?path=%5Bredacted%5D&q=%5Bredacted%5D&page=2#fragment',
+			entryType: 'resource', startTime: 0, duration: 12,
+		});
 		const exception = sanitizeCapture({ uuid: '00000000-0000-4000-8000-000000000001', event: '$exception', properties: {
 			token: bootstrap.projectToken, request: { body: { search: 'movie', password: 'secret' } },
 			response: { headers: { Authorization: 'Bearer secret', 'Content-Type': 'application/json' }, data: { found: true } },
@@ -421,8 +426,10 @@ describe('PostHog browser plugin', () => {
 		for (const alias of ['submit', 'submit-batch']) {
 			expect(maskReplayNetworkRequest({ ...request, name: `/base/e/${alias}/` })).toBeNull();
 		}
-		const url = new URL(redactUrlCredentials('https://example.test/?q=one&q=two&redirect=https%3A%2F%2Fexample.test%2F%3Ftoken%3Dsecret#token=secret&tab=details'));
-		expect(url.searchParams.getAll('q')).toEqual(['one', 'two']);
+		const url = new URL(redactUrlCredentials('https://example.test/?tag=one&tag=two&q=secret&path=%2Fhome%2Falice&redirect=https%3A%2F%2Fexample.test%2F%3Ftoken%3Dsecret#token=secret&tab=details'));
+		expect(url.searchParams.getAll('tag')).toEqual(['one', 'two']);
+		expect(url.searchParams.get('q')).toBe('[redacted]');
+		expect(url.searchParams.get('path')).toBe('[redacted]');
 		expect(url.searchParams.get('redirect')).toBe('https://example.test/?token=%5Bredacted%5D');
 		expect(new URLSearchParams(url.hash.slice(1)).get('token')).toBe('[redacted]');
 		expect(new URLSearchParams(url.hash.slice(1)).get('tab')).toBe('details');
