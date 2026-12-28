@@ -59,6 +59,93 @@ public class GetDownloadTaskByGuidEndpointIntegrationTests : BaseIntegrationTest
     }
 
     [Test]
+    public async Task ShouldExposeDisabledPhotoSubtreeOnlyUntilServerDeletionIsPending()
+    {
+        using var container = await CreateContainer(62339, config =>
+        {
+            config.DatabaseOptions = options =>
+            {
+                options.PlexPhotoLibraryCount = 1;
+                options.PhotoFolderDownloadTasksCount = 2;
+                options.PhotoImageDownloadTasksCount = 1;
+                options.PlexAccountCount = 1;
+            };
+        });
+        using var db = container.DbContext;
+        var server = await db.PlexServers.AsTracking().SingleAsync(CancellationToken);
+        var library = await db.PlexLibraries.AsTracking().SingleAsync(CancellationToken);
+        var roots = await db
+            .DownloadTaskPhotoFolders.AsTracking()
+            .Include(x => x.Files)
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        var root = roots[0];
+        var child = FakeData.GetDownloadTaskPhotoFolder(new Seed(62340)).Generate();
+        child.Parent = root;
+        child.ParentId = root.Id;
+        child.RelativePath = "nested";
+        new[] { child }.SetRelationshipIds(server.Id, library.Id);
+        db.DownloadTaskPhotoFolders.Add(child);
+        var file = child.Files.Single();
+        child.DownloadStatus = file.DownloadStatus = DownloadStatus.Paused;
+        foreach (var folder in roots)
+            folder.DownloadStatus = folder.Files.Single().DownloadStatus = DownloadStatus.Paused;
+        server.IsEnabled = library.IsEnabled = false;
+        await db.SaveChangesAsync(CancellationToken);
+        using var client = container.GetApiClient();
+        await client.SignIn();
+        var folderRoute = $"{ApiRoutes.DownloadController}/detail/{child.Id}";
+        var fileRoute = $"{ApiRoutes.DownloadController}/detail/{file.Id}?type=PhotoAsset";
+
+        using var folderResponse = await client.GetAsync(folderRoute, CancellationToken);
+        folderResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var result = await folderResponse.Deserialize<DownloadTaskDTO>();
+        (result.IsSuccess, result.Errors.Count).ShouldBe((true, 0));
+        var nested = result.Value.ShouldNotBeNull();
+        (nested.Id, nested.ParentId, nested.DownloadTaskType, nested.Status).ShouldBe(
+            (child.Id, root.Id, DownloadTaskType.PhotoFolder, DownloadStatus.Paused)
+        );
+        using var fileResponse = await client.GetAsync(fileRoute, CancellationToken);
+        fileResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var asset = await fileResponse.Deserialize<DownloadTaskDTO>();
+        (asset.IsSuccess, asset.Errors.Count).ShouldBe((true, 0));
+        foreach (var leaf in new[] { nested.Children.Single(), asset.Value.ShouldNotBeNull() })
+        {
+            (leaf.Id, leaf.ParentId, leaf.DownloadTaskType, leaf.Status).ShouldBe(
+                (file.Id, child.Id, DownloadTaskType.PhotoAsset, DownloadStatus.Paused)
+            );
+            leaf.Children.ShouldBeEmpty();
+            leaf.DownloadUrl.ShouldBeEmpty();
+        }
+
+        server.DeletionState = PlexServerDeletionState.Pending;
+        await db.SaveChangesAsync(CancellationToken);
+        foreach (var (id, route) in new[] { (child.Id, folderRoute), (file.Id, fileRoute) })
+        {
+            using var response = await client.GetAsync(route, CancellationToken);
+            response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+            var error = await response.Content.ReadFromJsonAsync<BaseResultDTO>(CancellationToken);
+            error.ShouldNotBeNull().Errors.Single().Message.ShouldContain(id.ToString());
+            error.IsSuccess.ShouldBeFalse();
+        }
+        using var after = await container.Resolve<IReaparrDbContextFactory>().CreateAsync();
+        var folders = await after.DownloadTaskPhotoFolders.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        folders
+            .Select(x => (x.Id, x.ParentId, x.DownloadStatus))
+            .ShouldBe(roots.Append(child).OrderBy(x => x.Id).Select(x => (x.Id, x.ParentId, DownloadStatus.Paused)));
+        var files = await after.DownloadTaskPhotoImageFiles.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        files
+            .Select(x => (x.Id, x.ParentId, x.DownloadStatus))
+            .ShouldBe(
+                roots
+                    .Append(child)
+                    .SelectMany(x => x.Files)
+                    .OrderBy(x => x.Id)
+                    .Select(x => (x.Id, x.ParentId, DownloadStatus.Paused))
+            );
+    }
+
+    [Test]
     public async Task ShouldInferTheMovieAndShowTransferProgress_WhenOnePartIsPausedDuringMove()
     {
         // Arrange

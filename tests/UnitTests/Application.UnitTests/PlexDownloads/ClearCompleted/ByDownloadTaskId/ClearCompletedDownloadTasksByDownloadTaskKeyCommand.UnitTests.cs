@@ -12,6 +12,7 @@ public class ClearCompletedDownloadTasksByDownloadTaskKeyCommandUnitTests
                     It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys =>
                         keys.OrderBy(k => k.Id).SequenceEqual(expected.OrderBy(k => k.Id))
                     ),
+                    It.IsAny<IReadOnlyCollection<DownloadTaskKey>>(),
                     CancellationToken
                 )
             )
@@ -279,6 +280,70 @@ public class ClearCompletedDownloadTasksByDownloadTaskKeyCommandUnitTests
             file.FileDataTransferred,
             file.CurrentFileTransferBytesOffset
         ).ShouldBe((moving.ToKey(), root.Id, DownloadStatus.Moving, 64L, 64L));
+        dispatcher.Verify();
+        dispatcher.VerifyNoOtherCalls();
+    }
+
+    [Test]
+    public async Task ShouldKeepCompletedSiblingAndItsLog_WhenOnlyOneNestedFolderIsSelected()
+    {
+        await SetupDatabase(55012, config => config.PlexPhotoLibraryCount = 1);
+        using var db = IDbContext;
+        var library = await db.PlexLibraries.SingleAsync(CancellationToken);
+        var root = FakeData.GetDownloadTaskPhotoFolder(new Seed(55013)).Generate();
+        root.Files.Clear();
+        root.DownloadStatus = DownloadStatus.Completed;
+        var folders = FakeData.GetDownloadTaskPhotoFolder(new Seed(55014)).Generate(2);
+        for (var index = 0; index < folders.Count; index++)
+        {
+            var folder = folders[index];
+            folder.Parent = root;
+            folder.ParentId = root.Id;
+            folder.Title = folder.RelativePath = index == 0 ? "Trips" : "Family";
+            folder.Files.Single().DirectoryMeta.PhotoFolder = folder.RelativePath;
+            folder.DownloadStatus = folder.Files.Single().DownloadStatus = DownloadStatus.Completed;
+            root.Children.Add(folder);
+        }
+        new[] { root }.SetRelationshipIds(library.PlexServerId, library.Id);
+        db.DownloadTaskPhotoFolders.Add(root);
+        await db.SaveChangesAsync(CancellationToken);
+        foreach (var folder in folders)
+            await db.CreateDownloadClientLog(
+                folder.Files.Single().ToKey(),
+                NotificationLevel.Information,
+                DownloadStatus.Completed,
+                folder.Title
+            );
+        var sibling = folders[1];
+        var file = sibling.Files.Single();
+        var log = await db.DownloadTaskPhotoImageFileLogs.SingleAsync(
+            x => x.DownloadTaskFileId == file.Id,
+            CancellationToken
+        );
+        var dispatcher = SetupDeletion([folders[0].ToKey()]);
+
+        var result = await TestHandlerExecuteAsync<int>(
+            new ClearCompletedDownloadTasksByDownloadTaskKeyCommand([folders[0].ToKey()])
+        );
+
+        (result.IsSuccess, result.Errors.Count, result.Value).ShouldBe((true, 0, 1));
+        using var after = IDbContext;
+        var retained = await after.DownloadTaskPhotoFolders.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        retained
+            .Select(x => (x.ToKey(), x.ParentId, x.DownloadStatus))
+            .ShouldBe(
+                new[] { root, sibling }
+                    .OrderBy(x => x.Id)
+                    .Select(x => (x.ToKey(), x.ParentId, DownloadStatus.Completed))
+            );
+        var remainingFile = await after.DownloadTaskPhotoImageFiles.SingleAsync(CancellationToken);
+        (remainingFile.ToKey(), remainingFile.ParentId, remainingFile.DownloadStatus).ShouldBe(
+            (file.ToKey(), sibling.Id, DownloadStatus.Completed)
+        );
+        var remainingLog = await after.DownloadTaskPhotoImageFileLogs.SingleAsync(CancellationToken);
+        (remainingLog.Id, remainingLog.DownloadTaskFileId, remainingLog.Message).ShouldBe(
+            (log.Id, file.Id, sibling.Title)
+        );
         dispatcher.Verify();
         dispatcher.VerifyNoOtherCalls();
     }

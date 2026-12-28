@@ -59,6 +59,7 @@ public class ClearCompletedDownloadTasksByDownloadTaskKeyCommandMediaTypesUnitTe
             .Setup(x =>
                 x.OnTasksDeletedAsync(
                     It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys => keys.SequenceEqual(new[] { completedKey })),
+                    It.IsAny<IReadOnlyCollection<DownloadTaskKey>>(),
                     CancellationToken
                 )
             )
@@ -140,6 +141,7 @@ public class ClearCompletedDownloadTasksByDownloadTaskKeyCommandMediaTypesUnitTe
                         It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys =>
                             keys.OrderBy(k => k.Id).SequenceEqual(completed.OrderBy(k => k.Id))
                         ),
+                        It.IsAny<IReadOnlyCollection<DownloadTaskKey>>(),
                         CancellationToken
                     )
                 )

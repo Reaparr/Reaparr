@@ -36,21 +36,31 @@ public class ClearCompletedDownloadTasksByDownloadTaskKeyCommandHandler
         if (result.IsCancelledOrFailed)
             return result.ToResult<int>().LogIfFailed();
         if (result.Value.Notifications.Count > 0)
-            await _dispatcher.OnTasksDeletedAsync(result.Value.Notifications, ct);
+            await _dispatcher.OnTasksDeletedAsync(result.Value.Notifications, result.Value.Parents, ct);
         return Result.Ok(result.Value.Count);
     }
 
-    private static async Task<(int Count, List<DownloadTaskKey> Notifications)> ClearAsync(
-        IReaparrDbContext db,
-        List<DownloadTaskKey> requested,
-        CancellationToken ct
-    )
+    private static async Task<(
+        int Count,
+        List<DownloadTaskKey> Notifications,
+        List<DownloadTaskKey> Parents
+    )> ClearAsync(IReaparrDbContext db, List<DownloadTaskKey> requested, CancellationToken ct)
     {
         var keys = await db.GetDownloadTaskKeysByStatusAsync(requested, [DownloadStatus.Completed], ct);
         var selection = requested.ToHashSet();
         keys.RemoveAll(x => !selection.Contains(x));
         if (keys.Count == 0)
-            return (0, []);
+            return (0, [], []);
+
+        var serverIds = keys.Select(x => x.PlexServerId).Distinct().ToArray();
+        var visibleServers = await db
+            .PlexServers.IgnoreIsEnabledFilter()
+            .Where(x => serverIds.Contains(x.Id))
+            .Select(x => x.Id)
+            .ToHashSetAsync(ct);
+        keys.RemoveAll(x => !visibleServers.Contains(x.PlexServerId));
+        if (keys.Count == 0)
+            return (0, [], []);
 
         // A completed parent can have new, active children. Expand only the selected branches and
         // delete completed files, never a parent by cascade. Empty ancestors are pruned afterwards.
@@ -93,7 +103,12 @@ public class ClearCompletedDownloadTasksByDownloadTaskKeyCommandHandler
         }
         await AddFilesAsync(db.DownloadTaskPhotoImageFiles, DownloadTaskType.PhotoAsset, folders);
 
-        var removed = await DeleteDownloadTasksByKeyCommandHandler.DeleteSelectedAsync(db, keys, pruneOnly, ct);
+        var (removed, survivingParents) = await DeleteDownloadTasksByKeyCommandHandler.DeleteSelectedAsync(
+            db,
+            keys,
+            pruneOnly,
+            ct
+        );
         selected.IntersectWith(removed);
         // The client drops a whole branch when its selected root disappears.
         var clearedIds = selected.Select(x => x.Id).ToHashSet();
@@ -107,7 +122,7 @@ public class ClearCompletedDownloadTasksByDownloadTaskKeyCommandHandler
                     return true;
             return false;
         });
-        return (selected.Count, removed);
+        return (selected.Count, removed, survivingParents);
 
         async Task<List<Guid>> AddParentsAsync<T>(IQueryable<T> tasks, IEnumerable<Guid> parentIds)
             where T : DownloadTaskParentBase

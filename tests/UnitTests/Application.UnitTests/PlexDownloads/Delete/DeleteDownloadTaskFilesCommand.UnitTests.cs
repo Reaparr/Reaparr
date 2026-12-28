@@ -1309,6 +1309,130 @@ public class DeleteDownloadTaskFilesCommandUnitTests : BaseCommandUnitTest<Delet
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldProtectCompletedSibling_WhenBatchOnlyDeletesPartials(bool completedFirst)
+    {
+        await SetupDatabase(88124, config =>
+        {
+            config.PlexPhotoLibraryCount = 1;
+            config.PhotoFolderDownloadTasksCount = 1;
+            config.PhotoImageDownloadTasksCount = 2;
+        });
+        using var db = IDbContext;
+        var photos = await db
+            .DownloadTaskPhotoImageFiles.AsTracking()
+            .OrderBy(x => x.Id)
+            .ToArrayAsync(CancellationToken);
+        var completed = photos[completedFirst ? 0 : 1];
+        var paused = photos[completedFirst ? 1 : 0];
+        completed.DownloadStatus = DownloadStatus.Completed;
+        completed.DirectoryMeta.KeepCompletedInDownloadFolder = true;
+        completed.DataReceived = completed.DataTotal = 4;
+        paused.FileName = completed.FileName;
+        paused.DownloadStatus = DownloadStatus.Paused;
+        paused.DataReceived = 2;
+        db.Entry(completed).State = EntityState.Modified;
+        await db.SaveChangesAsync(CancellationToken);
+        paused.DownloadFilePath.ShouldBe(completed.DownloadFilePath);
+        var plain = completed.DownloadFilePath.RemoveReapTempSuffix();
+        byte[] retained = [8, 6, 4, 2];
+        SetupFileSystem(fs =>
+        {
+            fs.AddFile(plain, new MockFileData(retained));
+            fs.AddFile(paused.DownloadFilePath, new MockFileData(new byte[] { 1, 3 }));
+        });
+        var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+        dispatcher
+            .Setup(x => x.OnStatusChangedAsync(paused.ToKey(), DownloadStatus.Stopped, CancellationToken.None))
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+
+        var result = await TestHandlerExecuteAsync(
+            new DeleteDownloadTaskFilesCommand(photos.Select(x => x.ToKey()).ToList()) { SkipCompletedFiles = true }
+        );
+
+        result.IsSuccess.ShouldBeTrue(result.ToString());
+        result.Errors.ShouldBeEmpty();
+        var file = Mock.Container.Resolve<IFile>();
+        (await file.ReadAllBytesAsync(plain, CancellationToken)).ShouldBe(retained);
+        file.Exists(paused.DownloadFilePath).ShouldBeFalse();
+        var saved = await IDbContext.DownloadTaskPhotoImageFiles.ToDictionaryAsync(x => x.Id, CancellationToken);
+        saved.Count.ShouldBe(2);
+        (saved[completed.Id].DownloadStatus, saved[completed.Id].DataReceived).ShouldBe((DownloadStatus.Completed, 4L));
+        (saved[paused.Id].DownloadStatus, saved[paused.Id].DataReceived).ShouldBe((DownloadStatus.Stopped, 0L));
+        dispatcher.Verify();
+        dispatcher.VerifyNoOtherCalls();
+    }
+
+    [Test]
+    public async Task ShouldKeepCompletedOutput_WhenCleanupAndWritersUseLinkedDirectories()
+    {
+        if (OperatingSystem.IsWindows())
+            Skip.Test("Creating symbolic links on Windows requires elevated privileges or developer mode");
+
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            await SetupDatabase(84025, config => config.MovieDownloadTasksCount = 2);
+            using var db = IDbContext;
+            var movies = await db.DownloadTaskMovieFile.AsTracking().OrderBy(x => x.Id).ToArrayAsync(CancellationToken);
+            var owner = movies[0];
+            var contender = movies[1];
+            contender.DirectoryMeta.DownloadRootPath = root.FullName;
+            contender.DirectoryMeta.MovieFolder = "shared";
+            contender.DownloadStatus = DownloadStatus.Queued;
+            owner.DirectoryMeta.DestinationRootPath = Path.Combine(root.FullName, "linked");
+            owner.DirectoryMeta.MovieFolder = contender.DirectoryMeta.MovieFolder;
+            owner.FileName = contender.FileName;
+            owner.DownloadStatus = DownloadStatus.Completed;
+            db.Entry(owner).State = db.Entry(contender).State = EntityState.Modified;
+            await db.SaveChangesAsync(CancellationToken);
+            Directory.CreateDirectory(contender.DownloadDirectory);
+            Directory.CreateSymbolicLink(
+                owner.DirectoryMeta.DestinationRootPath,
+                Path.Combine(root.FullName, "Movies")
+            );
+            var plain = contender.DownloadFilePath.RemoveReapTempSuffix();
+            owner.DestinationFilePath.ShouldNotBe(plain);
+            byte[] retained = [19, 23, 29];
+            await File.WriteAllBytesAsync(owner.DestinationFilePath, retained, CancellationToken);
+            await File.WriteAllBytesAsync(contender.DownloadFilePath, [1, 2], CancellationToken);
+            (await File.ReadAllBytesAsync(plain, CancellationToken)).ShouldBe(retained);
+            var fs = new System.IO.Abstractions.FileSystem();
+            SetupDependencies(b =>
+            {
+                b.RegisterInstance(fs.File).As<IFile>();
+                b.RegisterInstance(fs.Path).As<IPath>();
+                b.RegisterInstance(fs.Directory).As<IDirectory>();
+                b.RegisterInstance(fs.DirectoryInfo).As<IDirectoryInfoFactory>();
+            });
+            var outputs = Mock.Container.Resolve<DownloadOutputPaths>();
+            using (var held = outputs.TryReservePartial(owner.DestinationFilePath))
+            {
+                held.ShouldNotBeNull();
+                outputs.TryReservePartial(plain).ShouldBeNull();
+            }
+            (await outputs.TryReserveAsync(db, contender, CancellationToken)).ShouldBeNull();
+
+            var result = await TestHandlerExecuteAsync(new DeleteDownloadTaskFilesCommand([contender.ToKey()]));
+
+            result.IsSuccess.ShouldBeTrue(result.ToString());
+            result.Errors.ShouldBeEmpty();
+            File.Exists(contender.DownloadFilePath).ShouldBeFalse();
+            (await File.ReadAllBytesAsync(owner.DestinationFilePath, CancellationToken)).ShouldBe(retained);
+            (await db.GetDownloadStatusAsync(owner.ToKey())).ShouldBe(DownloadStatus.Completed);
+            Mock.Mock<IDownloadTaskUpdateDispatcher>().VerifyNoOtherCalls();
+            using var released = outputs.TryReservePartial(plain);
+            released.ShouldNotBeNull();
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [Test]
     public async Task ShouldExcludeResumedMovesUntilSharedSourcesAndBothStagingOffsetsAreRetired()
     {
         // Arrange

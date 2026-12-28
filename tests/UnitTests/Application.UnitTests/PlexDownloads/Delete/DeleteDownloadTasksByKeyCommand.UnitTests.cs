@@ -13,6 +13,7 @@ public class DeleteDownloadTasksByKeyCommandUnitTests : BaseCommandUnitTest<Dele
                     It.Is<IReadOnlyCollection<DownloadTaskKey>>(keys =>
                         keys.OrderBy(k => k.Id).SequenceEqual(expected.OrderBy(k => k.Id))
                     ),
+                    It.IsAny<IReadOnlyCollection<DownloadTaskKey>>(),
                     CancellationToken
                 )
             )
@@ -354,6 +355,98 @@ public class DeleteDownloadTasksByKeyCommandUnitTests : BaseCommandUnitTest<Dele
             await after.DownloadTaskMovieFileLogs.SingleAsync(x => x.Message == "Keep log", CancellationToken)
         ).DownloadTaskFileId.ShouldBe(movieFile.Id);
         dispatcher.VerifyNoOtherCalls();
+    }
+
+    [Test]
+    public async Task ShouldRestoreDeletedHierarchyWithoutPublishing_WhenCancelledBeforeCommit()
+    {
+        await SetupDatabase(86008, config => config.MovieDownloadTasksCount = 2);
+        using var db = IDbContext;
+        var movies = await db
+            .DownloadTaskMovie.Include(x => x.Children)
+            .OrderBy(x => x.Id)
+            .ToArrayAsync(CancellationToken);
+        movies.Length.ShouldBe(2);
+        var target = movies[0].ToKey();
+        var file = movies[0].Children.Single().ToKey();
+        await db.CreateDownloadClientLog(
+            file,
+            NotificationLevel.Information,
+            movies[0].Children.Single().DownloadStatus,
+            "Retain on cancellation"
+        );
+        var cancelled = new OperationCanceledException(CancellationToken);
+        var context = new Mock<IReaparrDbContext>(MockBehavior.Strict);
+        context
+            .Setup(x =>
+                x.ExecuteTransactionAsync(
+                    It.IsAny<
+                        Func<
+                            IReaparrDbContext,
+                            CancellationToken,
+                            Task<(List<DownloadTaskKey> Removed, List<DownloadTaskKey> Parents)>
+                        >
+                    >(),
+                    CancellationToken
+                )
+            )
+            .Returns(
+                async (
+                    Func<
+                        IReaparrDbContext,
+                        CancellationToken,
+                        Task<(List<DownloadTaskKey> Removed, List<DownloadTaskKey> Parents)>
+                    > delete,
+                    CancellationToken ct
+                ) =>
+                {
+                    using var transactionDb = IDbContext;
+                    return await transactionDb.ExecuteTransactionAsync<(
+                        List<DownloadTaskKey> Removed,
+                        List<DownloadTaskKey> Parents
+                    )>(
+                        async (transaction, token) =>
+                        {
+                            var (removed, parents) = await delete(transaction, token);
+                            removed.ShouldBe([target]);
+                            parents.ShouldBeEmpty();
+                            (await transaction.DownloadTaskMovie.Select(x => x.Id).SingleAsync(token)).ShouldBe(
+                                movies[1].Id
+                            );
+                            (await transaction.DownloadTaskMovieFile.Select(x => x.Id).SingleAsync(token)).ShouldBe(
+                                movies[1].Children.Single().Id
+                            );
+                            throw cancelled;
+                        },
+                        ct
+                    );
+                }
+            )
+            .Verifiable(Times.Once());
+        SetupDependencies(b => b.RegisterInstance(context.Object).As<IReaparrDbContext>());
+
+        var result = await TestHandlerExecuteAsync(new DeleteDownloadTasksByKeyCommand([target]));
+
+        result.IsCancelled.ShouldBeTrue(result.ToString());
+        result.Errors.ShouldHaveSingleItem().ShouldBeOfType<ExceptionalError>().Exception.ShouldBeSameAs(cancelled);
+        context.Verify();
+        using var after = IDbContext;
+        var restored = await after
+            .DownloadTaskMovie.Include(x => x.Children)
+            .OrderBy(x => x.Id)
+            .ToArrayAsync(CancellationToken);
+        restored.Select(x => (x.ToKey(), x.DownloadStatus)).ShouldBe(movies.Select(x => (x.ToKey(), x.DownloadStatus)));
+        restored
+            .Select(x => x.Children.Single())
+            .Select(x => (x.ToKey(), x.ParentId, x.DownloadStatus))
+            .ShouldBe(movies.Select(x => x.Children.Single()).Select(x => (x.ToKey(), x.ParentId, x.DownloadStatus)));
+        (
+            await after.DownloadTaskMovieFileLogs.SingleAsync(
+                x => x.Message == "Retain on cancellation",
+                CancellationToken
+            )
+        ).DownloadTaskFileId.ShouldBe(file.Id);
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().VerifyNoOtherCalls();
     }
 
     [Test]

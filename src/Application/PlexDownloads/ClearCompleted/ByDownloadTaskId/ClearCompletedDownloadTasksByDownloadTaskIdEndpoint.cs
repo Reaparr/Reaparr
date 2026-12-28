@@ -31,7 +31,10 @@ public class ClearCompletedDownloadTasksByDownloadTaskIdEndpoint : Endpoint<List
     public override async Task HandleAsync(List<Guid> req, CancellationToken ct)
     {
         var keys = await _dbContext.GetDownloadTaskKeysAsync(req, ct);
-        var result = await _commandExecutor.Send(new ClearCompletedDownloadTasksByDownloadTaskKeyCommand(keys), ct);
+        var result =
+            keys.Count == 0 && req.Any(id => id != Guid.Empty)
+                ? Result.Ok(0)
+                : await _commandExecutor.Send(new ClearCompletedDownloadTasksByDownloadTaskKeyCommand(keys), ct);
 
         _telemetry.CompletedDownloadsCleared(req, keys, result);
 

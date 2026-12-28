@@ -38,13 +38,13 @@ public class DeleteDownloadTasksByKeyCommandHandler : ICommandHandler<DeleteDown
         if (result.IsCancelledOrFailed)
             return result.ToResult().LogIfFailed();
 
-        if (result.Value.Count > 0)
-            await _downloadTaskUpdateDispatcher.OnTasksDeletedAsync(result.Value, ct);
+        if (result.Value.Removed.Count > 0)
+            await _downloadTaskUpdateDispatcher.OnTasksDeletedAsync(result.Value.Removed, result.Value.Parents, ct);
         return Result.Ok();
     }
 
     // Both callers resolve their selection inside the same write transaction as the deletion.
-    internal static async Task<List<DownloadTaskKey>> DeleteSelectedAsync(
+    internal static async Task<(List<DownloadTaskKey> Removed, List<DownloadTaskKey> Parents)> DeleteSelectedAsync(
         IReaparrDbContext db,
         List<DownloadTaskKey> keys,
         IReadOnlySet<Guid>? pruneOnly,
@@ -52,7 +52,7 @@ public class DeleteDownloadTasksByKeyCommandHandler : ICommandHandler<DeleteDown
     )
     {
         if (keys.Count == 0)
-            return [];
+            return ([], []);
 
         var affectedRootIds = await db.GetAffectedRootDownloadTaskIdsAsync(keys.Select(k => k.Id).ToList(), ct);
         var orphanParentCandidates = await GetOrphanParentCandidatesAsync(db, affectedRootIds, ct);
@@ -102,11 +102,12 @@ public class DeleteDownloadTasksByKeyCommandHandler : ICommandHandler<DeleteDown
             if (orphanParentCandidates.Remove(removed, out var parentId) && parentId.HasValue)
                 affectedParents.Add(parentId.Value);
         }
-        foreach (var parent in orphanParentCandidates.Keys)
-            if (affectedParents.Contains(parent.Id))
-                await db.DetermineDownloadStatus(parent, ct);
+        // Totals can change even if the aggregate status stays the same.
+        var survivingParents = orphanParentCandidates.Keys.Where(x => affectedParents.Contains(x.Id)).ToList();
+        foreach (var parent in survivingParents)
+            await db.DetermineDownloadStatus(parent, ct);
 
-        return direct.Union(orphanDeletedParentKeys).ToList();
+        return (direct.Union(orphanDeletedParentKeys).ToList(), survivingParents);
 
         async Task CaptureFileParentsAsync<T>(IQueryable<T> files, DownloadTaskType type)
             where T : DownloadTaskFileBase

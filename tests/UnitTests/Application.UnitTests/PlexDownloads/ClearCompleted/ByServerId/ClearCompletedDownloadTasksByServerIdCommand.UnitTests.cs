@@ -87,6 +87,125 @@ public class ClearCompletedDownloadTasksByServerIdCommandUnitTests
     }
 
     [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldProtectHistoryOnPendingServer_WhenClearingByServerOrResolvedKeys(bool byServer)
+    {
+        await SetupDatabase(88125, c =>
+        {
+            c.PlexServerCount = 2;
+            c.PlexMovieLibraryCount = c.PlexPhotoLibraryCount = 1;
+        });
+        using var db = IDbContext;
+        var servers = await db.PlexServers.AsTracking().OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var libraries = await db.PlexLibraries.ToListAsync(CancellationToken);
+        var movies = FakeData.GetMovieDownloadTask(new Seed(88126)).Generate(2);
+        var photos = FakeData.GetDownloadTaskPhotoFolder(new Seed(88127)).Generate(2);
+        for (var i = 0; i < servers.Count; i++)
+        {
+            var serverId = servers[i].Id;
+            var local = libraries.Where(x => x.PlexServerId == serverId).ToList();
+            var movieLibrary = local.Single(x => x.Type == PlexMediaType.Movie);
+            new[] { movies[i] }.SetRelationshipIds(serverId, movieLibrary.Id);
+            new[] { photos[i] }.SetRelationshipIds(serverId, local.Single(x => x.Id != movieLibrary.Id).Id);
+            photos[i].DownloadStatus = photos[i].Files.Single().DownloadStatus = DownloadStatus.Completed;
+        }
+        movies.SetDownloadStatus(DownloadStatus.Completed);
+        db.DownloadTaskMovie.AddRange(movies);
+        db.DownloadTaskPhotoFolders.AddRange(photos);
+        await db.SaveChangesAsync(CancellationToken);
+        foreach (
+            var file in movies
+                .Select(x => x.Children.Single().ToKey())
+                .Concat(photos.Select(x => x.Files.Single().ToKey()))
+        )
+            await db.CreateDownloadClientLog(
+                file,
+                NotificationLevel.Information,
+                DownloadStatus.Completed,
+                file.Id.ToString()
+            );
+        var movieLogs = await db.DownloadTaskMovieFileLogs.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var photoLogs = await db.DownloadTaskPhotoImageFileLogs.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        movieLogs.Count.ShouldBe(2);
+        photoLogs.Count.ShouldBe(2);
+        var target = servers[0];
+        var keys = new List<DownloadTaskKey> { movies[0].ToKey(), photos[0].ToKey() };
+        target.DeletionState = PlexServerDeletionState.Pending;
+        await db.SaveChangesAsync(CancellationToken);
+        (await db.GetDownloadSnapshotByServerAsync(target.Id, CancellationToken)).ShouldBeEmpty();
+        var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+
+        var result = byServer
+            ? await TestHandlerExecuteAsync<int>(new ClearCompletedDownloadTasksByServerIdCommand(target.Id))
+            : await new ClearCompletedDownloadTasksByDownloadTaskKeyCommandHandler(db, dispatcher.Object).ExecuteAsync(
+                new ClearCompletedDownloadTasksByDownloadTaskKeyCommand(keys),
+                CancellationToken
+            );
+
+        (result.IsSuccess, result.Errors.Count, result.Value).ShouldBe((true, 0, 0));
+        dispatcher.VerifyNoOtherCalls();
+        using var after = IDbContext;
+        var retainedMovies = await after
+            .DownloadTaskMovie.Include(x => x.Children)
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        retainedMovies
+            .Select(x => (x.ToKey(), x.DownloadStatus, x.Children.Single().ToKey(), x.Children.Single().ParentId))
+            .ShouldBe(
+                movies
+                    .OrderBy(x => x.Id)
+                    .Select(x => (x.ToKey(), DownloadStatus.Completed, x.Children.Single().ToKey(), x.Id))
+            );
+        var retainedPhotos = await after
+            .DownloadTaskPhotoFolders.Include(x => x.Files)
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        retainedPhotos
+            .Select(x => (x.ToKey(), x.DownloadStatus, x.Files.Single().ToKey(), x.Files.Single().ParentId))
+            .ShouldBe(
+                photos
+                    .OrderBy(x => x.Id)
+                    .Select(x => (x.ToKey(), DownloadStatus.Completed, x.Files.Single().ToKey(), x.Id))
+            );
+        (await after.DownloadTaskMovieFileLogs.OrderBy(x => x.Id).ToListAsync(CancellationToken))
+            .Select(x => (x.Id, x.DownloadTaskFileId, x.Message))
+            .ShouldBe(movieLogs.Select(x => (x.Id, x.DownloadTaskFileId, x.Message)));
+        (await after.DownloadTaskPhotoImageFileLogs.OrderBy(x => x.Id).ToListAsync(CancellationToken))
+            .Select(x => (x.Id, x.DownloadTaskFileId, x.Message))
+            .ShouldBe(photoLogs.Select(x => (x.Id, x.DownloadTaskFileId, x.Message)));
+    }
+
+    [Test]
+    public async Task ShouldClearVisibleCompletedPhotos_WhenActiveServerIsDisabled()
+    {
+        await SetupDatabase(88128, c =>
+        {
+            c.PlexPhotoLibraryCount = c.PhotoFolderDownloadTasksCount = c.PhotoImageDownloadTasksCount = 1;
+        });
+        using var db = IDbContext;
+        var server = await db.PlexServers.AsTracking().SingleAsync(CancellationToken);
+        var folder = await db
+            .DownloadTaskPhotoFolders.AsTracking()
+            .Include(x => x.Files)
+            .SingleAsync(CancellationToken);
+        server.IsEnabled = false;
+        folder.DownloadStatus = folder.Files.Single().DownloadStatus = DownloadStatus.Completed;
+        await db.SaveChangesAsync(CancellationToken);
+        (await db.GetDownloadSnapshotByServerAsync(server.Id, CancellationToken))
+            .Single()
+            .Downloads.Single()
+            .Id.ShouldBe(folder.Id);
+
+        var result = await TestHandlerExecuteAsync<int>(new ClearCompletedDownloadTasksByServerIdCommand(server.Id));
+
+        (result.IsSuccess, result.Errors.Count, result.Value).ShouldBe((true, 0, 1));
+        using var after = IDbContext;
+        (await after.DownloadTaskPhotoFolders.AnyAsync(CancellationToken)).ShouldBeFalse();
+        (await after.DownloadTaskPhotoImageFiles.AnyAsync(CancellationToken)).ShouldBeFalse();
+    }
+
+    [Test]
     public async Task ShouldPreserveQueuedNestedPhotoAndLog_WhenClearingStaleCompletedRoot()
     {
         // Arrange

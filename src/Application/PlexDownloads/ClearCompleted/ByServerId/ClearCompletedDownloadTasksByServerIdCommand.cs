@@ -33,6 +33,9 @@ public class ClearCompletedDownloadTasksByServerIdCommandHandler
 
     private async Task<int> ClearAsync(int plexServerId, CancellationToken ct)
     {
+        if (!await _dbContext.PlexServers.IgnoreIsEnabledFilter().AnyAsync(x => x.Id == plexServerId, ct))
+            return 0;
+
         var totalRowsDeleted = 0;
 
         totalRowsDeleted += await _dbContext
