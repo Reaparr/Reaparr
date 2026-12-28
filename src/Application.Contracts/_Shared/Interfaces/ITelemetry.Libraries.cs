@@ -7,7 +7,7 @@ public partial interface ITelemetry
     /// <summary>
     /// Records completion of a search-bearing media query; listing queries without effective terms are omitted.
     /// </summary>
-    void MediaQueryFinished(MediaQueryTelemetryDTO request, string? filter, Result<PlexMediaStatisticsDTO> result);
+    void MediaQueryFinished(MediaQueryTelemetryDTO request, Result<PlexMediaStatisticsDTO> result);
 
     /// <summary>
     /// Records completion of a photo search.

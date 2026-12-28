@@ -233,7 +233,7 @@ public class SearchPhotoAssetsQueryUnitTests : BaseCommandUnitTest<SearchPhotoAs
         telemetryCalls
             .Select(call => call.Query.Direction)
             .ShouldBe([SortDirection.Asc, SortDirection.Asc, SortDirection.Asc]);
-        telemetryCalls.Select(call => call.Query.Search).ShouldBe(["The Café, résumé!", "résumé", "a"]);
+        telemetryCalls.Select(call => call.Query.HasQuery).ShouldBe([true, true, true]);
         telemetryCalls[2].Result.IsFailed.ShouldBeTrue();
         telemetryCalls[2].Result.Errors.Count.ShouldBe(1);
         Mock.Mock<ITelemetry>().Verify();

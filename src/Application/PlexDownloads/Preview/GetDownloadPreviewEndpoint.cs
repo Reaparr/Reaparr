@@ -39,8 +39,8 @@ public class GetDownloadPreviewEndpoint : Endpoint<DownloadPreviewRequest, Downl
             request,
             result,
             result.IsSuccess
-                ? result.Value.Select(x => (x.Id, x.Title, x.Size, x.ChildCount, x.MediaType)).ToArray()
-                : []
+                ? (result.Value.Count, result.Value.Sum(x => x.Size), result.Value.Sum(x => x.ChildCount))
+                : default
         );
 
         await Send.FluentResult(result, x => x.ToDTO(), ct);

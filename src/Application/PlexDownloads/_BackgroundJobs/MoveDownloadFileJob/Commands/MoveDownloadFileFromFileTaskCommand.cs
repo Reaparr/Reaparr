@@ -160,8 +160,6 @@ public class MoveDownloadFileFromFileTaskCommandHandler
             }
             using var moveActivity = _telemetry.StartMoveDownloadFile(
                 downloadTask,
-                downloadFilePath,
-                destinationPath,
                 keepInDownloads,
                 GetRetentionReason(downloadTask, keepInDownloads)
             );
@@ -237,7 +235,6 @@ public class MoveDownloadFileFromFileTaskCommandHandler
                             key.Id
                         );
                     downloadFilePath = movedInDownloadsPath!;
-                    _telemetry.SetMoveDownloadFileSourcePath(moveActivity, downloadFilePath);
                 }
                 else if (!keepInDownloads && destinationExists && !staged)
                 {

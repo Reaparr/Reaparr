@@ -155,7 +155,8 @@ public class TorrentAddFailureIntegrationTests : BaseIntegrationTests
             .GetProperty(TelemetryProperty.Stage)
             .GetString()
             .ShouldBe(nameof(TelemetryStage.SourceValidation));
-        submissionProperties.GetProperty(TelemetryProperty.HashId).GetString().ShouldBe(torrentHash);
+        submissionProperties.TryGetProperty("hash_id", out _).ShouldBeFalse();
+        submissionProperties.GetRawText().ShouldNotContain(torrentHash);
         submissionProperties.GetProperty(TelemetryProperty.MediaId).GetInt32().ShouldBe(movie.Id);
         submissionProperties.GetProperty(TelemetryProperty.LibraryId).GetInt32().ShouldBe(movie.PlexLibraryId);
         submissionProperties.GetProperty(TelemetryProperty.ServerId).GetInt32().ShouldBe(movie.PlexServerId);

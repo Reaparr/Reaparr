@@ -6,7 +6,7 @@ public sealed partial class Telemetry
     public void DownloadPreviewFinished(
         DownloadPreviewRequest request,
         ResultBase result,
-        IReadOnlyCollection<(int Id, string Title, long Size, int ChildCount, PlexMediaType MediaType)> report
+        (int Count, long TotalSize, int TotalChildren) report
     )
     {
         CaptureErrors(result, TelemetryActivity.DownloadPreview);
@@ -21,7 +21,7 @@ public sealed partial class Telemetry
                 .Distinct()
                 .Order()
                 .ToArray(),
-            [TelemetryProperty.Downloads.CustomDestinationFolderPath] = request.CustomDestinationFolderPath,
+            [TelemetryProperty.Downloads.IsCustomDestination] = !string.IsNullOrEmpty(request.CustomDestinationFolderPath),
         };
 
         if (request.DestinationFolderPathId is { } destinationFolderPathId)
@@ -30,18 +30,8 @@ public sealed partial class Telemetry
         if (result.IsSuccess)
         {
             properties[TelemetryProperty.Downloads.PreviewCount] = report.Count;
-            properties[TelemetryProperty.Downloads.PreviewTotalSize] = report.Sum(x => x.Size);
-            properties[TelemetryProperty.Downloads.PreviewTotalChildren] = report.Sum(x => x.ChildCount);
-            properties[TelemetryProperty.Downloads.Report] = report
-                .Select(x => new Dictionary<string, object>
-                {
-                    [TelemetryProperty.Downloads.ReportId] = x.Id,
-                    [TelemetryProperty.Downloads.ReportTitle] = x.Title,
-                    [TelemetryProperty.Downloads.ReportSize] = x.Size,
-                    [TelemetryProperty.Downloads.ReportChildCount] = x.ChildCount,
-                    [TelemetryProperty.Downloads.ReportMediaType] = x.MediaType.ToString(),
-                })
-                .ToArray();
+            properties[TelemetryProperty.Downloads.PreviewTotalSize] = report.TotalSize;
+            properties[TelemetryProperty.Downloads.PreviewTotalChildren] = report.TotalChildren;
         }
 
         _ = Capture(TelemetryEvent.DownloadPreviewFinished, properties);
@@ -66,7 +56,9 @@ public sealed partial class Telemetry
         {
             var report = result.Value;
             properties[TelemetryProperty.Downloads.CreatedTotal] = report.Total;
-            properties[TelemetryProperty.Downloads.RootTaskIds] = report.RootTaskIds;
+            properties[TelemetryProperty.Downloads.RootTaskCount] = report.RootTaskIds.Length;
+            if (report.RootTaskIds.Length == 1)
+                properties[TelemetryProperty.TaskId] = report.RootTaskIds[0];
             properties[TelemetryProperty.Downloads.CreatedReport] = new Dictionary<string, object>
             {
                 [TelemetryProperty.Downloads.Movies] = report.Movies,
@@ -96,7 +88,7 @@ public sealed partial class Telemetry
         var properties = new Dictionary<string, object>
         {
             [TelemetryProperty.Action] = action.ToString(),
-            [TelemetryProperty.TaskIds] = new[] { downloadTaskId },
+            [TelemetryProperty.TaskId] = downloadTaskId,
             [TelemetryProperty.Outcome] = Outcome(result),
         };
 
@@ -113,13 +105,9 @@ public sealed partial class Telemetry
         ResultBase result
     )
     {
-        var properties = new Dictionary<string, object>
-        {
-            [TelemetryProperty.TaskIds] = requestedTaskIds.ToArray(),
-            [TelemetryProperty.TaskKeys] = taskKeys.Select(ToTaskKeyProperties).ToArray(),
-            [TelemetryProperty.DeleteFiles] = true,
-            [TelemetryProperty.Outcome] = Outcome(result, taskKeys.Count == 0),
-        };
+        var properties = ToTaskSelectionProperties(requestedTaskIds, taskKeys);
+        properties[TelemetryProperty.DeleteFiles] = true;
+        properties[TelemetryProperty.Outcome] = Outcome(result, taskKeys.Count == 0);
 
         _ = Capture(TelemetryEvent.DownloadDeletionProcessed, properties);
     }
@@ -131,13 +119,9 @@ public sealed partial class Telemetry
         Result<int> result
     )
     {
-        var properties = new Dictionary<string, object>
-        {
-            [TelemetryProperty.Scope] = nameof(TelemetryScope.Selection),
-            [TelemetryProperty.TaskIds] = requestedTaskIds.ToArray(),
-            [TelemetryProperty.TaskKeys] = taskKeys.Select(ToTaskKeyProperties).ToArray(),
-            [TelemetryProperty.Outcome] = Outcome(result, result.IsSuccess && result.Value == 0),
-        };
+        var properties = ToTaskSelectionProperties(requestedTaskIds, taskKeys);
+        properties[TelemetryProperty.Scope] = nameof(TelemetryScope.Selection);
+        properties[TelemetryProperty.Outcome] = Outcome(result, result.IsSuccess && result.Value == 0);
 
         if (result.IsSuccess)
             properties[TelemetryProperty.MatchedCount] = result.Value;
@@ -232,10 +216,6 @@ public sealed partial class Telemetry
                 [TelemetryProperty.LibraryId] = downloadTask.PlexLibraryId,
                 [TelemetryProperty.Downloads.Client] = nameof(PlexDownloadClientType.Direct),
                 [TelemetryProperty.Downloads.Source] = nameof(PlexDownloadClientType.Direct),
-                [TelemetryProperty.Downloads.DownloadFileNameTag] = downloadTask.FileName,
-                [TelemetryProperty.Downloads.DownloadSourcePathTag] = downloadTask.FileLocationUrl,
-                [TelemetryProperty.Downloads.DownloadPathTag] = downloadTask.DownloadFilePath,
-                [TelemetryProperty.Downloads.DestinationPathTag] = downloadTask.DestinationFilePath,
                 [TelemetryProperty.Downloads.SegmentsTag] = segments,
             }
         );
@@ -261,17 +241,12 @@ public sealed partial class Telemetry
                 [TelemetryProperty.Downloads.Attempt] = attempt,
                 [TelemetryProperty.Downloads.ConfiguredSegments] = configuredSegments,
                 [TelemetryProperty.Downloads.Segments] = segments,
-                [TelemetryProperty.Downloads.DownloadPath] = downloadTask.DownloadFilePath,
                 [TelemetryProperty.Downloads.EffectiveSpeedLimitBytes] = effectiveSpeedLimitBytes,
             }
         );
 
     /// <inheritdoc/>
-    public Activity? StartDashDownload(
-        DownloadTaskFileBase downloadTask,
-        VideoQuality outputQuality,
-        string normalizedFileName
-    ) =>
+    public Activity? StartDashDownload(DownloadTaskFileBase downloadTask, VideoQuality outputQuality) =>
         StartActivityCore(
             TelemetryActivity.DashDownload,
             tags: new Dictionary<string, object?>
@@ -282,21 +257,12 @@ public sealed partial class Telemetry
                 [TelemetryProperty.LibraryId] = downloadTask.PlexLibraryId,
                 [TelemetryProperty.Downloads.Client] = nameof(PlexDownloadClientType.Dash),
                 [TelemetryProperty.Downloads.Source] = nameof(PlexDownloadClientType.Dash),
-                [TelemetryProperty.Downloads.DownloadFileNameTag] = downloadTask.FileName,
-                [TelemetryProperty.Downloads.DownloadSourcePathTag] = downloadTask.FileLocationUrl,
-                [TelemetryProperty.Downloads.DownloadPathTag] = downloadTask.DownloadFilePath,
-                [TelemetryProperty.Downloads.DestinationPathTag] = downloadTask.DestinationFilePath,
                 [TelemetryProperty.Downloads.OutputQualityTag] = outputQuality.ToString(),
-                [TelemetryProperty.Downloads.NormalizedFileNameTag] = normalizedFileName,
             }
         );
 
     /// <inheritdoc/>
-    public Activity? StartDashDownloadAttempt(
-        DownloadTaskFileBase downloadTask,
-        string outputPath,
-        long effectiveSpeedLimitBytes
-    ) =>
+    public Activity? StartDashDownloadAttempt(DownloadTaskFileBase downloadTask, long effectiveSpeedLimitBytes) =>
         StartActivityCore(
             TelemetryActivity.DashDownloadAttempt,
             tags: new Dictionary<string, object?>
@@ -307,10 +273,6 @@ public sealed partial class Telemetry
                 [TelemetryProperty.LibraryId] = downloadTask.PlexLibraryId,
                 [TelemetryProperty.Downloads.Client] = nameof(PlexDownloadClientType.Dash),
                 [TelemetryProperty.Downloads.Source] = nameof(PlexDownloadClientType.Dash),
-                [TelemetryProperty.Downloads.NormalizedFileName] = downloadTask.FileName,
-                [TelemetryProperty.Downloads.OutputPath] = outputPath,
-                [TelemetryProperty.Downloads.DownloadPath] = downloadTask.DownloadFilePath,
-                [TelemetryProperty.Downloads.DestinationPath] = downloadTask.DestinationFilePath,
                 [TelemetryProperty.Downloads.EffectiveSpeedLimitBytes] = effectiveSpeedLimitBytes,
             }
         );
@@ -318,8 +280,6 @@ public sealed partial class Telemetry
     /// <inheritdoc/>
     public Activity? StartMoveDownloadFile(
         DownloadTaskFileBase downloadTask,
-        string sourcePath,
-        string destinationPath,
         bool keepInDownloads,
         TelemetryRetentionReason retentionReason
     ) =>
@@ -331,17 +291,11 @@ public sealed partial class Telemetry
                 [TelemetryProperty.Downloads.TaskType] = downloadTask.DownloadTaskType.ToString(),
                 [TelemetryProperty.ServerId] = downloadTask.PlexServerId,
                 [TelemetryProperty.LibraryId] = downloadTask.PlexLibraryId,
-                [TelemetryProperty.Downloads.SourcePath] = sourcePath,
-                [TelemetryProperty.Downloads.DestinationPath] = destinationPath,
                 [TelemetryProperty.Downloads.DataTotal] = downloadTask.DataTotal,
                 [TelemetryProperty.Downloads.KeepInDownloads] = keepInDownloads,
                 [TelemetryProperty.Downloads.RetentionReason] = retentionReason.ToString(),
             }
         );
-
-    /// <inheritdoc/>
-    public void SetMoveDownloadFileSourcePath(Activity? activity, string sourcePath) =>
-        activity?.SetTag(TelemetryProperty.Downloads.SourcePath, sourcePath);
 
     /// <inheritdoc/>
     public Activity? StartDownloadCleanup(DownloadTaskFileBase downloadTask) =>
@@ -353,8 +307,6 @@ public sealed partial class Telemetry
                 [TelemetryProperty.Downloads.TaskType] = downloadTask.DownloadTaskType.ToString(),
                 [TelemetryProperty.ServerId] = downloadTask.PlexServerId,
                 [TelemetryProperty.LibraryId] = downloadTask.PlexLibraryId,
-                [TelemetryProperty.Downloads.DownloadPathTag] = downloadTask.DownloadFilePath,
-                [TelemetryProperty.Downloads.CleanupDirectoryTag] = downloadTask.DownloadDirectory,
             }
         );
 
@@ -370,10 +322,6 @@ public sealed partial class Telemetry
         activity.SetTag(TelemetryProperty.ServerId, downloadTask.PlexServerId);
         activity.SetTag(TelemetryProperty.LibraryId, downloadTask.PlexLibraryId);
         activity.SetTag(TelemetryProperty.Downloads.Source, TelemetryProperty.Downloads.PlexSource);
-        activity.SetTag(TelemetryProperty.Downloads.DownloadFileNameTag, downloadTask.FileName);
-        activity.SetTag(TelemetryProperty.Downloads.DownloadSourcePathTag, downloadTask.FileLocationUrl);
-        activity.SetTag(TelemetryProperty.Downloads.DownloadPathTag, downloadTask.DownloadFilePath);
-        activity.SetTag(TelemetryProperty.Downloads.DestinationPathTag, downloadTask.DestinationFilePath);
         activity.SetTag(TelemetryProperty.Downloads.ClientTag, clientType.ToString());
         activity.SetTag(TelemetryProperty.Downloads.SourceTag, clientType.ToString());
     }
@@ -399,6 +347,21 @@ public sealed partial class Telemetry
     /// <inheritdoc/>
     public void CompleteScheduledDownloadLimits(Activity? activity, ResultBase result) =>
         activity?.SetTag(TelemetryProperty.Outcome, Outcome(result));
+
+    private static Dictionary<string, object> ToTaskSelectionProperties(
+        IReadOnlyCollection<Guid> requestedTaskIds,
+        IReadOnlyCollection<DownloadTaskKey> taskKeys
+    )
+    {
+        var properties = requestedTaskIds.Count == 1 && taskKeys.Count == 1
+            ? ToTaskKeyProperties(taskKeys.Single())
+            : new Dictionary<string, object>();
+        if (requestedTaskIds.Count == 1 && taskKeys.Count == 0)
+            properties[TelemetryProperty.TaskId] = requestedTaskIds.Single();
+        properties[TelemetryProperty.Downloads.SelectionCount] = requestedTaskIds.Count;
+        properties[TelemetryProperty.TaskCount] = taskKeys.Count;
+        return properties;
+    }
 
     private static Dictionary<string, object> ToTaskKeyProperties(DownloadTaskKey taskKey) =>
         new()

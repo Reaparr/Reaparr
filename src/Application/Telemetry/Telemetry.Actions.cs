@@ -42,11 +42,10 @@ public sealed partial class Telemetry
     }
 
     /// <inheritdoc/>
-    public void FolderDirectoryListed(string path, Result<FileSystemResult> result)
+    public void FolderDirectoryListed(Result<FileSystemResult> result)
     {
         var properties = new Dictionary<string, object>
         {
-            [TelemetryProperty.Path] = path,
             [TelemetryProperty.Outcome] = Outcome(result),
         };
         if (result.IsSuccess)
@@ -71,8 +70,6 @@ public sealed partial class Telemetry
                 [TelemetryProperty.FolderId] = folderPath.Id,
                 [TelemetryProperty.Actions.FolderType] = folderPath.FolderType.ToString(),
                 [TelemetryProperty.MediaType] = folderPath.MediaType.ToString(),
-                [TelemetryProperty.DisplayName] = folderPath.DisplayName,
-                [TelemetryProperty.DirectoryPath] = folderPath.DirectoryPath,
             }
         );
     }

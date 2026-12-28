@@ -263,27 +263,20 @@ public class TorznabRequestUnitTests
         rss.Integration.ShouldBe(integration);
         rss.Type.ShouldBe(expectedType);
         rss.Mode.ShouldBe(TelemetryMode.Rss);
-        rss.Query.ShouldBe(string.Empty);
-        rss.ImdbId.ShouldBe(string.Empty);
-        rss.TmdbId.ShouldBe(0);
-        rss.TvdbId.ShouldBe(0);
-        rss.Season.ShouldBe(0);
-        rss.Episode.ShouldBe(0);
         rss.Categories.ShouldBe([2000, 5030]);
         rss.ReturnedItemCount.ShouldBe(2);
         rss.TotalCount.ShouldBe(7);
         search.Integration.ShouldBe(integration);
         search.Type.ShouldBe(expectedType);
         search.Mode.ShouldBe(TelemetryMode.Search);
-        search.Query.ShouldBe("The Matrix");
-        search.ImdbId.ShouldBe("tt0133093");
-        search.TmdbId.ShouldBe(603);
-        search.TvdbId.ShouldBe(456);
-        search.Season.ShouldBe(2);
-        search.Episode.ShouldBe(3);
         search.Categories.ShouldBe([2000, 5030]);
         search.ReturnedItemCount.ShouldBe(0);
         search.TotalCount.ShouldBe(0);
-        System.Text.Json.JsonSerializer.Serialize(new[] { rss, search }).ShouldNotContain(rssRequest.ApiKey);
+        var payload = System.Text.Json.JsonSerializer.Serialize(new[] { rss, search });
+        payload.ShouldNotContain(rssRequest.ApiKey);
+        payload.ShouldNotContain(searchRequest.Query);
+        payload.ShouldNotContain(searchRequest.ImdbId);
+        foreach (var field in new[] { "Query", "ImdbId", "TmdbId", "TvdbId", "Season", "Episode" })
+            payload.ShouldNotContain($"\"{field}\":");
     }
 }

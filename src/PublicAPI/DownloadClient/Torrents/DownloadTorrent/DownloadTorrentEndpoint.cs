@@ -115,7 +115,6 @@ public class DownloadTorrentEndpoint : Endpoint<DownloadTorrentEndpointRequest>
         _telemetry.TorrentMetadataGenerated(
             HttpContext.GetIntegrationIdentity(),
             ToTelemetryDTO(req),
-            fileInfo.FileName,
             fileInfo.Size,
             PIECE_LENGTH,
             numPieces
@@ -132,7 +131,6 @@ public class DownloadTorrentEndpoint : Endpoint<DownloadTorrentEndpointRequest>
             MediaId = metadata.MediaId,
             DataId = metadata.DataId,
             PartId = metadata.PartId,
-            PlexApiPartId = metadata.PlexApiPartId,
             VideoQuality = metadata.VideoQuality,
             LibraryId = metadata.LibraryId,
             ServerId = metadata.ServerId,

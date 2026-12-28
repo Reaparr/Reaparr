@@ -13,11 +13,6 @@ public static partial class TelemetryProperty
         public const string LocalRemoved = "local_removed";
         public const string Forced = "forced";
         public const string QueryType = "query_type";
-        public const string ImdbId = "imdb_id";
-        public const string TmdbId = "tmdb_id";
-        public const string TvdbId = "tvdb_id";
-        public const string Season = "season";
-        public const string Episode = "episode";
         public const string Categories = "categories";
         public const string VideoQuality = "video_quality";
         public const string PieceLength = "piece_length";

@@ -20,9 +20,6 @@ public sealed record TorrentMetadataTelemetryDTO
     /// <summary>The internal Reaparr ID of the media part/file.</summary>
     public required int PartId { get; init; }
 
-    /// <summary>The part identifier supplied by Plex, distinct from the internal <see cref="PartId"/>.</summary>
-    public required long PlexApiPartId { get; init; }
-
     /// <summary>The video quality recorded in the torrent metadata.</summary>
     public required VideoQuality VideoQuality { get; init; }
 

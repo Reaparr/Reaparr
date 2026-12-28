@@ -62,7 +62,7 @@ public class SetServerAlias : Endpoint<SetServerAliasRequest, BaseResultDTO>
         _serverSettingsModule.SetServerName(machineIdentifier, req.ServerAlias);
         var alias = _serverSettingsModule.GetServerNameAlias(machineIdentifier);
         if (!string.Equals(previousAlias, alias, StringComparison.Ordinal))
-            _telemetry.PlexServerAliasChanged(req.PlexServerId, machineIdentifier, alias);
+            _telemetry.PlexServerAliasChanged(req.PlexServerId, !string.IsNullOrWhiteSpace(alias));
         await Send.FluentResult(Result.Ok(), ct);
     }
 }

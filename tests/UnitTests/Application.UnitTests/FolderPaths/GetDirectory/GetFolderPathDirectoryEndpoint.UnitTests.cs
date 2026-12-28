@@ -46,7 +46,6 @@ public class GetFolderPathDirectoryEndpointUnitTests
         Mock.Mock<ITelemetry>()
             .Setup(x =>
                 x.FolderDirectoryListed(
-                    path,
                     It.Is<Result<FileSystemResult>>(result =>
                         result.IsSuccess
                         && result.Errors.Count == 0
@@ -129,7 +128,6 @@ public class GetFolderPathDirectoryEndpointUnitTests
         Mock.Mock<ITelemetry>()
             .Setup(x =>
                 x.FolderDirectoryListed(
-                    path,
                     It.Is<Result<FileSystemResult>>(result =>
                         result.IsSuccess
                         && result.Errors.Count == 0
@@ -190,7 +188,6 @@ public class GetFolderPathDirectoryEndpointUnitTests
         Mock.Mock<ITelemetry>()
             .Setup(x =>
                 x.FolderDirectoryListed(
-                    path,
                     It.Is<Result<FileSystemResult>>(result =>
                         result.IsFailed
                         && result.Errors.Count == 1
@@ -245,7 +242,6 @@ public class GetFolderPathDirectoryEndpointUnitTests
         Mock.Mock<ITelemetry>()
             .Setup(x =>
                 x.FolderDirectoryListed(
-                    "",
                     It.Is<Result<FileSystemResult>>(result =>
                         result.IsSuccess
                         && result.Errors.Count == 0
@@ -315,7 +311,6 @@ public class GetFolderPathDirectoryEndpointUnitTests
         Mock.Mock<ITelemetry>()
             .Setup(x =>
                 x.FolderDirectoryListed(
-                    "",
                     It.Is<Result<FileSystemResult>>(result =>
                         result.IsSuccess
                         && result.Errors.Count == 0
@@ -376,7 +371,6 @@ public class GetFolderPathDirectoryEndpointUnitTests
         Mock.Mock<ITelemetry>()
             .Setup(x =>
                 x.FolderDirectoryListed(
-                    path,
                     It.Is<Result<FileSystemResult>>(result => result.IsFailed && result.Errors.Count == 1)
                 )
             )
@@ -428,7 +422,7 @@ public class GetFolderPathDirectoryEndpointUnitTests
         disk.Verify();
         Mock.Mock<ITelemetry>()
             .Verify(
-                x => x.FolderDirectoryListed(It.IsAny<string>(), It.IsAny<Result<FileSystemResult>>()),
+                x => x.FolderDirectoryListed(It.IsAny<Result<FileSystemResult>>()),
                 Times.Never()
             );
     }

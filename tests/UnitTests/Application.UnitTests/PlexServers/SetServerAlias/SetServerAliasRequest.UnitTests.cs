@@ -72,7 +72,7 @@ public class SetServerAliasRequestUnitTests : BaseEndpointUnitTest<SetServerAlia
             .ShouldBe([(control, "Control"), (target, "NewAlias")]);
         var telemetry = Mock.Mock<ITelemetry>();
         telemetry.Verify(
-            x => x.PlexServerAliasChanged(2, target, "NewAlias"),
+            x => x.PlexServerAliasChanged(2, true),
             previous == "NewAlias" ? Times.Never() : Times.Once()
         );
         telemetry.VerifyNoOtherCalls();

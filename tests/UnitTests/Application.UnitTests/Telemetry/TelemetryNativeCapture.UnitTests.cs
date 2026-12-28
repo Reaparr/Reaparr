@@ -85,10 +85,18 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
         const string session = "0197af2c-8533-71b3-a351-80da30db084a";
         activity.SetTag(TelemetryProtocol.SessionIdTag, session);
         var exception = CreateException();
+        var seed = new Seed(1824);
+        var server = FakeData.GetPlexServer(seed).Generate();
+        var connection = FakeData.GetPlexServerConnections(seed, plexServerId: server.Id).Generate();
+        var folder = FakeData.GetFolderPaths(seed).Generate();
 
         // Act
         await telemetry.InitializeAsync();
         telemetry.NotificationsCleared(0);
+        telemetry.PlexServerChanged(TelemetryAction.Enabled, server.Id, server);
+        telemetry.PlexConnectionChanged(TelemetryAction.Create, connection, null);
+        telemetry.FolderPathChanged(folder, TelemetryAction.Update);
+        telemetry.PlexLibraryChanged(server.Id, 23, PlexMediaType.Movie, folder);
         var result = Result.Try((Action)(() => throw exception), ex => new Error("Download failed").CausedBy(ex));
         telemetry.CaptureErrors(result, TelemetryActivity.Download);
         await client.FlushAsync();
@@ -184,6 +192,30 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
         business.GetProperty(TelemetryProperty.Outcome).GetString().ShouldBe(nameof(TelemetryOutcome.NoOp));
         business.GetProperty("$app_version").GetString().ShouldBe("0.41.0-dev.9");
         business.TryGetProperty("release_version", out _).ShouldBeFalse();
+        var serverProperties = events
+            .Single(item => item.GetProperty("event").GetString() == nameof(TelemetryEvent.PlexServerChanged))
+            .GetProperty("properties").GetProperty(TelemetryProperty.Accounts.Server);
+        serverProperties.GetProperty(TelemetryProperty.Accounts.Id).GetInt32().ShouldBe(server.Id);
+        serverProperties.TryGetProperty("name", out _).ShouldBeFalse();
+        serverProperties.TryGetProperty("machine_identifier", out _).ShouldBeFalse();
+        var connectionProperties = events
+            .Single(item => item.GetProperty("event").GetString() == nameof(TelemetryEvent.PlexConnectionChanged))
+            .GetProperty("properties").GetProperty(TelemetryProperty.Accounts.Connection);
+        connectionProperties.GetProperty(TelemetryProperty.Accounts.Protocol).GetString().ShouldBe(connection.Protocol);
+        connectionProperties.TryGetProperty("address", out _).ShouldBeFalse();
+        connectionProperties.TryGetProperty("port", out _).ShouldBeFalse();
+        connectionProperties.TryGetProperty("url", out _).ShouldBeFalse();
+        var folderProperties = events
+            .Single(item => item.GetProperty("event").GetString() == nameof(TelemetryEvent.FolderPathChanged))
+            .GetProperty("properties");
+        folderProperties.GetProperty(TelemetryProperty.FolderId).GetInt32().ShouldBe(folder.Id);
+        folderProperties.TryGetProperty("display_name", out _).ShouldBeFalse();
+        folderProperties.TryGetProperty("directory_path", out _).ShouldBeFalse();
+        var destination = events
+            .Single(item => item.GetProperty("event").GetString() == nameof(TelemetryEvent.PlexLibraryChanged))
+            .GetProperty("properties");
+        destination.GetProperty(TelemetryProperty.Libraries.DefaultDestinationId).GetInt32().ShouldBe(folder.Id);
+        destination.TryGetProperty("default_destination", out _).ShouldBeFalse();
         var error = events
             .Single(item => item.GetProperty("event").GetString() == TelemetryProtocol.ExceptionEvent)
             .GetProperty("properties");
@@ -293,8 +325,7 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
         if (eventName == TelemetryEvent.MediaQueryFinished)
         {
             telemetry.MediaQueryFinished(
-                new MediaQueryTelemetryDTO { Search = hasSearch ? "arrival" : null, MediaType = PlexMediaType.Movie },
-                null,
+                new MediaQueryTelemetryDTO { HasQuery = hasSearch, MediaType = PlexMediaType.Movie },
                 result.ToResult<PlexMediaStatisticsDTO>()
             );
         }
@@ -326,7 +357,7 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
                     ],
                 },
                 result,
-                []
+                default
             );
         }
 
@@ -346,7 +377,7 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
     }
 
     [Test]
-    public async Task ShouldReplaceMoveSourcePath_WhenResumingFromTheRenamedFile()
+    public async Task ShouldCorrelateFileMovesWithoutExposingPaths_WhenStartingAnActivity()
     {
         // Arrange
         SetAppBuildInfo(build =>
@@ -356,9 +387,6 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
         });
         const string identity = "39a5654a-3a52-4bb6-9704-a3219144c7e4";
         var downloadTask = FakeData.GetDownloadTaskMovieFile(new Seed(3043)).Generate();
-        var sourcePath = downloadTask.DownloadFilePath;
-        var resumedPath = sourcePath.RemoveReapTempSuffix();
-        var destinationPath = downloadTask.DestinationFilePath;
         var user = new Mock<IUserService>(MockBehavior.Strict);
         user.Setup(x => x.GetTelemetryId()).ReturnsAsync(identity).Verifiable(Times.Once());
         using var source = new ActivitySource(TelemetryProtocol.ActivitySourceName);
@@ -375,23 +403,19 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
             new UserSettings()
         );
         await telemetry.InitializeAsync();
+
+        // Act
         using var activity = telemetry.StartMoveDownloadFile(
             downloadTask,
-            sourcePath,
-            destinationPath,
             false,
             TelemetryRetentionReason.Destination
         );
-        activity.ShouldNotBeNull().GetTagItem(TelemetryProperty.Downloads.SourcePath).ShouldBe(sourcePath);
-        resumedPath.ShouldNotBe(sourcePath);
-
-        // Act
-        telemetry.SetMoveDownloadFileSourcePath(activity, resumedPath);
 
         // Assert
-        activity.GetTagItem(TelemetryProperty.Downloads.SourcePath).ShouldBe(resumedPath);
-        activity.GetTagItem(TelemetryProperty.Downloads.DownloadSourcePathTag).ShouldBeNull();
-        activity.GetTagItem(TelemetryProperty.Downloads.DestinationPath).ShouldBe(destinationPath);
+        activity.ShouldNotBeNull().GetTagItem("source_path").ShouldBeNull();
+        activity.GetTagItem("destination_path").ShouldBeNull();
+        activity.GetTagItem("file_name").ShouldBeNull();
+        activity.GetTagItem(TelemetryProperty.Downloads.DataTotal).ShouldBe(downloadTask.DataTotal);
         activity.GetTagItem(TelemetryProperty.TaskId).ShouldBe(downloadTask.Id);
         user.Verify();
     }

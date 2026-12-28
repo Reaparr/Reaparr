@@ -130,7 +130,7 @@ public class DashPlexDownloadClient : IPlexDownloadClient
                 ? DashOutputFileNameCleaner.NormalizeForDashOutput(downloadTask.FileName, height)
                 : DashOutputFileNameCleaner.NormalizeForDashOutput(downloadTask.FileName, outputQuality);
         }
-        using var clientActivity = _telemetry.StartDashDownload(downloadTask, outputQuality, normalizedFileName);
+        using var clientActivity = _telemetry.StartDashDownload(downloadTask, outputQuality);
         var renamed = downloadTask.FileName != normalizedFileName;
         downloadTask.FileName = normalizedFileName;
 
@@ -170,11 +170,7 @@ public class DashPlexDownloadClient : IPlexDownloadClient
             await SetDownloadStatusAsync(DownloadStatus.DownloadClientError, capture);
             return capture.LogIfFailed();
         }
-        using var attemptActivity = _telemetry.StartDashDownloadAttempt(
-            downloadTask,
-            options.Output,
-            _effectiveSpeedLimitBytes
-        );
+        using var attemptActivity = _telemetry.StartDashDownloadAttempt(downloadTask, _effectiveSpeedLimitBytes);
         if (cancellationToken.IsCancellationRequested)
             return ResultExtensions.TaskIsCancelled(nameof(Start));
 

@@ -360,8 +360,6 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
             .Setup(x =>
                 x.StartMoveDownloadFile(
                     It.Is<DownloadTaskFileBase>(task => task.Id == target.Id),
-                    target.DownloadFilePath,
-                    expectedDestination,
                     scenario == "keep",
                     scenario == "keep" ? TelemetryRetentionReason.GlobalSetting : TelemetryRetentionReason.Destination
                 )

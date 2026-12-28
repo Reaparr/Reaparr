@@ -103,7 +103,6 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         DashMpdCliOptions? capturedOptions = null;
         DownloadTaskFileBase? attemptDownloadTask = null;
         long attemptEffectiveSpeedLimitBytes = 0;
-        string? attemptOutputPath = null;
         var terminalWriteEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var terminalWriteRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var completionOrder = new List<string>();
@@ -159,14 +158,11 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
             )
         );
         Mock.Mock<ITelemetry>()
-            .Setup(x =>
-                x.StartDashDownloadAttempt(It.IsAny<DownloadTaskFileBase>(), It.IsAny<string>(), It.IsAny<long>())
-            )
-            .Callback<DownloadTaskFileBase, string, long>(
-                (task, outputPath, speedLimit) =>
+            .Setup(x => x.StartDashDownloadAttempt(It.IsAny<DownloadTaskFileBase>(), It.IsAny<long>()))
+            .Callback<DownloadTaskFileBase, long>(
+                (task, speedLimit) =>
                 {
                     attemptDownloadTask = task;
-                    attemptOutputPath = outputPath;
                     attemptEffectiveSpeedLimitBytes = speedLimit;
                 }
             )
@@ -290,7 +286,6 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         var verified = result.Reasons.OfType<VerifiedDownload>().ShouldHaveSingleItem();
         verified.SizeBytes.ShouldBe(7_654L);
         verified.FileName.ShouldBe(physicalName);
-        attemptOutputPath.ShouldBe(capturedOptions.Output);
         attemptEffectiveSpeedLimitBytes.ShouldBe(speedLimitBytes);
         finalProgress.ShouldNotBeNull();
         finalProgress!.DataTotal.ShouldBe(7_654L);

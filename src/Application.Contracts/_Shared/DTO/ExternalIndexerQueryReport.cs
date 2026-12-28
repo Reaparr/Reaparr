@@ -15,24 +15,6 @@ public sealed record ExternalIndexerQueryReport
     /// <summary>Execution mode recorded for the query; the mapper records RSS mode as <see cref="TelemetryMode.Rss"/> and all other modes as <see cref="TelemetryMode.Search"/>.</summary>
     public required TelemetryMode Mode { get; init; }
 
-    /// <summary>Search text supplied by the requester; the endpoint mapper uses an empty string when omitted.</summary>
-    public required string Query { get; init; }
-
-    /// <summary>IMDb identifier supplied by the requester; the endpoint mapper uses an empty string when omitted.</summary>
-    public required string ImdbId { get; init; }
-
-    /// <summary>TMDB identifier supplied by the requester; the endpoint mapper uses zero when omitted.</summary>
-    public required int TmdbId { get; init; }
-
-    /// <summary>TVDB identifier supplied by the requester; the endpoint mapper uses zero when omitted.</summary>
-    public required int TvdbId { get; init; }
-
-    /// <summary>Season number supplied by the requester; the endpoint mapper uses zero when omitted.</summary>
-    public required int Season { get; init; }
-
-    /// <summary>Episode number supplied by the requester; the endpoint mapper uses zero when omitted.</summary>
-    public required int Episode { get; init; }
-
     /// <summary>Torznab category identifiers supplied by the requester; the endpoint mapper uses an empty array when omitted.</summary>
     public required int[] Categories { get; init; }
 

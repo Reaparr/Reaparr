@@ -119,25 +119,16 @@ public class CreateDownloadTasksEndpointPhotoSelectionIntegrationTests : BaseInt
             .EnumerateArray()
             .Select(item => item.GetString())
             .ShouldBe([nameof(PlexMediaType.PhotoImage)]);
-        previewProperties
-            .GetProperty(TelemetryProperty.Downloads.CustomDestinationFolderPath)
-            .GetString()
-            .ShouldBe(destination);
+        previewProperties.GetProperty(TelemetryProperty.Downloads.IsCustomDestination).GetBoolean().ShouldBeTrue();
+        previewProperties.TryGetProperty("custom_destination_folder_path", out _).ShouldBeFalse();
+        previewProperties.GetRawText().ShouldNotContain(destination);
         previewProperties.GetProperty(TelemetryProperty.Downloads.PreviewCount).GetInt32().ShouldBe(1);
         previewProperties
             .GetProperty(TelemetryProperty.Downloads.PreviewTotalSize)
             .GetInt64()
             .ShouldBe(media.Sum(x => x.Size));
         previewProperties.GetProperty(TelemetryProperty.Downloads.PreviewTotalChildren).GetInt32().ShouldBe(2);
-        var previewReport = previewProperties.GetProperty(TelemetryProperty.Downloads.Report).EnumerateArray().Single();
-        previewReport.GetProperty(TelemetryProperty.Downloads.ReportId).GetInt32().ShouldBe(library.Id);
-        previewReport.GetProperty(TelemetryProperty.Downloads.ReportTitle).GetString().ShouldBe(previewRoot.Title);
-        previewReport.GetProperty(TelemetryProperty.Downloads.ReportSize).GetInt64().ShouldBe(media.Sum(x => x.Size));
-        previewReport.GetProperty(TelemetryProperty.Downloads.ReportChildCount).GetInt32().ShouldBe(2);
-        previewReport
-            .GetProperty(TelemetryProperty.Downloads.ReportMediaType)
-            .GetString()
-            .ShouldBe(nameof(PlexMediaType.PhotoAlbum));
+        previewProperties.TryGetProperty("report", out _).ShouldBeFalse();
         var creationEvents = nativeEvents
             .Where(item => item.GetProperty("event").GetString() == nameof(TelemetryEvent.DownloadCreationProcessed))
             .ToArray();

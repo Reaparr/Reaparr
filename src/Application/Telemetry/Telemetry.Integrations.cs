@@ -102,12 +102,6 @@ public sealed partial class Telemetry
             [TelemetryProperty.Integrations.QueryType] = report.Type.ToString(),
             [TelemetryProperty.Provider] = report.Integration.Type.ToString(),
             [TelemetryProperty.IntegrationId] = report.Integration.Id,
-            [TelemetryProperty.Query] = report.Query,
-            [TelemetryProperty.Integrations.ImdbId] = report.ImdbId,
-            [TelemetryProperty.Integrations.TmdbId] = report.TmdbId,
-            [TelemetryProperty.Integrations.TvdbId] = report.TvdbId,
-            [TelemetryProperty.Integrations.Season] = report.Season,
-            [TelemetryProperty.Integrations.Episode] = report.Episode,
             [TelemetryProperty.Integrations.Categories] = report.Categories,
             [TelemetryProperty.Outcome] = Outcome(result),
         };
@@ -124,7 +118,6 @@ public sealed partial class Telemetry
     public void TorrentMetadataGenerated(
         IntegrationIdentity integration,
         TorrentMetadataTelemetryDTO metadata,
-        string fileName,
         long fileSize,
         int pieceLength,
         int pieceCount
@@ -142,9 +135,7 @@ public sealed partial class Telemetry
                 [TelemetryProperty.MediaId] = metadata.MediaId,
                 [TelemetryProperty.DataId] = metadata.DataId,
                 [TelemetryProperty.PartId] = metadata.PartId,
-                [TelemetryProperty.PlexApiPartId] = metadata.PlexApiPartId,
                 [TelemetryProperty.Integrations.VideoQuality] = metadata.VideoQuality.ToString(),
-                [TelemetryProperty.FileName] = fileName,
                 [TelemetryProperty.FileSize] = fileSize,
                 [TelemetryProperty.Integrations.PieceLength] = pieceLength,
                 [TelemetryProperty.Integrations.PieceCount] = pieceCount,
@@ -156,7 +147,6 @@ public sealed partial class Telemetry
     public void ExternalDownloadSubmissionProcessed(
         IntegrationIdentity integration,
         TorrentMetadataTelemetryDTO metadata,
-        string hashId,
         Result<DownloadTaskCreationReport>? creationResult,
         Result<int>? associationResult,
         TelemetryStage stage
@@ -184,9 +174,7 @@ public sealed partial class Telemetry
             [TelemetryProperty.MediaId] = metadata.MediaId,
             [TelemetryProperty.DataId] = metadata.DataId,
             [TelemetryProperty.PartId] = metadata.PartId,
-            [TelemetryProperty.PlexApiPartId] = metadata.PlexApiPartId,
             [TelemetryProperty.Integrations.VideoQuality] = metadata.VideoQuality.ToString(),
-            [TelemetryProperty.HashId] = hashId,
             [TelemetryProperty.Outcome] = outcome.ToString(),
             [TelemetryProperty.Stage] = stage.ToString(),
             [TelemetryProperty.Integrations.AssociatedTaskCount] = associatedTaskCount,
@@ -194,7 +182,9 @@ public sealed partial class Telemetry
         if (creationReport is not null)
         {
             properties[TelemetryProperty.Integrations.CreatedTotal] = creationReport.Total;
-            properties[TelemetryProperty.Downloads.RootTaskIds] = creationReport.RootTaskIds;
+            properties[TelemetryProperty.Downloads.RootTaskCount] = creationReport.RootTaskIds.Length;
+            if (creationReport.RootTaskIds.Length == 1)
+                properties[TelemetryProperty.TaskId] = creationReport.RootTaskIds[0];
             properties[TelemetryProperty.Integrations.CreatedReport] = new Dictionary<string, object>
             {
                 [TelemetryProperty.Integrations.CreatedMovies] = creationReport.Movies,
@@ -317,45 +307,21 @@ public sealed partial class Telemetry
         _ = Capture(TelemetryEvent.IntegrationSetupFinished, properties);
     }
 
-    private static Dictionary<string, object> CreateIntegrationProperties(SonarrIntegration integration)
-    {
-        var properties = new Dictionary<string, object>
+    private static Dictionary<string, object> CreateIntegrationProperties(SonarrIntegration integration) =>
+        new()
         {
             [TelemetryProperty.IntegrationId] = integration.Id,
             [TelemetryProperty.Provider] = nameof(IntegrationType.Sonarr),
-            [TelemetryProperty.Configuration.Name] = integration.DisplayName,
-            [TelemetryProperty.Configuration.Url] = integration.BaseUrl,
-            [TelemetryProperty.Configuration.Category] = integration.Category,
             [TelemetryProperty.Configuration.DownloadFolderId] = integration.DownloadFolderId,
             [TelemetryProperty.Configuration.ProvisioningState] = integration.ProvisioningState.ToString(),
         };
-        if (integration.ExternalDownloadClientId.HasValue)
-            properties[TelemetryProperty.Configuration.ExternalDownloadClientId] = integration
-                .ExternalDownloadClientId
-                .Value;
-        if (integration.ExternalIndexerId.HasValue)
-            properties[TelemetryProperty.Configuration.ExternalIndexerId] = integration.ExternalIndexerId.Value;
-        return properties;
-    }
 
-    private static Dictionary<string, object> CreateIntegrationProperties(RadarrIntegration integration)
-    {
-        var properties = new Dictionary<string, object>
+    private static Dictionary<string, object> CreateIntegrationProperties(RadarrIntegration integration) =>
+        new()
         {
             [TelemetryProperty.IntegrationId] = integration.Id,
             [TelemetryProperty.Provider] = nameof(IntegrationType.Radarr),
-            [TelemetryProperty.Configuration.Name] = integration.DisplayName,
-            [TelemetryProperty.Configuration.Url] = integration.BaseUrl,
-            [TelemetryProperty.Configuration.Category] = integration.Category,
             [TelemetryProperty.Configuration.DownloadFolderId] = integration.DownloadFolderId,
             [TelemetryProperty.Configuration.ProvisioningState] = integration.ProvisioningState.ToString(),
         };
-        if (integration.ExternalDownloadClientId.HasValue)
-            properties[TelemetryProperty.Configuration.ExternalDownloadClientId] = integration
-                .ExternalDownloadClientId
-                .Value;
-        if (integration.ExternalIndexerId.HasValue)
-            properties[TelemetryProperty.Configuration.ExternalIndexerId] = integration.ExternalIndexerId.Value;
-        return properties;
-    }
 }

@@ -7,11 +7,11 @@ public partial interface ITelemetry
     /// <summary>Records completion of a download preview.</summary>
     /// <param name="request">The requested media selection and destination settings.</param>
     /// <param name="result">The outcome of generating the preview.</param>
-    /// <param name="report">The preview entries returned on success.</param>
+    /// <param name="report">Aggregate totals for the top-level previews returned on success.</param>
     void DownloadPreviewFinished(
         DownloadPreviewRequest request,
         ResultBase result,
-        IReadOnlyCollection<(int Id, string Title, long Size, int ChildCount, PlexMediaType MediaType)> report
+        (int Count, long TotalSize, int TotalChildren) report
     );
 
     /// <summary>Records processing of download creation.</summary>
@@ -99,44 +99,25 @@ public partial interface ITelemetry
     /// <summary>Starts telemetry for a DASH download.</summary>
     /// <param name="downloadTask">The task being downloaded.</param>
     /// <param name="outputQuality">The requested output video quality.</param>
-    /// <param name="normalizedFileName">The normalized output file name.</param>
     /// <returns>The created activity, or <see langword="null"/> when no activity is created.</returns>
-    Activity? StartDashDownload(
-        DownloadTaskFileBase downloadTask,
-        VideoQuality outputQuality,
-        string normalizedFileName
-    );
+    Activity? StartDashDownload(DownloadTaskFileBase downloadTask, VideoQuality outputQuality);
 
     /// <summary>Starts telemetry for a DASH download attempt.</summary>
     /// <param name="downloadTask">The task being downloaded.</param>
-    /// <param name="outputPath">The output path for this attempt.</param>
     /// <param name="effectiveSpeedLimitBytes">The effective speed limit in bytes per second.</param>
     /// <returns>The created activity, or <see langword="null"/> when no activity is created.</returns>
-    Activity? StartDashDownloadAttempt(
-        DownloadTaskFileBase downloadTask,
-        string outputPath,
-        long effectiveSpeedLimitBytes
-    );
+    Activity? StartDashDownloadAttempt(DownloadTaskFileBase downloadTask, long effectiveSpeedLimitBytes);
 
     /// <summary>Starts telemetry for moving a download file.</summary>
     /// <param name="downloadTask">The task whose file is being moved.</param>
-    /// <param name="sourcePath">The source file path.</param>
-    /// <param name="destinationPath">The destination file path.</param>
     /// <param name="keepInDownloads">Whether the file should remain in the downloads directory.</param>
     /// <param name="retentionReason">The reason for retaining or removing the download.</param>
     /// <returns>The created activity, or <see langword="null"/> when no activity is created.</returns>
     Activity? StartMoveDownloadFile(
         DownloadTaskFileBase downloadTask,
-        string sourcePath,
-        string destinationPath,
         bool keepInDownloads,
         TelemetryRetentionReason retentionReason
     );
-
-    /// <summary>Sets the source path for a move activity.</summary>
-    /// <param name="activity">The move activity to update, if present.</param>
-    /// <param name="sourcePath">The source file path.</param>
-    void SetMoveDownloadFileSourcePath(Activity? activity, string sourcePath);
 
     /// <summary>Starts telemetry for download cleanup.</summary>
     /// <param name="downloadTask">The task whose files are being cleaned up.</param>

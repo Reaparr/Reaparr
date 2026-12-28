@@ -213,7 +213,7 @@ public class GetAllMediaByTypeEndpoint : Endpoint<GetAllMediaByTypeRequest, Plex
         var statisticsResult = result.IsSuccess
             ? Result.Ok(ToStatisticsDTO(result.Value))
             : result.ToResult<PlexMediaStatisticsDTO>();
-        _telemetry.MediaQueryFinished(ToTelemetryDTO(req), filter, statisticsResult);
+        _telemetry.MediaQueryFinished(ToTelemetryDTO(req), statisticsResult);
 
         await Send.FluentResult(statisticsResult, ct);
     }
@@ -221,7 +221,8 @@ public class GetAllMediaByTypeEndpoint : Endpoint<GetAllMediaByTypeRequest, Plex
     private static MediaQueryTelemetryDTO ToTelemetryDTO(GetAllMediaByTypeRequest request) =>
         new()
         {
-            Search = request.Search,
+            HasQuery = request.Search?.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Any(term => term.Length >= 2) == true,
             MediaType = request.MediaType,
             Page = request.Page,
             PageSize = request.PageSize,
