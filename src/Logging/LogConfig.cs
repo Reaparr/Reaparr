@@ -85,6 +85,8 @@ public class LogConfig : SlimLogConfig
         return config;
     }
 
+    protected virtual bool IsTelemetryLogExportEnabled => false;
+
     /// <summary>
     /// Provides an extended sink configuration with file, Seq, and telemetry sinks.
     /// </summary>
@@ -98,7 +100,7 @@ public class LogConfig : SlimLogConfig
             // Apply exclusions before masking can hide account text in a structured property.
             var isProgress = Serilog.Filters.Matching.WithProperty("DownloadProgress", true);
             config.WriteTo.Conditional(
-                entry => !isProgress(entry) && !PostHogLogEnricher.HasAccountFreeText(entry),
+                entry => IsTelemetryLogExportEnabled && !isProgress(entry) && !PostHogLogEnricher.HasAccountFreeText(entry),
                 sink => sink.Logger(telemetry =>
                 {
                     telemetry.Enrich.With(PostHogLogEnricher.Instance);
