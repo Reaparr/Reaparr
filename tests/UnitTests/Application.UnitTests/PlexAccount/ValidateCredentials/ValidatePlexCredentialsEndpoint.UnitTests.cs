@@ -437,7 +437,8 @@ public class ValidatePlexCredentialsEndpointUnitTests
         var result = endpointResult.Response;
         result.ShouldNotBeNull();
         result.IsSuccess.ShouldBeFalse();
-        (endpointResult.StatusCode, result.StatusCode).ShouldBe((status, status));
+        var expectedStatus = status == StatusCodes.Status408RequestTimeout ? StatusCodes.Status504GatewayTimeout : status;
+        (endpointResult.StatusCode, result.StatusCode).ShouldBe((expectedStatus, expectedStatus));
         result.Errors.Single().Message.ShouldBe(message);
         result.Value.ShouldBeNull();
         Mock.Mock<ICommandExecutor>().Verify();
