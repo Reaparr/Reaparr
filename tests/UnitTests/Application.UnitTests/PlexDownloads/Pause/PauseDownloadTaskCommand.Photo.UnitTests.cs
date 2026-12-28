@@ -59,7 +59,7 @@ public class PauseDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<PauseD
                 .ReturnsAsync(true)
                 .Verifiable(Times.Once());
             Mock.Mock<IDownloadTaskScheduler>()
-                .Setup(x => x.StopDownloadTaskJob(target.ToKey(), CancellationToken))
+                .Setup(x => x.StopDownloadTaskJob(target.ToKey(), CancellationToken, true, true))
                 .ReturnsAsync(Result.Ok())
                 .Verifiable(Times.Once());
             calendar
@@ -304,7 +304,7 @@ public class PauseDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<PauseD
             .ReturnsAsync(true)
             .Verifiable(Times.Once());
         Mock.Mock<IDownloadTaskScheduler>()
-            .Setup(x => x.StopDownloadTaskJob(file.ToKey(), CancellationToken))
+            .Setup(x => x.StopDownloadTaskJob(file.ToKey(), CancellationToken, true, true))
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
 
@@ -373,7 +373,7 @@ public class PauseDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<PauseD
                 .ReturnsAsync(true)
                 .Verifiable(Times.Once());
             Mock.Mock<IDownloadTaskScheduler>()
-                .Setup(x => x.StopDownloadTaskJob(file.ToKey(), CancellationToken))
+                .Setup(x => x.StopDownloadTaskJob(file.ToKey(), CancellationToken, true, true))
                 .ReturnsAsync(Result.Ok())
                 .Verifiable(Times.Once());
         }
@@ -425,7 +425,7 @@ public class PauseDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<PauseD
             .ReturnsAsync(true)
             .Verifiable(Times.Once());
         Mock.Mock<IDownloadTaskScheduler>()
-            .Setup(x => x.StopDownloadTaskJob(file.ToKey(), CancellationToken))
+            .Setup(x => x.StopDownloadTaskJob(file.ToKey(), CancellationToken, true, true))
             .ReturnsAsync(stopError)
             .Verifiable(Times.Once());
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
@@ -480,7 +480,7 @@ public class PauseDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<PauseD
             .ReturnsAsync(true)
             .Verifiable(Times.Once());
         Mock.Mock<IDownloadTaskScheduler>()
-            .Setup(x => x.StopDownloadTaskJob(file.ToKey(), CancellationToken))
+            .Setup(x => x.StopDownloadTaskJob(file.ToKey(), CancellationToken, true, true))
             .ReturnsAsync(cancelled)
             .Verifiable(Times.Once());
         Mock.Mock<IDownloadTaskUpdateDispatcher>()

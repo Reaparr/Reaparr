@@ -59,7 +59,8 @@ public class DownloadTaskScheduler : IDownloadTaskScheduler
     public async Task<Result> StopDownloadTaskJob(
         DownloadTaskKey downloadTaskKey,
         CancellationToken cancellationToken = default,
-        bool waitForCompletion = true
+        bool waitForCompletion = true,
+        bool completeAfterInterrupt = false
     )
     {
         if (!downloadTaskKey.IsValid)
@@ -68,7 +69,7 @@ public class DownloadTaskScheduler : IDownloadTaskScheduler
         var jobKey = DownloadJob.GetJobKey(downloadTaskKey.Id);
         _log.Here().Information("Stopping DownloadClient for DownloadTaskId {DownloadTaskId}", downloadTaskKey);
 
-        var cancelResult = await _scheduler.CancelJob(jobKey, cancellationToken, waitForCompletion);
+        var cancelResult = await _scheduler.CancelJob(jobKey, cancellationToken, waitForCompletion, completeAfterInterrupt);
         if (cancelResult.IsCancelled)
             return ResultExtensions.TaskIsCancelled(nameof(StopDownloadTaskJob)).LogWarning();
 

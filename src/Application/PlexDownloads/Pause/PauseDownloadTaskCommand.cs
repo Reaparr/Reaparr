@@ -158,7 +158,7 @@ public class PauseDownloadTaskCommandHandler : ICommandHandler<PauseDownloadTask
                 if (!knownActive && !await _downloadTaskScheduler.IsDownloading(task, cancellationToken))
                     return Result.Ok();
 
-                return await _downloadTaskScheduler.StopDownloadTaskJob(task, cancellationToken);
+                return await _downloadTaskScheduler.StopDownloadTaskJob(task, cancellationToken, completeAfterInterrupt: true);
             });
             if (stop.IsCancelledOrFailed && stop.Reasons is not [QuartzJobNotScheduledError])
                 return stop;
