@@ -48,8 +48,9 @@ describe('Advanced settings page', () => {
 		const wrapper = await mountSuspended(AnalyticsSection, { global: { plugins: [pinia, i18n] } });
 		const toggle = wrapper.get('[data-cy="share-usage-and-error-reports"]');
 
-		expect(wrapper.get('.help-row-label').text()).toContain(messages.pages.settings.advanced.analytics.label);
-		expect(toggle.attributes('aria-label')).toBe(messages.pages.settings.advanced.analytics.label);
+		const label = i18n.global.t('pages.settings.advanced.analytics.label');
+		expect(wrapper.get('.help-row-label').text()).toContain(label);
+		expect(toggle.attributes('aria-label')).toBe(label);
 		expect(toggle.attributes('aria-checked')).toBe(String(!forcedOff));
 		expect(wrapper.text().includes('REAPARR_DISABLE_TELEMETRY')).toBe(forcedOff);
 		await toggle.trigger('click');
