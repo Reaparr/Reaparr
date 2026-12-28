@@ -83,7 +83,7 @@ describe('Half-hour download schedule', () => {
 			cy.getCy('schedule-limit-input').find('input').clear().type('6000').blur();
 			cy.wait('@failedSchedule').its('response.statusCode').should('equal', 503);
 			cy.getCy('alert-dialog').should('not.exist');
-			cy.getCy('schedule-save-error').should('be.visible').and('contain.text', 'Save failed.');
+			cy.getCy('schedule-save-error').scrollIntoView().should('be.visible').and('contain.text', 'Save failed.');
 			cy.getCy('schedule-retry').should('not.be.disabled');
 			cy.getCy('schedule-cell-0-19').should('have.attr', 'aria-label').and('include', '4,000 kB/s');
 			cy.get('[role="slider"] [tabindex="0"]').focus().type('{rightarrow}');
@@ -92,7 +92,7 @@ describe('Half-hour download schedule', () => {
 				expect(interception.request.body.downloadManagerSettings.downloadSchedule.days.Monday)
 					.to.deep.equal(weekday);
 			});
-			cy.getCy('schedule-save-error').should('be.visible');
+			cy.getCy('schedule-save-error').scrollIntoView().should('be.visible');
 			cy.then(() => {
 				expect(committed.downloadManagerSettings.downloadSchedule.days.Monday).to.deep.equal(weekday);
 			});
