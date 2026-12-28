@@ -557,6 +557,7 @@
             "edit-dialog-title": "Download-Zeitplan für {serverName}",
             "reaparr-time-toggle": "Reaparr-Zeit: {reaparrTimeZone} statt Serverzeit: {serverTimeZone} verwenden",
             "fallback-warning": "Server-Zeitzone nicht verfügbar. Bis zur Erkennung gilt die Reaparr-Zeit: {timezone}.",
+            "masked-clock": "Serverzeit (maskiert)",
             "fallback-warning-masked": "Der Serverstandort ist maskiert. Falls die Erkennung fehlschlägt, gilt die Reaparr-Zeit: {timezone}."
         },
         "server-download-status": {

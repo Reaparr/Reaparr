@@ -557,6 +557,7 @@
             "edit-dialog-title": "Harmonogram pobierania z serwera {serverName}",
             "reaparr-time-toggle": "Użyj czasu Reaparr: {reaparrTimeZone} zamiast czasu serwera: {serverTimeZone}",
             "fallback-warning": "Strefa serwera jest niedostępna. Do czasu jej wykrycia obowiązuje czas Reaparr: {timezone}.",
+            "masked-clock": "Czas serwera (ukryty)",
             "fallback-warning-masked": "Lokalizacja serwera jest ukryta. Jeśli wykrywanie się nie powiedzie, obowiązuje czas Reaparr: {timezone}."
         },
         "server-download-status": {

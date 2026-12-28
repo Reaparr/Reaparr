@@ -561,6 +561,7 @@
 			"edit-dialog-title": "Download schedule for {serverName}",
 			"reaparr-time-toggle": "Use Reaparr time: {reaparrTimeZone} instead of server time: {serverTimeZone}",
 			"fallback-warning": "Server time zone unavailable. Until it’s detected, this schedule uses Reaparr time: {timezone}.",
+			"masked-clock": "Server time (masked)",
 			"fallback-warning-masked": "Server location is masked. If detection fails, this schedule uses Reaparr time: {timezone}."
 		},
 		"server-download-status": {

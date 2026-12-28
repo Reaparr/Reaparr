@@ -188,14 +188,18 @@ const detectedTimeZone = ref<string | null>(null);
 const now = useNow({ interval: 60_000 });
 const reaparrTimeZone = computed(() => formatDownloadScheduleTimeZone(settingsStore.dateTimeSettings.timeZone || 'UTC', get(now)));
 const locationMasked = computed(() => settingsStore.shouldMaskServerNames);
-const effectiveDetectedTimeZone = computed(() => get(locationMasked) ? null : get(detectedTimeZone));
+const maskedServerClock = computed(() => {
+	const status = props.plexServer.downloadScheduleStatus;
+	return get(locationMasked) && !(get(draft).enabled && status?.isCustom && status.usesFallbackTimeZone);
+});
 const effectiveServerTimeZone = computed(() => {
-	const zone = get(effectiveDetectedTimeZone);
+	if (get(maskedServerClock)) return t('components.server-download-schedule.masked-clock');
+	const zone = get(locationMasked) ? null : get(detectedTimeZone);
 	return zone ? formatDownloadScheduleTimeZone(zone, get(now)) : get(reaparrTimeZone);
 });
 const gridTimeZone = computed(() => get(draft).useReaparrTime ? get(reaparrTimeZone) : get(effectiveServerTimeZone));
-const showFallbackWarning = computed(() => !get(draft).useReaparrTime && !get(locationLoading) && !get(effectiveDetectedTimeZone));
-const fallbackWarningMessage = computed(() => get(locationMasked)
+const showFallbackWarning = computed(() => !get(draft).useReaparrTime && !get(locationLoading) && (get(locationMasked) || !get(detectedTimeZone)));
+const fallbackWarningMessage = computed(() => get(maskedServerClock)
 	? t('components.server-download-schedule.fallback-warning-masked', { timezone: get(reaparrTimeZone) })
 	: t('components.server-download-schedule.fallback-warning', { timezone: get(reaparrTimeZone) }));
 const reaparrToggleLabel = computed(() => t('components.server-download-schedule.reaparr-time-toggle', {
