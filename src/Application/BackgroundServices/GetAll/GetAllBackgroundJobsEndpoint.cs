@@ -81,19 +81,18 @@ public class GetAllBackgroundJobsEndpoint
 
     private List<JobStatusUpdateDTO> MockData()
     {
-        var downloadJobUpdate = new JobStatusUpdate<DownloadJobUpdateDTO>(
+        var downloadJobUpdate = new JobStatusUpdate<DownloadJobPayload>(
             JobTypes.DownloadJob,
             JobStatus.Started,
-            new DownloadJobUpdateDTO
-            {
-                Id = new DownloadTaskKey
+            new DownloadJobPayload(
+                new DownloadTaskKey
                 {
-                    Type = DownloadTaskType.TvShow,
+                    Type = DownloadTaskType.EpisodeData,
                     Id = Guid.NewGuid(),
                     PlexServerId = 1,
                     PlexLibraryId = 1,
-                },
-            },
+                }
+            ),
             Guid.NewGuid().ToString()
         );
 
@@ -104,26 +103,25 @@ public class GetAllBackgroundJobsEndpoint
             Guid.NewGuid().ToString()
         );
 
-        var moveDownloadJobUpdate = new JobStatusUpdate<MoveDownloadFileJobUpdateDTO>(
+        var moveDownloadJobUpdate = new JobStatusUpdate<DownloadJobPayload>(
             JobTypes.MoveDownloadFileJob,
             JobStatus.Started,
-            new MoveDownloadFileJobUpdateDTO
-            {
-                DownloadTaskId = new DownloadTaskKey
+            new DownloadJobPayload(
+                new DownloadTaskKey
                 {
-                    Type = DownloadTaskType.Movie,
+                    Type = DownloadTaskType.MovieData,
                     Id = Guid.NewGuid(),
                     PlexServerId = 2,
                     PlexLibraryId = 3,
-                },
-            },
+                }
+            ),
             Guid.NewGuid().ToString()
         );
 
-        var checkAllConnectionsStatusJobUpdate = new JobStatusUpdate<CheckAllConnectionStatusUpdateDTO>(
+        var checkAllConnectionsStatusJobUpdate = new JobStatusUpdate<string>(
             JobTypes.CheckAllConnectionsStatusByPlexServerJob,
             JobStatus.Started,
-            new CheckAllConnectionStatusUpdateDTO { PlexServersWithConnectionIds = new Dictionary<int, List<int>>() },
+            "{}",
             Guid.NewGuid().ToString()
         );
 

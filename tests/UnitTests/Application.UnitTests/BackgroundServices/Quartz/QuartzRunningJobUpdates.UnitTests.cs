@@ -26,7 +26,7 @@ public class QuartzRunningJobUpdatesUnitTests : BaseCommandUnitTest<GetRunningBa
         object payload = jobType switch
         {
             JobTypes.DownloadJob or JobTypes.MoveDownloadFileJob => new DownloadJobPayload(downloadKey),
-            JobTypes.InspectPlexServerJob => new InspectPlexServerJobPayload([17, 23]),
+            JobTypes.InspectPlexServerJob => new InspectPlexServerJobPayload([23, 17]),
             JobTypes.DeletePlexServerJob => new DeletePlexServerJobUpdateDTO(17),
             JobTypes.LibrarySyncJob => new LibrarySyncJobPayload(17, 41),
             JobTypes.LibraryComparisonJob => new PlexLibraryComparisonJobPayload(41, 73),
@@ -127,13 +127,21 @@ public class QuartzRunningJobUpdatesUnitTests : BaseCommandUnitTest<GetRunningBa
                 taskKey.GetProperty("type").GetString().ShouldBe(nameof(DownloadTaskType.MovieData));
                 taskKey.GetProperty("plexServerId").GetInt32().ShouldBe(17);
                 taskKey.GetProperty("plexLibraryId").GetInt32().ShouldBe(41);
+                var context = new Mock<IJobExecutionContext>();
+                context.SetupGet(x => x.JobDetail).Returns(detail);
+                var merged =
+                    jobType == JobTypes.MoveDownloadFileJob
+                        ? new MoveDownloadFileJobPayload(downloadKey, ResumeRevision: 18).ToJobDataMap()
+                        : data;
+                context.SetupGet(x => x.MergedJobDataMap).Returns(merged);
+                update.Data.ShouldBe(context.Object.GetPayloadAsJson());
                 break;
             case JobTypes.DeletePlexServerJob:
                 root.GetProperty("plexServerId").GetInt32().ShouldBe(17);
                 break;
             case JobTypes.InspectPlexServerJob:
                 root.EnumerateObject().Select(property => property.Name).ShouldBe(["plexServerIds"]);
-                root.GetProperty("plexServerIds").EnumerateArray().Select(value => value.GetInt32()).ShouldBe([17, 23]);
+                root.GetProperty("plexServerIds").EnumerateArray().Select(value => value.GetInt32()).ShouldBe([23, 17]);
                 break;
             case JobTypes.LibrarySyncJob:
                 root.EnumerateObject().Select(property => property.Name).Order().ShouldBe(["libraryId", "serverId"]);
@@ -165,14 +173,16 @@ public class QuartzRunningJobUpdatesUnitTests : BaseCommandUnitTest<GetRunningBa
     public async Task ShouldReturnEmptyJson_WhenExecutingJobHasNoUiPayload(JobTypes jobType)
     {
         // Arrange
-        var key = new JobKey("metadata-only-job", jobType.ToString());
+        var key =
+            jobType == JobTypes.MetadataSyncJob
+                ? MetadataSyncJob.GetJobKey(17)
+                : new JobKey("metadata-only-job", jobType.ToString());
         var firedAt = new DateTimeOffset(2026, 11, 18, 11, 32, 20, TimeSpan.Zero);
-        var data = new JobDataMap
-        {
-            [TelemetryProtocol.TraceParentMetadata] = "trace-only",
-            [TelemetryProtocol.SessionIdMetadata] = "session-only",
-            ["QRTZ_RECOVERY_DATA"] = "recovery-only",
-        };
+        var data =
+            jobType == JobTypes.MetadataSyncJob ? new MetadataSyncJobPayload(17).ToJobDataMap() : new JobDataMap();
+        data[TelemetryProtocol.TraceParentMetadata] = "trace-only";
+        data[TelemetryProtocol.SessionIdMetadata] = "session-only";
+        data["QRTZ_RECOVERY_DATA"] = "recovery-only";
         var detail = JobBuilder.Create<LibrarySyncJob>().WithIdentity(key).UsingJobData(data).Build();
         var scheduler = new Mock<IScheduler>(MockBehavior.Strict);
         scheduler
@@ -234,11 +244,23 @@ public class QuartzRunningJobUpdatesUnitTests : BaseCommandUnitTest<GetRunningBa
     {
         // Arrange
         var key = new JobKey("repeated-job", nameof(JobTypes.LibrarySyncJob));
-        var missingKey = new JobKey("deleted-job", nameof(JobTypes.DownloadJob));
+        var inspectKey = new JobKey(key.Name, nameof(JobTypes.InspectPlexServerJob));
+        var missingKey = new JobKey(key.Name, nameof(JobTypes.DownloadJob));
         var firstTime = new DateTimeOffset(2026, 11, 18, 10, 0, 0, TimeSpan.FromHours(-2));
         var secondTime = firstTime.AddSeconds(37);
+        var otherKey = LibrarySyncJob.GetJobKey(17, 41, firstTime.UtcDateTime);
         var payload = new LibrarySyncJobPayload(23, 71);
         var detail = JobBuilder.Create<LibrarySyncJob>().WithIdentity(key).UsingJobData(payload.ToJobDataMap()).Build();
+        var otherDetail = JobBuilder
+            .Create<LibrarySyncJob>()
+            .WithIdentity(otherKey)
+            .UsingJobData(new LibrarySyncJobPayload(17, 41).ToJobDataMap())
+            .Build();
+        var inspectDetail = JobBuilder
+            .Create<InspectPlexServerJob>()
+            .WithIdentity(inspectKey)
+            .UsingJobData(new InspectPlexServerJobPayload([23]).ToJobDataMap())
+            .Build();
         var scheduler = new Mock<IScheduler>(MockBehavior.Strict);
         scheduler
             .Setup(x => x.GetSchedulerInstanceId(CancellationToken))
@@ -262,7 +284,9 @@ public class QuartzRunningJobUpdatesUnitTests : BaseCommandUnitTest<GetRunningBa
                         [
                             CreateFiring(null, "null-key", firstTime),
                             CreateFiring(key, "first-fire", firstTime),
+                            CreateFiring(inspectKey, "inspect-23", firstTime.AddSeconds(1)),
                             CreateFiring(missingKey, "missing-detail", firstTime),
+                            CreateFiring(otherKey, "sync-17", firstTime.AddSeconds(2)),
                             CreateFiring(key, "second-fire", secondTime),
                         ],
                         false
@@ -273,11 +297,13 @@ public class QuartzRunningJobUpdatesUnitTests : BaseCommandUnitTest<GetRunningBa
         scheduler
             .Setup(x =>
                 x.GetJobDetails(
-                    It.Is<IReadOnlyCollection<JobKey>>(keys => keys.SequenceEqual(new[] { key, missingKey })),
+                    It.Is<IReadOnlyCollection<JobKey>>(keys =>
+                        keys.SequenceEqual(new[] { key, inspectKey, missingKey, otherKey })
+                    ),
                     CancellationToken
                 )
             )
-            .Returns(new ValueTask<List<IJobDetail>>([detail]))
+            .Returns(new ValueTask<List<IJobDetail>>([otherDetail, inspectDetail, detail]))
             .Verifiable(Times.Once());
 
         SetupDependencies(builder =>
@@ -305,6 +331,20 @@ public class QuartzRunningJobUpdatesUnitTests : BaseCommandUnitTest<GetRunningBa
                 firstTime.UtcDateTime
             ),
             new JobStatusUpdate<string>(
+                JobTypes.InspectPlexServerJob,
+                JobStatus.Started,
+                """{"plexServerIds":[23]}""",
+                "inspect-23",
+                firstTime.AddSeconds(1).UtcDateTime
+            ),
+            new JobStatusUpdate<string>(
+                JobTypes.LibrarySyncJob,
+                JobStatus.Started,
+                """{"serverId":17,"libraryId":41}""",
+                "sync-17",
+                firstTime.AddSeconds(2).UtcDateTime
+            ),
+            new JobStatusUpdate<string>(
                 JobTypes.LibrarySyncJob,
                 JobStatus.Started,
                 expectedJson,
@@ -312,9 +352,84 @@ public class QuartzRunningJobUpdatesUnitTests : BaseCommandUnitTest<GetRunningBa
                 secondTime.UtcDateTime
             ),
         ]);
-        updates.Select(update => update.JobStartTime.Kind).ShouldBe([DateTimeKind.Utc, DateTimeKind.Utc]);
+        updates.ShouldAllBe(update => update.JobStartTime.Kind == DateTimeKind.Utc);
         scheduler.Verify();
         scheduler.Verify(x => x.GetJobDetail(It.IsAny<JobKey>(), It.IsAny<CancellationToken>()), Times.Never());
+    }
+
+    [Test]
+    public async Task ShouldIsolateDeletionProgressByFire_WhenAnotherDeletionHasNotReported()
+    {
+        var alpha = DeletePlexServerJob.GetJobKey(17);
+        var beta = DeletePlexServerJob.GetJobKey(23);
+        var firedAt = new DateTimeOffset(2026, 11, 18, 12, 0, 0, TimeSpan.FromHours(2));
+        var snapshots = new PlexServerDeletionProgressStore();
+        snapshots.Set(
+            "alpha",
+            new DeletePlexServerJobUpdateDTO(17, 1250, 2048, "Alpha", PlexServerDeletionCategory.Episodes)
+        );
+        snapshots.Set(
+            "previous-beta",
+            new DeletePlexServerJobUpdateDTO(23, 100, 100, "Beta", PlexServerDeletionCategory.Finalizing)
+        );
+        var alphaDetail = JobBuilder
+            .Create<DeletePlexServerJob>()
+            .WithIdentity(alpha)
+            .UsingJobData(new DeletePlexServerJobUpdateDTO(17, ServerName: "Alpha").ToJobDataMap())
+            .Build();
+        var initial = new DeletePlexServerJobUpdateDTO(23, ServerName: "Beta").ToJobDataMap();
+        initial[TelemetryProtocol.SessionIdMetadata] = "session-only";
+        initial["QRTZ_RECOVERY_DATA"] = "recovery-only";
+        var betaDetail = JobBuilder.Create<DeletePlexServerJob>().WithIdentity(beta).UsingJobData(initial).Build();
+        var scheduler = new Mock<IScheduler>(MockBehavior.Strict);
+        scheduler.Setup(x => x.GetSchedulerInstanceId(CancellationToken)).ReturnsAsync(LOCAL_NODE);
+        scheduler
+            .Setup(x => x.QueryFireInstances(It.IsAny<FireInstanceQuery>(), CancellationToken))
+            .ReturnsAsync(
+                new PagedResult<FireInstance>(
+                    [CreateFiring(alpha, "alpha", firedAt), CreateFiring(beta, "beta", firedAt.AddMinutes(1))],
+                    false
+                )
+            );
+        scheduler
+            .Setup(x =>
+                x.GetJobDetails(
+                    It.Is<IReadOnlyCollection<JobKey>>(keys => keys.SequenceEqual(new[] { alpha, beta })),
+                    CancellationToken
+                )
+            )
+            .Returns(new ValueTask<List<IJobDetail>>([betaDetail, alphaDetail]))
+            .Verifiable(Times.Once());
+        SetupDependencies(builder =>
+        {
+            builder.RegisterInstance(scheduler.Object).As<IScheduler>();
+            builder.RegisterInstance(snapshots);
+        });
+
+        var result = await TestHandlerExecuteAsync<List<JobStatusUpdate<string>>>(
+            new GetRunningBackgroundJobsCommand()
+        );
+
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        result.Value.ShouldBe([
+            new JobStatusUpdate<string>(
+                JobTypes.DeletePlexServerJob,
+                JobStatus.Started,
+                """{"plexServerId":17,"deletedCount":1250,"totalCount":2048,"serverName":"Alpha","category":"Episodes"}""",
+                "alpha",
+                firedAt.UtcDateTime
+            ),
+            new JobStatusUpdate<string>(
+                JobTypes.DeletePlexServerJob,
+                JobStatus.Started,
+                """{"plexServerId":23,"deletedCount":0,"totalCount":0,"serverName":"Beta","category":"None"}""",
+                "beta",
+                firedAt.AddMinutes(1).UtcDateTime
+            ),
+        ]);
+        result.Value.ShouldAllBe(update => update.JobStartTime.Kind == DateTimeKind.Utc);
+        scheduler.Verify();
     }
 
     [Test]

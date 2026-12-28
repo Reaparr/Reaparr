@@ -13,7 +13,7 @@ public class GetAllBackgroundJobsEndpointUnitTests
     {
         var executor = Mock.Mock<ICommandExecutor>();
         executor
-            .Setup(x => x.Send(It.IsAny<GetRunningBackgroundJobsCommand>(), It.IsAny<CancellationToken>()))
+            .Setup(x => x.Send(new GetRunningBackgroundJobsCommand(), CancellationToken))
             .ReturnsAsync(Result.Ok(updates.ToList()))
             .Verifiable(Times.Once());
     }
@@ -22,7 +22,7 @@ public class GetAllBackgroundJobsEndpointUnitTests
     {
         var scheduler = Mock.Mock<IScheduler>();
         scheduler.SetupGet(x => x.SchedulerName).Returns("Reaparr Scheduler");
-        scheduler.Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>())).ReturnsAsync("test-scheduler");
+        scheduler.Setup(x => x.GetSchedulerInstanceId(CancellationToken)).ReturnsAsync("test-scheduler");
     }
 
     [Test]
@@ -57,18 +57,96 @@ public class GetAllBackgroundJobsEndpointUnitTests
     {
         // Arrange
         SetupCommandExecutor([]);
-        SetupScheduler();
 
         // Act
         var endpointResult = await TestEndpointHandleAsync(new GetAllBackgroundJobsEndpointRequest());
         var resultDTO = endpointResult.Response;
 
         // Assert
+        endpointResult.StatusCode.ShouldBe(StatusCodes.Status200OK);
         resultDTO.ShouldNotBeNull();
         resultDTO.IsSuccess.ShouldBeTrue();
-        var responseValue = resultDTO.Value;
-        responseValue.ShouldNotBeNull();
-        responseValue.ShouldBeEmpty();
+        resultDTO.Errors.ShouldBeEmpty();
+        resultDTO.Value.ShouldNotBeNull().ShouldBeEmpty();
+        Mock.Mock<IScheduler>().VerifyNoOtherCalls();
+    }
+
+    [Test]
+    public async Task ShouldReturnFileTaskKeysWithoutQueryingQuartz_WhenMockDataIsRequested()
+    {
+        var result = await TestEndpointHandleAsync(new GetAllBackgroundJobsEndpointRequest(useMockData: true));
+
+        result.StatusCode.ShouldBe(StatusCodes.Status200OK);
+        var response = result.Response.ShouldNotBeNull();
+        response.IsSuccess.ShouldBeTrue();
+        response.Errors.ShouldBeEmpty();
+        var updates = response.Value.ShouldNotBeNull();
+        updates
+            .Select(x => x.JobType)
+            .ShouldBe([
+                JobTypes.DownloadJob,
+                JobTypes.InspectPlexServerJob,
+                JobTypes.MoveDownloadFileJob,
+                JobTypes.CheckAllConnectionsStatusByPlexServerJob,
+            ]);
+        updates.Select(x => x.Id).Distinct().Count().ShouldBe(4);
+        foreach (var update in updates)
+        {
+            Guid.Parse(update.Id).ShouldNotBe(Guid.Empty);
+            update.Status.ShouldBe(JobStatus.Started);
+            update.JobStartTime.Kind.ShouldBe(DateTimeKind.Utc);
+        }
+        AssertFileKey(updates[0], DownloadTaskType.EpisodeData, 1, 1);
+        updates[1].JsonString.ShouldBe("""{"plexServerIds":[1,2,3,4,5]}""");
+        AssertFileKey(updates[2], DownloadTaskType.MovieData, 2, 3);
+        updates[3].JsonString.ShouldBe("{}");
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+        Mock.Mock<IScheduler>().VerifyNoOtherCalls();
+
+        static void AssertFileKey(JobStatusUpdateDTO update, DownloadTaskType type, int serverId, int libraryId)
+        {
+            using var json = JsonDocument.Parse(update.JsonString);
+            json.RootElement.EnumerateObject().Select(x => x.Name).ShouldBe(["downloadTaskKey"]);
+            var key = json.RootElement.GetProperty("downloadTaskKey");
+            key.GetProperty("id").GetGuid().ShouldNotBe(Guid.Empty);
+            key.GetProperty("type").GetString().ShouldBe(type.ToString());
+            key.GetProperty("plexServerId").GetInt32().ShouldBe(serverId);
+            key.GetProperty("plexLibraryId").GetInt32().ShouldBe(libraryId);
+        }
+    }
+
+    [Test]
+    [Arguments(false, StatusCodes.Status503ServiceUnavailable)]
+    [Arguments(true, StatusCodes.Status500InternalServerError)]
+    public async Task ShouldReturnTheCommandErrorWithoutReadingHistory_WhenSnapshotFailsOrIsCancelled(
+        bool cancelled,
+        int expectedStatus
+    )
+    {
+        var failure = cancelled
+            ? ResultExtensions.TaskIsCancelled("running jobs")
+            : Result.Fail(
+                new Error("Scheduler unavailable").WithMetadata(ResultExtensions.StatusCodeName, expectedStatus)
+            );
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x => x.Send(new GetRunningBackgroundJobsCommand(), CancellationToken))
+            .ReturnsAsync(Result.Fail<List<JobStatusUpdate<string>>>(failure.Errors))
+            .Verifiable(Times.Once());
+
+        var result = await TestEndpointHandleAsync(new GetAllBackgroundJobsEndpointRequest());
+
+        result.StatusCode.ShouldBe(expectedStatus);
+        var response = result.Response.ShouldNotBeNull();
+        response.StatusCode.ShouldBe(expectedStatus);
+        response.IsSuccess.ShouldBeFalse();
+        response.Value.ShouldBeNull();
+        response
+            .Errors.Single()
+            .Message.ShouldBe(cancelled ? "The task running jobs was cancelled" : "Scheduler unavailable");
+        executor.Verify();
+        executor.VerifyNoOtherCalls();
+        Mock.Mock<IScheduler>().VerifyNoOtherCalls();
     }
 
     [Test]
@@ -76,7 +154,13 @@ public class GetAllBackgroundJobsEndpointUnitTests
     {
         // Arrange
         await SetupDatabase(69101);
-        var jobUpdate = new JobStatusUpdate<string>(JobTypes.DownloadJob, JobStatus.Started, Guid.NewGuid().ToString());
+        var jobUpdate = new JobStatusUpdate<string>(
+            JobTypes.DeletePlexServerJob,
+            JobStatus.Started,
+            """{"plexServerId":17,"deletedCount":1250,"totalCount":2048,"serverName":"Alpha","category":"Episodes"}""",
+            "delete-17",
+            new DateTime(2026, 11, 18, 11, 31, 19, DateTimeKind.Utc)
+        );
         SetupCommandExecutor([jobUpdate]);
         SetupScheduler();
 
@@ -89,15 +173,12 @@ public class GetAllBackgroundJobsEndpointUnitTests
         resultDTO.IsSuccess.ShouldBeTrue();
         var responseValue = resultDTO.Value;
         responseValue.ShouldNotBeNull();
-        responseValue.Count.ShouldBe(1);
-
-        foreach (var value in responseValue)
-        {
-            value.Id.ShouldBe(jobUpdate.Id);
-            value.JobType.ShouldBe(jobUpdate.JobType);
-            value.Status.ShouldBe(jobUpdate.Status);
-            value.JobStartTime.ShouldBe(jobUpdate.JobStartTime);
-        }
+        var value = responseValue.Single();
+        value.Id.ShouldBe(jobUpdate.Id);
+        value.JobType.ShouldBe(jobUpdate.JobType);
+        value.Status.ShouldBe(jobUpdate.Status);
+        value.JobStartTime.ShouldBe(jobUpdate.JobStartTime);
+        value.JsonString.ShouldBe(jobUpdate.Data);
     }
 
     [Test]
@@ -105,33 +186,38 @@ public class GetAllBackgroundJobsEndpointUnitTests
     {
         // Arrange
         await SetupDatabase(69102);
+        var started = new DateTime(2026, 11, 18, 11, 32, 0, DateTimeKind.Utc);
 
         var downloadJobUpdate = new JobStatusUpdate<string>(
             JobTypes.DownloadJob,
             JobStatus.Started,
-            "{\"downloadTaskKey\":{\"id\":\"00000000-0000-0000-0000-000000000001\",\"type\":\"TvShow\",\"plexServerId\":1,\"plexLibraryId\":1}}",
-            Guid.NewGuid().ToString()
+            """{"downloadTaskKey":{"id":"00000000-0000-0000-0000-000000000001","type":"EpisodeData","plexServerId":1,"plexLibraryId":1}}""",
+            "download-fire",
+            started
         );
 
         var inspectPlexServerJobUpdate = new JobStatusUpdate<string>(
             JobTypes.InspectPlexServerJob,
             JobStatus.Started,
             "{\"plexServerIds\":[1,2,3,4,5]}",
-            Guid.NewGuid().ToString()
+            "inspect-fire",
+            started.AddSeconds(1)
         );
 
         var moveDownloadJobUpdate = new JobStatusUpdate<string>(
             JobTypes.MoveDownloadFileJob,
             JobStatus.Started,
-            "{\"downloadTaskKey\":{\"id\":\"00000000-0000-0000-0000-000000000002\",\"type\":\"TvShow\",\"plexServerId\":1,\"plexLibraryId\":1}}",
-            Guid.NewGuid().ToString()
+            """{"downloadTaskKey":{"id":"00000000-0000-0000-0000-000000000002","type":"MovieData","plexServerId":2,"plexLibraryId":3}}""",
+            "move-fire",
+            started.AddSeconds(2)
         );
 
         var checkAllConnectionsStatusJobUpdate = new JobStatusUpdate<string>(
             JobTypes.CheckAllConnectionsStatusByPlexServerJob,
             JobStatus.Started,
-            "{\"plexServersWithConnectionIds\":{}}",
-            Guid.NewGuid().ToString()
+            "{}",
+            "connections-fire",
+            started.AddSeconds(3)
         );
 
         var list = new List<JobStatusUpdate<string>>
@@ -177,9 +263,44 @@ public class GetAllBackgroundJobsEndpointUnitTests
     public async Task ShouldOmitFinishedFiresButIgnoreOutcomesFromAnEarlierSchedulerInstance()
     {
         await SetupDatabase(69103);
-        var finished = new JobStatusUpdate<string>(JobTypes.CheckForUpdateJob, JobStatus.Started, "{}", "finished");
-        var active = new JobStatusUpdate<string>(JobTypes.CheckForUpdateJob, JobStatus.Started, "{}", "active");
-        SetupCommandExecutor([finished, active]);
+        var started = new DateTime(2026, 11, 18, 12, 0, 0, DateTimeKind.Utc);
+        var finished = new JobStatusUpdate<string>(
+            JobTypes.CheckForUpdateJob,
+            JobStatus.Started,
+            "{}",
+            "finished",
+            started
+        );
+        var active = new JobStatusUpdate<string>(
+            JobTypes.CheckForUpdateJob,
+            JobStatus.Started,
+            "{}",
+            "active",
+            started
+        );
+        var otherScheduler = new JobStatusUpdate<string>(
+            JobTypes.OptimizeDatabaseJob,
+            JobStatus.Started,
+            "{}",
+            "other",
+            started
+        );
+        const string comparison = """{"ownedPlexLibraryId":41,"remotePlexLibraryId":73}""";
+        var previous = new JobStatusUpdate<string>(
+            JobTypes.LibraryComparisonJob,
+            JobStatus.Started,
+            comparison,
+            "comparison-old",
+            started
+        );
+        var current = new JobStatusUpdate<string>(
+            JobTypes.LibraryComparisonJob,
+            JobStatus.Started,
+            comparison,
+            "comparison-new",
+            started.AddMinutes(1)
+        );
+        SetupCommandExecutor([finished, active, previous, otherScheduler, current]);
         SetupScheduler();
         await IDbContext.ExecuteSqlInterpolatedAsync(
             $"""
@@ -187,7 +308,10 @@ public class GetAllBackgroundJobsEndpointUnitTests
                 (SCHED_NAME, ENTRY_ID, INSTANCE_NAME, FIRE_INSTANCE_ID, JOB_NAME, JOB_GROUP, TRIGGER_NAME, TRIGGER_GROUP, FIRED_TIME, RUN_TIME, SUCCEEDED)
             VALUES
                 ('Reaparr Scheduler', 'old', 'previous', {active.Id}, 'job-active', 'CheckForUpdateJob', 'a', 'jobs', 1, 1, 1),
-                ('Reaparr Scheduler', 'new', 'test-scheduler', {finished.Id}, 'job-finished', 'CheckForUpdateJob', 'b', 'jobs', 2, 1, 0)
+                ('Reaparr Scheduler', 'new', 'test-scheduler', {finished.Id}, 'job-finished', 'CheckForUpdateJob', 'b', 'jobs', 2, 1, 0),
+                ('Other Scheduler', 'foreign', 'test-scheduler', {otherScheduler.Id}, 'optimize', 'OptimizeDatabaseJob', 'c', 'jobs', 3, 1, 1),
+                ('Reaparr Scheduler', 'completed', 'test-scheduler', {previous.Id}, 'LibraryComparisonJob_41_73', 'LibraryComparisonJob', 'd', 'jobs', 4, 1, 1),
+                ('Reaparr Scheduler', {active.Id}, 'test-scheduler', NULL, 'job-active', 'CheckForUpdateJob', 'e', 'jobs', 5, 1, 1)
             """,
             CancellationToken
         );
@@ -196,7 +320,14 @@ public class GetAllBackgroundJobsEndpointUnitTests
 
         result.Response.ShouldNotBeNull();
         result.Response.IsSuccess.ShouldBeTrue();
+        result.Response.Errors.ShouldBeEmpty();
         result.Response.Value.ShouldNotBeNull();
-        result.Response.Value.Select(x => x.Id).ShouldBe([active.Id]);
+        result.Response.Value.Select(x => x.Id).ShouldBe([active.Id, otherScheduler.Id, current.Id]);
+        var comparisonUpdate = result.Response.Value[2];
+        comparisonUpdate.JobType.ShouldBe(JobTypes.LibraryComparisonJob);
+        comparisonUpdate.Status.ShouldBe(JobStatus.Started);
+        comparisonUpdate.JobStartTime.ShouldBe(current.JobStartTime);
+        comparisonUpdate.JobStartTime.Kind.ShouldBe(DateTimeKind.Utc);
+        comparisonUpdate.JsonString.ShouldBe(comparison);
     }
 }
