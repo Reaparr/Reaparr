@@ -18,7 +18,6 @@ export default defineNuxtConfig({
 		'@nuxt/test-utils/module',
 		'@pinia/nuxt',
 		'@nuxt/eslint',
-		'@posthog/nuxt',
 	],
 	ssr: false,
 	components: {
@@ -63,6 +62,11 @@ export default defineNuxtConfig({
 			apiPort: process.env.API_PORT || '5000',
 			platform: process.env.PLATFORM || 'UNKNOWN',
 			version: process.env.VERSION || '9.9.9',
+			posthog: {
+				publicKey: process.env.NUXT_PUBLIC_RP_KEY || '',
+				host: posthogBrowserApiHost,
+				uiHost: posthogUiHost,
+			},
 		},
 	},
 	dir: {
@@ -198,36 +202,6 @@ export default defineNuxtConfig({
 	pinia: {
 		// https://pinia.vuejs.org/ssr/nuxt.html#Auto-imports
 		storesDirs: ['./src/store/**'],
-	},
-	posthogConfig: {
-		publicKey: process.env.NUXT_PUBLIC_RP_KEY || '', // Embedded public ingestion key; empty keeps this build unconfigured.
-		// Use the Reaparr proxy for PostHog module requests.
-		host: posthogBrowserApiHost,
-		clientConfig: { // Initial defaults; 2.posthog.client.ts activates collection once the existing account UUID arrives.
-			capture_pageview: false, // The router plugin owns pageviews; prevent opt-in from emitting an SDK startup pageview.
-			ui_host: posthogUiHost, // Use the PostHog UI domain for links, not its ingestion/proxy address.
-			capture_exceptions: false, // Native browser errors start after UUID bootstrap, independently of authentication.
-			capture_performance: { web_vitals: true }, // Native document-lifetime observers must start at init; opt-out gates sends.
-			mask_all_text: true, // Omit DOM text from autocapture metadata; ordinary replay text remains visible.
-			mask_all_element_attributes: true, // Omit DOM attribute values from autocapture; replay uses separate privacy hooks.
-			advanced_disable_feature_flags: true, // Feature flags are outside scope; native replay configuration is still needed.
-			disable_surveys: true, // Surveys are outside scope.
-			disable_surveys_automatic_display: true, // Do not automatically display survey UI.
-			disable_product_tours: true, // Product tours are outside scope; telemetry must not introduce onboarding UI.
-			disable_web_experiments: true, // Experiments are outside scope; telemetry must not alter application behavior.
-			disable_conversations: true, // PostHog conversation/chat UI is outside scope.
-			opt_out_capturing_by_default: true, // Start opted out; plugin opts in when the UUID arrives, not when the user logs in.
-			person_profiles: 'identified_only', // Create profiles for the existing account UUID, not SDK-generated anonymous IDs.
-			tracing_headers: [], // Plugin enables native correlation headers for the backend hostname only after bootstrap.
-			disable_capture_url_hashes: false, // Preserve diagnostic fragments; the replay hooks redact credential values.
-			ip: true, // Allow native GeoIP enrichment using the trusted proxy source address.
-			save_referrer: false,
-			save_campaign_params: false,
-		},
-		serverConfig: {
-			disabled: true, // .NET owns backend telemetry; do not run a second SDK in Nuxt/Nitro.
-			enableExceptionAutocapture: false, // Backend errors belong to .NET, not duplicate Nitro exception capture.
-		},
 	},
 	primevue: {
 		importTheme: { from: '@/assets/scss/primevue/reaparr-theme.ts' },

@@ -1,4 +1,5 @@
-import { beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+import { flushPromises } from '@vue/test-utils';
 import { ref } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import { createMemoryHistory, createRouter, type Router } from 'vue-router';
@@ -6,10 +7,10 @@ import type { CaptureResult, CapturedNetworkRequest, PostHogConfig } from 'posth
 import { mockNuxtImport } from '@nuxt/test-utils/runtime';
 
 import type { BrowserTelemetryBootstrapDTO } from '@dto';
-import { useAuthenticationStore, useGlobalStore } from '@store';
-import { baseSetup, baseVars, getAxiosMock } from '@services-test-base';
-import { generateFailedResultDTO, generateResultDTO } from '@mock';
-import { TelemetryPaths } from '@api-urls';
+import { useAuthenticationStore, useGlobalStore, useSettingsStore } from '@store';
+import { baseSetup, baseVars, getAxiosMock, subscribeSpyTo } from '@services-test-base';
+import { generateFailedResultDTO, generateResultDTO, generateSettingsModel } from '@mock';
+import { SettingsPaths, TelemetryPaths } from '@api-urls';
 import posthogPlugin, {
 	maskReplayAttribute,
 	maskReplayNetworkRequest,
@@ -20,7 +21,8 @@ import type { ITelemetry } from '@composables/telemetry/ITelemetry';
 
 const posthogMock = vi.hoisted(() => {
 	const client = {
-		__loaded: true,
+		__loaded: false,
+		init: vi.fn<(key: string, config: Partial<PostHogConfig>) => void>(),
 		get_distinct_id: vi.fn<() => string>(),
 		identify: vi.fn<(id: string, properties?: Record<string, unknown>) => void>(),
 		setPersonProperties: vi.fn(),
@@ -37,9 +39,11 @@ const posthogMock = vi.hoisted(() => {
 		startSessionRecording: vi.fn(),
 		stopSessionRecording: vi.fn(),
 	};
-	return { client, provide: vi.fn<(name: string, telemetry: ITelemetry) => void>() };
+	const config = { publicKey: 'phc_test', host: '/e', uiHost: 'https://ui.example.test' };
+	return { client, config, provide: vi.fn<(name: string, telemetry: ITelemetry) => void>() };
 });
-mockNuxtImport('usePostHog', () => () => posthogMock.client);
+vi.mock('posthog-js', () => ({ default: posthogMock.client }));
+mockNuxtImport('useRuntimeConfig', () => () => ({ public: { posthog: posthogMock.config } }));
 
 type PluginHook = (error: Error, ...args: unknown[]) => void;
 
@@ -73,7 +77,7 @@ const privacyRouter = createRouter({
 
 function runPlugin(router: Router, hooks: Map<string, PluginHook>): void {
 	const app: PluginApp = {
-		$router: router,
+		$router: { ...router, afterEach: (callback) => router.afterEach(callback) ?? vi.fn() },
 		provide: posthogMock.provide,
 		hook(name, callback) {
 			hooks.set(name, callback);
@@ -88,7 +92,7 @@ function runPlugin(router: Router, hooks: Map<string, PluginHook>): void {
 }
 
 describe('PostHog browser plugin', () => {
-	let { appConfig, mock } = baseVars();
+	let { appConfig, config, mock } = baseVars();
 
 	beforeAll(() => {
 		({ appConfig } = baseSetup());
@@ -98,8 +102,17 @@ describe('PostHog browser plugin', () => {
 		mock = getAxiosMock();
 		setActivePinia(createPinia());
 		vi.clearAllMocks();
-		posthogMock.client.__loaded = true;
+		posthogMock.config.publicKey = bootstrap.projectToken;
+		posthogMock.client.__loaded = false;
+		posthogMock.client.init.mockImplementation(() => {
+			posthogMock.client.__loaded = true;
+		});
 		posthogMock.client.get_distinct_id.mockReturnValue(bootstrap.distinctId);
+	});
+
+	afterEach(() => {
+		useSettingsStore().$reset();
+		mock.restore();
 	});
 
 	test.each(['$pageview', '$pageleave', 'navigation'])('Should use registered routes and retain GeoIP and correlation for %s', (event) => {
@@ -499,6 +512,8 @@ describe('PostHog browser plugin', () => {
 
 		// Act
 		runPlugin(router, hooks);
+		posthogMock.provide.mock.calls[0]![1].generalSettingsChanged();
+		expect(posthogMock.client.init).not.toHaveBeenCalled();
 		expect(posthogMock.client.identify).not.toHaveBeenCalled();
 		expect(posthogMock.client.capture).not.toHaveBeenCalled();
 		await vi.waitFor(() => expect(posthogMock.client.identify).toHaveBeenCalledExactlyOnceWith(bootstrap.distinctId, {
@@ -519,7 +534,12 @@ describe('PostHog browser plugin', () => {
 
 		// Assert
 		expect(mock.history.get.filter((request) => request.url === TelemetryPaths.getBrowserTelemetryBootstrapEndpoint())).toHaveLength(1);
-		expect(posthogMock.client.opt_out_capturing).toHaveBeenCalledTimes(1);
+		expect(posthogMock.client.init).toHaveBeenCalledExactlyOnceWith(bootstrap.projectToken, expect.objectContaining({
+			api_host: '/e', capture_performance: { web_vitals: true }, ip: true,
+			mask_all_text: true, mask_all_element_attributes: true,
+			session_recording: expect.objectContaining({ recordBody: false, recordHeaders: false }),
+		}));
+		expect(posthogMock.client.opt_out_capturing).not.toHaveBeenCalled();
 		expect(posthogMock.client.opt_in_capturing).toHaveBeenCalledExactlyOnceWith({ captureEventName: false });
 		expect(posthogMock.client.opt_in_capturing.mock.invocationCallOrder[0]!)
 			.toBeLessThan(posthogMock.client.identify.mock.invocationCallOrder[0]!);
@@ -561,10 +581,7 @@ describe('PostHog browser plugin', () => {
 			capture_heatmaps: true,
 		}));
 		expect(posthogMock.client.register).toHaveBeenCalledWith(expect.objectContaining({ $geoip_disable: false }));
-		expect(posthogMock.client.set_config).toHaveBeenCalledWith(expect.objectContaining({ session_recording: expect.objectContaining({ recordBody: false, recordHeaders: false }) }));
-		const recording = posthogMock.client.set_config.mock.calls
-			.map(([config]) => config.session_recording)
-			.find((config) => config?.canvasCapture);
+		const recording = posthogMock.client.init.mock.calls[0]![1].session_recording;
 		const background = document.createElement('canvas');
 		background.classList.add('vanta-canvas');
 		const privateCanvas = document.createElement('canvas');
@@ -635,11 +652,14 @@ describe('PostHog browser plugin', () => {
 		['/e/s/', '/e/s/'],
 		['/e/static/recorder.js', '/e/static/recorder.js'],
 		['/e/i/v0/e/other', '/e/i/v0/e/other'],
-	])('Should map only event capture paths (%s)', (path, expectedPath) => {
+	])('Should map only event capture paths (%s)', async (path, expectedPath) => {
 		// Arrange
 		const url = new URL(path + '?retry_count=1&compression=gzip', 'https://reaparr.example.test');
+		useGlobalStore().config = appConfig;
+		mock.onGet(TelemetryPaths.getBrowserTelemetryBootstrapEndpoint()).reply(200, generateResultDTO(bootstrap));
 		runPlugin({ afterEach: vi.fn() } as unknown as Router, new Map());
-		const rewrite = posthogMock.client.set_config.mock.calls[0]![0].rewriteRequestPath!;
+		await flushPromises();
+		const rewrite = posthogMock.client.init.mock.calls[0]![1].rewriteRequestPath!;
 
 		// Act
 		const rewrittenUrl = rewrite(url);
@@ -648,9 +668,9 @@ describe('PostHog browser plugin', () => {
 		expect(rewrittenUrl.href).toBe(`https://reaparr.example.test${expectedPath}?retry_count=1&compression=gzip`);
 	});
 
-	test('Should leave an unconfigured module client inactive without requesting bootstrap', () => {
+	test('Should skip bootstrap and SDK initialization without a build key', () => {
 		// Arrange
-		posthogMock.client.__loaded = false;
+		posthogMock.config.publicKey = '';
 		useGlobalStore().config = appConfig;
 		const hooks = new Map<string, PluginHook>();
 
@@ -661,28 +681,141 @@ describe('PostHog browser plugin', () => {
 
 		// Assert
 		expect(mock.history.get.filter((request) => request.url === TelemetryPaths.getBrowserTelemetryBootstrapEndpoint())).toHaveLength(0);
+		expect(posthogMock.client.init).not.toHaveBeenCalled();
 		expect(posthogMock.client.capture).not.toHaveBeenCalled();
 		expect(posthogMock.client.opt_in_capturing).not.toHaveBeenCalled();
 		expect(posthogMock.client.set_config).not.toHaveBeenCalled();
 	});
 
-	test('Should keep the application nonbreaking when public bootstrap fails', async () => {
-		// Arrange
+	test.each([200, 503])('Should never initialize or capture on null or failed bootstrap (%i)', async (status) => {
 		useGlobalStore().config = appConfig;
 		mock.onGet(TelemetryPaths.getBrowserTelemetryBootstrapEndpoint())
-			.reply(503, generateFailedResultDTO({ statusCode: 503 }));
+			.reply(status, status === 200 ? generateResultDTO(null) : generateFailedResultDTO({ statusCode: status }));
+		const hooks = new Map<string, PluginHook>();
+		runPlugin(privacyRouter, hooks);
+		await flushPromises();
+		posthogMock.provide.mock.calls[0]![1].generalSettingsChanged();
+		hooks.get('vue:error')?.(new Error('not reported'));
 
-		// Act
-		runPlugin({ currentRoute: ref({ path: '/login' }), afterEach: vi.fn() } as unknown as Router, new Map());
-		await vi.waitFor(() => expect(mock.history.get.filter((request) => request.url === TelemetryPaths.getBrowserTelemetryBootstrapEndpoint())).toHaveLength(1));
-
-		// Assert
-		expect(posthogMock.client.opt_out_capturing).toHaveBeenCalledOnce();
+		expect(mock.history.get.filter((request) => request.url === TelemetryPaths.getBrowserTelemetryBootstrapEndpoint())).toHaveLength(1);
+		expect(posthogMock.client.init).not.toHaveBeenCalled();
+		expect(posthogMock.client.opt_out_capturing).not.toHaveBeenCalled();
 		expect(posthogMock.client.identify).not.toHaveBeenCalled();
 		expect(posthogMock.client.opt_in_capturing).not.toHaveBeenCalled();
 		expect(posthogMock.client.startSessionRecording).not.toHaveBeenCalled();
 		expect(posthogMock.client.startExceptionAutocapture).not.toHaveBeenCalled();
 		expect(posthogMock.client.capture).not.toHaveBeenCalled();
 		expect(posthogMock.client.captureException).not.toHaveBeenCalled();
+	});
+
+	test('Should admit only new events after a disabled startup when telemetry is enabled in settings', async () => {
+		// Arrange
+		useGlobalStore().config = appConfig;
+		const path = TelemetryPaths.getBrowserTelemetryBootstrapEndpoint();
+		mock.onGet(path).replyOnce(200, generateResultDTO(null)).onGet(path).reply(200, generateResultDTO(bootstrap));
+		const settings = generateSettingsModel({ config });
+		settings.generalSettings.shareUsageAndErrorReports = false;
+		settings.generalSettings.telemetryDisabledByEnvironment = false;
+		mock.onGet(SettingsPaths.getUserSettingsEndpoint()).reply(200, generateResultDTO(settings));
+		mock.onPut(SettingsPaths.updateUserSettingsEndpoint()).reply(200, generateResultDTO({
+			...settings,
+			generalSettings: { ...settings.generalSettings, shareUsageAndErrorReports: true },
+		}));
+		runPlugin(privacyRouter, new Map());
+		await flushPromises();
+		const telemetry = posthogMock.provide.mock.calls[0]![1];
+		telemetry.generalSettingsChanged();
+		expect(posthogMock.client.init).not.toHaveBeenCalled();
+
+		vi.useFakeTimers();
+		try {
+			const settingsStore = useSettingsStore();
+			await subscribeSpyTo(settingsStore.refreshSettings()).onComplete();
+
+			// Act
+			settingsStore.generalSettings.shareUsageAndErrorReports = true;
+			expect(posthogMock.client.init).not.toHaveBeenCalled();
+			await vi.advanceTimersByTimeAsync(600);
+
+			// Assert
+			expect(posthogMock.client.init).toHaveBeenCalledOnce();
+			expect(posthogMock.client.capture.mock.calls).toEqual([['$pageview']]);
+			telemetry.generalSettingsChanged();
+			expect(posthogMock.client.capture).toHaveBeenCalledTimes(2);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test('Should avoid duplicate activation on settings load and stop capture when disabled in settings', async () => {
+		// Arrange
+		useGlobalStore().config = appConfig;
+		mock.onGet(TelemetryPaths.getBrowserTelemetryBootstrapEndpoint()).reply(200, generateResultDTO(bootstrap));
+		const settings = generateSettingsModel({ config });
+		settings.generalSettings.shareUsageAndErrorReports = true;
+		settings.generalSettings.telemetryDisabledByEnvironment = false;
+		mock.onGet(SettingsPaths.getUserSettingsEndpoint()).reply(200, generateResultDTO(settings));
+		mock.onPut(SettingsPaths.updateUserSettingsEndpoint()).reply(200, generateResultDTO({
+			...settings,
+			generalSettings: { ...settings.generalSettings, shareUsageAndErrorReports: false },
+		}));
+		runPlugin(privacyRouter, new Map());
+		await flushPromises();
+
+		vi.useFakeTimers();
+		try {
+			const settingsStore = useSettingsStore();
+			await subscribeSpyTo(settingsStore.refreshSettings()).onComplete();
+			expect(posthogMock.client.startSessionRecording).toHaveBeenCalledOnce();
+			expect(posthogMock.client.stopSessionRecording).not.toHaveBeenCalled();
+
+			// Act
+			settingsStore.generalSettings.shareUsageAndErrorReports = false;
+			await vi.advanceTimersByTimeAsync(600);
+			posthogMock.provide.mock.calls[0]![1].generalSettingsChanged();
+
+			// Assert
+			expect(posthogMock.client.init).toHaveBeenCalledOnce();
+			expect(posthogMock.client.stopSessionRecording).toHaveBeenCalledOnce();
+			expect(posthogMock.client.opt_out_capturing).toHaveBeenCalledOnce();
+			expect(posthogMock.client.stopExceptionAutocapture).toHaveBeenCalledOnce();
+			expect(posthogMock.client.set_config).toHaveBeenLastCalledWith({
+				autocapture: false,
+				capture_pageleave: false,
+				capture_exceptions: false,
+				capture_performance: false,
+				disable_session_recording: true,
+				rageclick: false,
+				capture_dead_clicks: false,
+				capture_heatmaps: false,
+				tracing_headers: [],
+			});
+			expect(posthogMock.client.capture).toHaveBeenCalledTimes(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test('Should cancel an in-flight bootstrap when settings disable telemetry', async () => {
+		// Arrange
+		useGlobalStore().config = appConfig;
+		const pendingBootstrap = Promise.withResolvers<[number, unknown]>();
+		mock.onGet(TelemetryPaths.getBrowserTelemetryBootstrapEndpoint()).reply(() => pendingBootstrap.promise);
+		const settings = generateSettingsModel({ config });
+		settings.generalSettings.shareUsageAndErrorReports = false;
+		settings.generalSettings.telemetryDisabledByEnvironment = false;
+		mock.onGet(SettingsPaths.getUserSettingsEndpoint()).reply(200, generateResultDTO(settings));
+
+		runPlugin(privacyRouter, new Map());
+
+		// Act
+		const refresh = subscribeSpyTo(useSettingsStore().refreshSettings());
+		await refresh.onComplete();
+		pendingBootstrap.resolve([200, generateResultDTO(bootstrap)]);
+		await flushPromises();
+
+		// Assert
+		expect(posthogMock.client.init).not.toHaveBeenCalled();
+		expect(posthogMock.client.capture).not.toHaveBeenCalled();
 	});
 });

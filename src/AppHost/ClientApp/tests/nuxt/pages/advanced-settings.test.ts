@@ -1,8 +1,10 @@
 import { beforeAll, describe, expect, test } from 'vitest';
 import { mountSuspended } from '@nuxt/test-utils/runtime';
+import { createI18n } from 'vue-i18n';
 import { baseSetup } from '@services-test-base';
 import AdvancedSettings from '@/pages/settings/advanced.vue';
 import AnalyticsSection from '@components/Views/Settings/AnalyticsSection.vue';
+import messages from '@/lang/en-US.json';
 import { useSettingsStore } from '@store';
 import { createPinia } from 'pinia';
 
@@ -42,7 +44,8 @@ describe('Advanced settings page', () => {
 		const pinia = createPinia();
 		const settings = useSettingsStore(pinia);
 		settings.generalSettings.telemetryDisabledByEnvironment = forcedOff;
-		const wrapper = await mountSuspended(AnalyticsSection, { global: { plugins: [pinia] } });
+		const i18n = createI18n({ legacy: false, locale: 'en-US', messages: { 'en-US': messages } });
+		const wrapper = await mountSuspended(AnalyticsSection, { global: { plugins: [pinia, i18n] } });
 		const toggle = wrapper.get('[data-cy="share-usage-and-error-reports"]');
 
 		expect(toggle.attributes('aria-checked')).toBe(String(!forcedOff));
