@@ -557,6 +557,7 @@
             "edit-dialog-title": "Planning de téléchargement de {serverName}",
             "reaparr-time-toggle": "Utiliser l’heure de Reaparr : {reaparrTimeZone} plutôt que celle du serveur : {serverTimeZone}",
             "fallback-warning": "Fuseau du serveur indisponible. En attendant sa détection, le planning utilise l’heure de Reaparr : {timezone}.",
+            "masked-clock": "Heure du serveur (masquée)",
             "fallback-warning-masked": "La localisation du serveur est masquée. Si la détection échoue, le planning utilise l’heure de Reaparr : {timezone}."
         },
         "server-download-status": {

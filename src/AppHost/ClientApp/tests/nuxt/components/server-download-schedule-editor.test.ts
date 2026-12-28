@@ -363,6 +363,21 @@ describe('ServerDownloadScheduleEditor', () => {
 		expect(getControl('[data-cy="server-download-schedule-enabled"]').getAttribute('aria-checked')).toBe('true');
 	});
 
+	test.each([true, false])('Should show Reaparr time only for a confirmed masked fallback (%s)', async (usesFallbackTimeZone) => {
+		const server = generatePlexServers({ config: { seed: 77912, plexServerCount: 1 } })[0]!;
+		server.downloadScheduleStatus = {
+			isCustom: true, isAllowed: true, usesFallbackTimeZone,
+			timeZone: usesFallbackTimeZone ? 'UTC' : 'Asia/Tokyo', nextChangeAt: null,
+		};
+		store.debugSettings.maskServerNames = true;
+		await mountEditor(server, { enabled: true, useReaparrTime: false, days: {} });
+		await openEditor();
+
+		expect(bodyControl('.schedule-timezone').textContent?.trim()).toBe(usesFallbackTimeZone ? 'UTC (UTC+00:00)' : 'Server time (masked)');
+		expect(bodyControl('[data-cy="server-download-schedule-dialog"]').textContent).not.toContain('Asia/Tokyo');
+		expect(mock.history.get).toEqual([]);
+	});
+
 	test('Should avoid location detection while masked or using Reaparr time and warn on fallback', async () => {
 		// Arrange
 		const server = generatePlexServers({ config: { seed: 77909, plexServerCount: 1 } })[0]!;
@@ -390,7 +405,7 @@ describe('ServerDownloadScheduleEditor', () => {
 		});
 		await waitFor(() => expect(bodyControl('[data-cy="server-download-schedule-dialog-fallback"]').textContent).toMatch(/masked/i));
 		expect(bodyControl('#server-schedule-editor-title').textContent).not.toContain('Test server');
-		expect(bodyControl('.schedule-timezone').textContent?.trim()).toBe('UTC (UTC+00:00)');
+		expect(bodyControl('.schedule-timezone').textContent?.trim()).toBe('Server time (masked)');
 		expect(mock.history.get).toEqual([]);
 		expect(getControl('[data-cy="server-download-schedule-warning"]').getAttribute('aria-label')).toMatch(/masked/i);
 		expect(onSaved).toHaveBeenCalledTimes(1);
