@@ -95,12 +95,17 @@ public class LogConfig : SlimLogConfig
 
         if (_appBuildInfo.HasValidTelemetry)
         {
-            config.WriteTo.Logger(telemetry =>
-                telemetry
-                    .Filter.ByExcluding(Serilog.Filters.Matching.WithProperty("DownloadProgress", true))
-                    .Filter.ByExcluding(PostHogLogEnricher.HasAccountFreeText)
-                    .Enrich.With(PostHogLogEnricher.Instance)
-                    .WriteTo.OpenTelemetry(
+            // Apply exclusions before masking can hide account text in a structured property.
+            var isProgress = Serilog.Filters.Matching.WithProperty("DownloadProgress", true);
+            config.WriteTo.Conditional(
+                entry => !isProgress(entry) && !PostHogLogEnricher.HasAccountFreeText(entry),
+                sink => sink.Logger(telemetry =>
+                {
+                    telemetry.Enrich.With(PostHogLogEnricher.Instance);
+                    if (!_appRuntimeInfo.IsUnmasked)
+                        telemetry.Enrich.WithSensitiveDataMasking(PostHogLogEnricher.ConfigureMasking);
+
+                    telemetry.WriteTo.OpenTelemetry(
                         options =>
                         {
                             options.Endpoint = null;
@@ -126,7 +131,8 @@ public class LogConfig : SlimLogConfig
                             };
                         },
                         ignoreEnvironment: true
-                    )
+                    );
+                })
             );
         }
 
@@ -155,6 +161,84 @@ public class LogConfig : SlimLogConfig
         public static readonly PostHogLogEnricher Instance = new();
 
         private PostHogLogEnricher() { }
+
+        internal static void ConfigureMasking(SensitiveDataEnricherOptions options)
+        {
+            // The parent logger already applies the email and URL operators. Match exact keys here
+            // so caller metadata such as LogFileName and LogMethodName remains searchable.
+            options.MaskingOperators.Clear();
+            string[] properties =
+            [
+                "Title",
+                "FullTitle",
+                "MediaTitle",
+                "MovieTitle",
+                "TvShowTitle",
+                "SeasonTitle",
+                "EpisodeTitle",
+                "DownloadTaskTitle",
+                "DownloadTaskFullTitle",
+                "NextDownloadTaskFullTitle",
+                "FileName",
+                "MediaFileName",
+                "DownloadTaskFileName",
+                "TorrentFileName",
+                "ConfigFileName",
+                "Path",
+                "FilePath",
+                "SourcePath",
+                "DestinationPath",
+                "TargetPath",
+                "PlainPath",
+                "ReapTempPath",
+                "DownloadFilePath",
+                "DirectoryPath",
+                "Directory",
+                "DownloadDirectory",
+                "DestinationDirectory",
+                "DirectoryEntries",
+                "MetaDataPath",
+                "DatabasePath",
+                "DatabaseFilePath",
+                "DbBackUpPath",
+                "BinaryPath",
+                "Arguments",
+                "WorkingDirectory",
+                "ConfigDirectory",
+                "Location",
+                "OperationPath",
+                "RequestPath",
+                "EndpointPath",
+                "JsonExcerpt",
+                "Query",
+                "Search",
+                "SearchTerm",
+                "SearchQuery",
+                "Filter",
+                "Having",
+                "Name",
+                "PlexLibraryTitle",
+                "PlexLibraryName",
+                "LibraryName",
+                "PlexServerName",
+                "ServerName",
+                "ServerAlias",
+                "Alias",
+                "IntegrationName",
+                "Url",
+                "Uri",
+                "BaseUrl",
+                "IntegrationUrl",
+                "RadarrBaseUrl",
+                "SonarrBaseUrl",
+                "ReaparrBaseUrl",
+                "HeaderValue",
+                "UserAgent",
+            ];
+
+            foreach (var property in properties)
+                options.MaskProperties.Add(MaskProperty.WithDefaults(property));
+        }
 
         // Structured values follow IsUnmasked. Pre-rendered messages and exceptions have no property to mask.
         internal static bool HasAccountFreeText(LogEvent entry)

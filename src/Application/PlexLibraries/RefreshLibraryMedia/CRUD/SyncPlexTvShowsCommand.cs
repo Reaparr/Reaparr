@@ -112,7 +112,14 @@ public class SyncPlexTvShowsCommandHandler : ICommandHandler<SyncPlexTvShowsComm
         if (reconcileResult.IsCancelledOrFailed)
             return reconcileResult.LogIfFailed();
 
-        stopWatch.StopAndLog($"Finished media syncing plexLibrary: {plexLibraryName} with id: {plexLibraryId}");
+        stopWatch.Stop();
+        _log.Here()
+            .Debug(
+                "Finished media syncing plexLibrary: {PlexLibraryName} with id: {PlexLibraryId} - Execution Time: took {ElapsedTime}",
+                plexLibraryName,
+                plexLibraryId,
+                stopWatch.Elapsed.ToFormattedString()
+            );
 
         _log.Here().Debug("Bulk insert report: {@BulkInsertRapport}", bulkInsertRapport);
 

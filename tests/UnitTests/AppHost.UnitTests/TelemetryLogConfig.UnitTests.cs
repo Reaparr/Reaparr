@@ -431,7 +431,20 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
                 operationLogger.Warning("Plex account {PlexAccountDisplayName}", "private-plex-name");
                 operationLogger.Warning(
                     "Request {@Request}",
-                    new { ActiveAccountId = 826491, Email = "private-plex-email" }
+                    new
+                    {
+                        ActiveAccountId = 826491,
+                        Email = "private-plex-email",
+                        Search = "private-search",
+                        PlexServerName = "private-server",
+                        ServerAlias = "private-alias",
+                        PlexLibraryName = "private-library",
+                        PlexLibraryId = 472916,
+                        Integrations = new[]
+                        {
+                            new { Name = "private-integration", Url = "https://example.test/private-hook", IntegrationType = "Radarr" },
+                        },
+                    }
                 );
                 operationLogger.Warning("Plex account private-inline-name");
                 operationLogger.Warning(new IOException("Plex account private-error-name"), "Account lookup failed");
@@ -586,6 +599,14 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
                         attributes.Contains("private-plex-name", StringComparison.Ordinal).ShouldBe(unmasked);
                         attributes.Contains("private-plex-email", StringComparison.Ordinal).ShouldBe(unmasked);
                         attributes.Contains("826491", StringComparison.Ordinal).ShouldBe(unmasked);
+                        attributes.Contains("private-search", StringComparison.Ordinal).ShouldBe(unmasked);
+                        attributes.Contains("private-server", StringComparison.Ordinal).ShouldBe(unmasked);
+                        attributes.Contains("private-alias", StringComparison.Ordinal).ShouldBe(unmasked);
+                        attributes.Contains("private-library", StringComparison.Ordinal).ShouldBe(unmasked);
+                        attributes.Contains("private-integration", StringComparison.Ordinal).ShouldBe(unmasked);
+                        attributes.Contains("private-hook", StringComparison.Ordinal).ShouldBe(unmasked);
+                        attributes.ShouldContain("472916");
+                        attributes.ShouldContain("Radarr");
                         attributes.ShouldNotContain("private-inline-name");
                         attributes.ShouldNotContain("Account lookup failed");
                         attributes.ShouldNotContain("private-reason-name");
@@ -617,6 +638,12 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
                 localLog.Contains("private-plex-name", StringComparison.Ordinal).ShouldBe(unmasked);
                 localLog.Contains("private-plex-email", StringComparison.Ordinal).ShouldBe(unmasked);
                 localLog.Contains("826491", StringComparison.Ordinal).ShouldBe(unmasked);
+                localLog.ShouldContain("private-search");
+                localLog.ShouldContain("private-server");
+                localLog.ShouldContain("private-alias");
+                localLog.ShouldContain("private-library");
+                localLog.ShouldContain("private-integration");
+                localLog.ShouldContain("private-hook");
                 localEvents[0].Message.ShouldBe("Startup before identity");
                 localEvents[1].Message.Contains(LOG_SECRET, StringComparison.Ordinal).ShouldBe(unmasked);
             }
