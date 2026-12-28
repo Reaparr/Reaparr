@@ -215,7 +215,7 @@ public class UpdateUserSettingsEndpointUnitTests
     {
         // Arrange
         var settings = new UserSettings();
-        settings.ServerSettings.SetDownloadSpeedLimit("retained", 200);
+        settings.ServerSettings.SetServerName("retained", "Original server");
         var before = UserSettingsSerializer.Serialize(settings);
         var requested = new UserSettings();
         requested.LanguageSettings.Language = "nl-NL";
@@ -724,12 +724,13 @@ public class UpdateUserSettingsEndpointUnitTests
             ["Monday"] = new() { ["00:00"] = 600 },
         };
         Result? allocationResult = null;
+        var updateLimits = limits.UpdateScheduledLimitsAsync;
         var scheduler = new Mock<IScheduler>(MockBehavior.Strict);
         scheduler
             .Setup(x => x.TriggerJob(UpdateScheduledDownloadLimitsJob.GetJobKey(), null, CancellationToken.None))
             .Returns(async () =>
             {
-                allocationResult = await limits.UpdateScheduledLimitsAsync(localTime, CancellationToken.None);
+                allocationResult = await updateLimits(localTime, CancellationToken.None);
             })
             .Verifiable(Times.Once());
 
