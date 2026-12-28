@@ -37,6 +37,7 @@ public class DownloadTaskUpdateDispatcherMovieUnitTests : BaseUnitTest<DownloadT
     [Arguments(DownloadStatus.Downloading, DownloadStatus.MovePaused)]
     [Arguments(DownloadStatus.Queued, DownloadStatus.AutoMovePaused)]
     [Arguments(DownloadStatus.Stopped, DownloadStatus.MovePaused)]
+    [Arguments(DownloadStatus.Stopped, DownloadStatus.AutoPaused)]
     [Arguments(DownloadStatus.Paused, DownloadStatus.MovePaused)]
     [Arguments(DownloadStatus.Paused, DownloadStatus.AutoPaused)]
     [Arguments(DownloadStatus.MovePaused, DownloadStatus.AutoMovePaused)]
@@ -105,7 +106,7 @@ public class DownloadTaskUpdateDispatcherMovieUnitTests : BaseUnitTest<DownloadT
         };
 
         // Act
-        var rollback = await dispatcher.RestoreQueuedTaskAsync(key, previous);
+        var rollback = await dispatcher.RestoreQueuedTaskAsync(key, previous, queuedRevision);
         var late = await dispatcher.PersistProgressAsync(key, completion, cancellationToken: CancellationToken);
 
         // Assert

@@ -152,6 +152,7 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
     /// <inheritdoc />
     public async Task OnTasksDeletedAsync(
         IReadOnlyCollection<DownloadTaskKey> keys,
+        IReadOnlyCollection<DownloadTaskKey> survivingParents,
         CancellationToken cancellationToken = default
     )
     {
@@ -167,7 +168,7 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
                 retirement.LogError();
             }
 
-            await PublishDeletionPatchesAsync(keys, cancellationToken);
+            await PublishDeletionPatchesAsync(keys, survivingParents, cancellationToken);
         });
         outcome.LogIfFailed();
     }
@@ -175,15 +176,27 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
     public long GetLifecycleRevision(Guid nodeId) => _lifecycleRevisionByNodeId.GetValueOrDefault(nodeId);
 
     public Task<(bool Committed, Result Outcome)> QueuePausedPartAsync(DownloadTaskKey key, long revision) =>
-        ApplyStatusAsync(key, DownloadStatus.Queued, null, CancellationToken.None, pausedPartRevision: revision);
+        ApplyStatusAsync(
+            key,
+            DownloadStatus.Queued,
+            null,
+            CancellationToken.None,
+            expectedRevision: revision,
+            expectedStatus: DownloadStatus.Paused
+        );
 
-    public async Task<Result> RestoreQueuedTaskAsync(DownloadTaskKey key, DownloadStatus previousStatus)
+    public async Task<Result> RestoreQueuedTaskAsync(
+        DownloadTaskKey key,
+        DownloadStatus previousStatus,
+        long? queuedRevision
+    )
     {
         var (_, outcome) = await ApplyStatusAsync(
             key,
             previousStatus,
             null,
             CancellationToken.None,
+            expectedRevision: queuedRevision,
             expectedStatus: DownloadStatus.Queued
         );
         return outcome;
@@ -208,7 +221,7 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
         Result? errorResult,
         CancellationToken cancellationToken,
         MovedDownloadFile? output = null,
-        long? pausedPartRevision = null,
+        long? expectedRevision = null,
         DownloadStatus? expectedStatus = null
     )
     {
@@ -223,7 +236,7 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
                     Interlocked.Exchange(ref _retirementPending, 1);
                     retirement.LogError();
                 }
-                await PublishDeletionPatchesAsync([key], cancellationToken);
+                await PublishDeletionPatchesAsync([key], [], cancellationToken);
                 return Result.Ok();
             }
 
@@ -239,6 +252,13 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
                     return Result.Ok();
                 }
 
+                if (newStatus is DownloadStatus.MoveFinished or DownloadStatus.MoveError)
+                {
+                    if (currentStatus is DownloadStatus.Stopped or DownloadStatus.Deleted or DownloadStatus.Completed)
+                        return Result.Ok();
+                    expectedStatus = currentStatus;
+                }
+
                 var pausing =
                     newStatus
                     is DownloadStatus.Paused
@@ -247,10 +267,10 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
                         or DownloadStatus.AutoMovePaused;
                 if (pausing && currentStatus is DownloadStatus.MoveFinished or DownloadStatus.Completed)
                     return Result.Ok();
-                // Shutdown may have selected this file before a user pause committed.
+                // An automatic interruption may have selected this file before a user pause or stop committed.
                 if (
                     newStatus is DownloadStatus.AutoPaused or DownloadStatus.AutoMovePaused
-                    && currentStatus is DownloadStatus.Paused or DownloadStatus.MovePaused
+                    && currentStatus is DownloadStatus.Paused or DownloadStatus.MovePaused or DownloadStatus.Stopped
                 )
                     return Result.Ok();
                 if (pausing)
@@ -262,12 +282,11 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
 
                 expectedStatus ??=
                     output is not null ? DownloadStatus.MoveFinished
-                    : pausedPartRevision is not null ? DownloadStatus.Paused
                     : pausing ? currentStatus
                     : null;
                 if (expectedStatus is not null && currentStatus != expectedStatus)
                     return Result.Ok();
-                if (pausedPartRevision is { } revision && GetLifecycleRevision(key.Id) != revision)
+                if (expectedRevision is { } revision && GetLifecycleRevision(key.Id) != revision)
                     return Result.Ok();
 
                 var hasStatusChanged = currentStatus != newStatus;
@@ -357,11 +376,9 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
                     var refresh = await _calendar.UpdateScheduledLimitsAsync(cancellationToken: CancellationToken.None);
                     refresh.LogIfFailed();
                 }
-                var changedParentStatuses = await dbContext.DetermineDownloadStatus(
-                    key,
-                    committed ? CancellationToken.None : cancellationToken
-                );
-                var rootKey = await dbContext.GetRootDownloadTaskKeyAsync(key, cancellationToken: cancellationToken);
+                var publicationToken = committed ? CancellationToken.None : cancellationToken;
+                var changedParentStatuses = await dbContext.DetermineDownloadStatus(key, publicationToken);
+                var rootKey = await dbContext.GetRootDownloadTaskKeyAsync(key, cancellationToken: publicationToken);
                 if (rootKey is null)
                     return Result.Ok();
 
@@ -392,7 +409,7 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
                     }
                     await _statusChannel.Writer.WriteAsync(
                         new ImmediatePatchRequest(ProgressScopeKey.From(rootKey), changedNodeIds),
-                        cancellationToken
+                        publicationToken
                     );
                 }
 
@@ -832,6 +849,7 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
 
     private async Task PublishDeletionPatchesAsync(
         IReadOnlyCollection<DownloadTaskKey> keys,
+        IReadOnlyCollection<DownloadTaskKey> survivingParents,
         CancellationToken cancellationToken
     )
     {
@@ -843,6 +861,7 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
         if (deletedIdsByServer.Length == 0)
             return;
 
+        using var db = survivingParents.Count == 0 ? null : await _dbContextFactory.CreateAsync();
         // Deletion shares the publication gate with upserts to preserve delivery order.
         await _publicationGate.WaitAsync(cancellationToken);
         try
@@ -851,9 +870,33 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
             {
                 var sequence = _sequenceByServer.AddOrUpdate(serverId, 1, (_, current) => current + 1);
                 // Each server's deletion is already committed and has no later progress tick to retry it.
-                var send = await Result.Try(() =>
-                    _downloadHubService.SendDownloadPatchAsync(serverId, sequence, [], deletedIds, cancellationToken)
-                );
+                var send = await Result.Try(async Task () =>
+                {
+                    List<DownloadPatchDTO> upserts = [];
+                    if (db is not null)
+                    {
+                        var changes = new Dictionary<ProgressScopeKey, HashSet<Guid>>();
+                        foreach (var parent in survivingParents.Where(x => x.PlexServerId == serverId))
+                        {
+                            var scope = await ResolveScopeAsync(db, parent, cancellationToken);
+                            if (scope is null)
+                                continue;
+                            if (!changes.TryGetValue(scope, out var ids))
+                                changes.Add(scope, ids = []);
+                            ids.Add(parent.Id);
+                        }
+                        var patches = await BuildUpsertsAsync(db, changes, cancellationToken);
+                        if (patches.TryGetValue(serverId, out var rows))
+                            upserts = rows;
+                    }
+                    await _downloadHubService.SendDownloadPatchAsync(
+                        serverId,
+                        sequence,
+                        upserts,
+                        deletedIds,
+                        cancellationToken
+                    );
+                });
                 send.LogIfFailed();
                 if (cancellationToken.IsCancellationRequested)
                     return;
@@ -892,6 +935,50 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
         CancellationToken cancellationToken
     ) => SendPatchesAsync(dbContext, new() { [scope] = [.. changedNodeIds] }, cancellationToken);
 
+    private static async Task<Dictionary<int, List<DownloadPatchDTO>>> BuildUpsertsAsync(
+        IReaparrDbContext dbContext,
+        Dictionary<ProgressScopeKey, HashSet<Guid>> changedNodeIdsByScope,
+        CancellationToken cancellationToken
+    )
+    {
+        var roots = await GetDownloadProgressRootTasksAsync(
+            dbContext,
+            changedNodeIdsByScope.Keys.Select(scope => scope.RootKey).ToArray(),
+            cancellationToken
+        );
+        var upsertsByServer = new Dictionary<int, List<DownloadPatchDTO>>();
+        foreach (var root in roots)
+        {
+            var changedNodeIds = changedNodeIdsByScope[ProgressScopeKey.From(root.ToKey())];
+            var allNodes = Flatten([root]).ToDictionary(node => node.Id);
+            var patchNodeIds = ResolvePatchNodeIds(changedNodeIds, allNodes);
+            if (patchNodeIds.Count == 0)
+                continue;
+
+            if (!upsertsByServer.TryGetValue(root.PlexServerId, out var upserts))
+                upsertsByServer.Add(root.PlexServerId, upserts = []);
+
+            foreach (var id in patchNodeIds)
+            {
+                var node = allNodes[id];
+                upserts.Add(
+                    new DownloadPatchDTO
+                    {
+                        Id = node.Id,
+                        ParentId = node.ParentId,
+                        Status = node.DownloadStatus,
+                        Percentage = node.Percentage,
+                        DataReceived = node.DataReceived,
+                        DataTotal = node.DataTotal,
+                        DownloadSpeed = node.Speed,
+                        TimeRemaining = node.TimeRemaining,
+                    }
+                );
+            }
+        }
+        return upsertsByServer;
+    }
+
     private async Task<Result> SendPatchesAsync(
         IReaparrDbContext dbContext,
         Dictionary<ProgressScopeKey, HashSet<Guid>> changedNodeIdsByScope,
@@ -911,41 +998,7 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
                 foreach (var serverId in changedNodeIdsByScope.Keys.Select(scope => scope.PlexServerId).Distinct())
                     _sequenceByServer.AddOrUpdate(serverId, 1, (_, current) => current + 1);
 
-                var roots = await GetDownloadProgressRootTasksAsync(
-                    dbContext,
-                    changedNodeIdsByScope.Keys.Select(scope => scope.RootKey).ToArray(),
-                    cancellationToken
-                );
-                var upsertsByServer = new Dictionary<int, List<DownloadPatchDTO>>();
-                foreach (var root in roots)
-                {
-                    var changedNodeIds = changedNodeIdsByScope[ProgressScopeKey.From(root.ToKey())];
-                    var allNodes = Flatten([root]).ToDictionary(node => node.Id);
-                    var patchNodeIds = ResolvePatchNodeIds(changedNodeIds, allNodes);
-                    if (patchNodeIds.Count == 0)
-                        continue;
-
-                    if (!upsertsByServer.TryGetValue(root.PlexServerId, out var upserts))
-                        upsertsByServer.Add(root.PlexServerId, upserts = []);
-
-                    foreach (var id in patchNodeIds)
-                    {
-                        var node = allNodes[id];
-                        upserts.Add(
-                            new DownloadPatchDTO
-                            {
-                                Id = node.Id,
-                                ParentId = node.ParentId,
-                                Status = node.DownloadStatus,
-                                Percentage = node.Percentage,
-                                DataReceived = node.DataReceived,
-                                DataTotal = node.DataTotal,
-                                DownloadSpeed = node.Speed,
-                                TimeRemaining = node.TimeRemaining,
-                            }
-                        );
-                    }
-                }
+                var upsertsByServer = await BuildUpsertsAsync(dbContext, changedNodeIdsByScope, cancellationToken);
 
                 foreach (var (serverId, upserts) in upsertsByServer)
                 {

@@ -44,9 +44,13 @@ public class RecoverInterruptedDownloadsCommandHandler : ICommandHandler<Recover
             DownloadStatus.MoveFinished,
             DownloadStatus.Restarting,
         ];
+        // A crash can leave a committed automatic pause with live rates. Do not replay the transition.
+        await ClearPausedRatesAsync(dbContext.DownloadTaskMovieFile);
+        await ClearPausedRatesAsync(dbContext.DownloadTaskTvShowEpisodeFile);
+        await ClearPausedRatesAsync(dbContext.DownloadTaskPhotoImageFiles.IgnoreQueryFilters(["IsEnabled"]));
+        await ClearPausedRatesAsync(dbContext.DownloadTaskMusicTrackFiles);
+        await ClearPausedRatesAsync(dbContext.DownloadTaskOtherVideoFiles);
         var fileTasks = await dbContext.GetDownloadTaskFilesByStatusAsync(interrupted, cancellationToken);
-        if (fileTasks.Count == 0)
-            return Result.Ok();
 
         var attempted = new List<DownloadTaskKey>(fileTasks.Count);
         foreach (var zombie in fileTasks)
@@ -92,6 +96,23 @@ public class RecoverInterruptedDownloadsCommandHandler : ICommandHandler<Recover
         if (stillInterrupted.Count > 0)
             return Result.Fail($"Failed to recover {stillInterrupted.Count} interrupted download task(s)").LogError();
 
+        // A crash can commit the final file status before its ancestors are updated.
+        var parents = await Interrupted(dbContext.DownloadTaskTvShowEpisode, DownloadTaskType.Episode)
+            .Concat(Interrupted(dbContext.DownloadTaskTvShowSeason, DownloadTaskType.Season))
+            .Concat(Interrupted(dbContext.DownloadTaskTvShow, DownloadTaskType.TvShow))
+            .Concat(Interrupted(dbContext.DownloadTaskMusicTracks, DownloadTaskType.MusicTrack))
+            .Concat(Interrupted(dbContext.DownloadTaskMusicAlbums, DownloadTaskType.MusicAlbum))
+            .Concat(Interrupted(dbContext.DownloadTaskMusicArtists, DownloadTaskType.MusicArtist))
+            .Concat(Interrupted(dbContext.DownloadTaskPhotoFolders, DownloadTaskType.PhotoFolder))
+            .Concat(Interrupted(dbContext.DownloadTaskMovie, DownloadTaskType.Movie))
+            .Concat(Interrupted(dbContext.DownloadTaskOtherVideos, DownloadTaskType.OtherVideo))
+            .ToListAsync(cancellationToken);
+        foreach (var parent in parents)
+            await dbContext.DetermineDownloadStatus(parent, cancellationToken);
+
+        if (attempted.Count == 0)
+            return Result.Ok();
+
         _log.Here()
             .Information(
                 "Recovered {Count} interrupted active download or move task(s) from a previous run",
@@ -99,5 +120,33 @@ public class RecoverInterruptedDownloadsCommandHandler : ICommandHandler<Recover
             );
 
         return Result.Ok();
+
+        Task<int> ClearPausedRatesAsync<T>(IQueryable<T> files)
+            where T : DownloadTaskFileBase =>
+            files
+                .Where(x =>
+                    x.DownloadStatus == DownloadStatus.AutoPaused || x.DownloadStatus == DownloadStatus.AutoMovePaused
+                )
+                .Where(x => x.DownloadSpeed != 0 || x.FileTransferSpeed != 0 || x.TimeRemaining != 0)
+                .ExecuteUpdateAsync(
+                    setters =>
+                        setters
+                            .SetProperty(x => x.DownloadSpeed, 0L)
+                            .SetProperty(x => x.FileTransferSpeed, 0L)
+                            .SetProperty(x => x.TimeRemaining, 0),
+                    cancellationToken
+                );
+
+        IQueryable<DownloadTaskKey> Interrupted<T>(IQueryable<T> tasks, DownloadTaskType type)
+            where T : DownloadTaskParentBase =>
+            tasks
+                .Where(x => interrupted.Contains(x.DownloadStatus))
+                .Select(x => new DownloadTaskKey
+                {
+                    Id = x.Id,
+                    PlexServerId = x.PlexServerId,
+                    PlexLibraryId = x.PlexLibraryId,
+                    Type = type,
+                });
     }
 }

@@ -6,7 +6,9 @@ public class PauseDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
     private const int MOCK_DOWNLOAD_RECEIVED_BYTES = MOCK_DOWNLOAD_TOTAL_BYTES / 2;
 
     [Test]
-    public async Task ShouldPauseADownloadTask_WhenDownloadTaskIsInProgressAndIsPaused()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldPauseADownloadTask_WhenDownloadTaskIsInProgressAndIsPaused(bool pauseServer)
     {
         // Arrange
         var seed = new Seed(21345);
@@ -86,12 +88,17 @@ public class PauseDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
             delayMs: 100
         );
 
-        // Pause the download
-        var pauseTestResult = await client.PUTAsync<
-            PauseDownloadTaskEndpoint,
-            PauseDownloadTaskEndpointRequest,
-            BaseResultDTO
-        >(new PauseDownloadTaskEndpointRequest { DownloadTaskGuid = childDownloadTask.Id });
+        var serverId = childDownloadTask.PlexServerId;
+        var expectedStatus = pauseServer ? DownloadStatus.AutoPaused : DownloadStatus.Paused;
+        var pauseTestResult = pauseServer
+            ? await client.PUTAsync<
+                PausePlexServerDownloadsEndpoint,
+                PausePlexServerDownloadsEndpointRequest,
+                BaseResultDTO
+            >(new PausePlexServerDownloadsEndpointRequest(serverId))
+            : await client.PUTAsync<PauseDownloadTaskEndpoint, PauseDownloadTaskEndpointRequest, BaseResultDTO>(
+                new PauseDownloadTaskEndpointRequest { DownloadTaskGuid = childDownloadTask.Id }
+            );
         pauseTestResult.Response.IsSuccessStatusCode.ShouldBeTrue(
             await pauseTestResult.Response.Content.ReadAsStringAsync(CancellationToken)
         );
@@ -106,7 +113,7 @@ public class PauseDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
                 var task = await dbContext
                     .DownloadTaskMovieFile.AsNoTracking()
                     .FirstOrDefaultAsync(x => x.Id == childDownloadTask.Id, cancellationToken);
-                return task is { DownloadStatus: DownloadStatus.Paused, DownloadSpeed: 0, TimeRemaining: 0 };
+                return task is { DownloadSpeed: 0, TimeRemaining: 0 } && task.DownloadStatus == expectedStatus;
             },
             CancellationToken,
             maxRetries: 100,
@@ -119,7 +126,11 @@ public class PauseDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
             .DownloadTaskMovieFile.AsNoTracking()
             .FirstOrDefaultAsync(x => x.Id == childDownloadTask.Id, CancellationToken);
         downloadTaskDb.ShouldNotBeNull();
-        downloadTaskDb.DownloadStatus.ShouldBe(DownloadStatus.Paused);
+        downloadTaskDb.DownloadStatus.ShouldBe(expectedStatus);
+        (await assertionDbContext.IsDownloadsPausedByUser(serverId)).ShouldBe(pauseServer);
+        (
+            await assertionDbContext.DownloadTaskMovie.AsNoTracking().SingleAsync(CancellationToken)
+        ).DownloadStatus.ShouldBe(expectedStatus);
         downloadTaskDb.DataReceived.ShouldBe(MOCK_DOWNLOAD_RECEIVED_BYTES);
         downloadTaskDb.DataTotal.ShouldBe(MOCK_DOWNLOAD_TOTAL_BYTES);
         downloadTaskDb.Percentage.ShouldBe(50m);
@@ -136,6 +147,50 @@ public class PauseDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         var fileSystem = container.Resolve<IFileSystem>();
         fileSystem.File.Exists(downloadTaskDb.DownloadFilePath).ShouldBeTrue();
         (await fileSystem.File.ReadAllBytesAsync(downloadTaskDb.DownloadFilePath, CancellationToken)).ShouldBe(
+            expectedPartialFileBytes
+        );
+
+        if (!pauseServer)
+            return;
+
+        var resume = await client.PUTAsync<
+            ResumePlexServerDownloadsEndpoint,
+            ResumePlexServerDownloadsEndpointRequest,
+            BaseResultDTO
+        >(new ResumePlexServerDownloadsEndpointRequest(serverId));
+        resume.Response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        resume.Result.IsSuccess.ShouldBeTrue();
+        resume.Result.Errors.ShouldBeEmpty();
+        await WaitForDatabaseConditionAsync(
+            async token =>
+            {
+                using var db = await container.Resolve<IReaparrDbContextFactory>().CreateAsync();
+                return await db.DownloadTaskMovieFile.AnyAsync(
+                    x =>
+                        x.Id == childDownloadTask.Id
+                        && x.DownloadStatus == DownloadStatus.Downloading
+                        && x.DownloadSpeed > 0,
+                    token
+                );
+            },
+            CancellationToken,
+            maxRetries: 100,
+            delayMs: 100
+        );
+        (await assertionDbContext.IsDownloadsPausedByUser(serverId)).ShouldBeFalse();
+        var pausedAgain = await client.PUTAsync<
+            PauseDownloadTaskEndpoint,
+            PauseDownloadTaskEndpointRequest,
+            BaseResultDTO
+        >(new PauseDownloadTaskEndpointRequest { DownloadTaskGuid = childDownloadTask.Id });
+        pausedAgain.Response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        pausedAgain.Result.IsSuccess.ShouldBeTrue();
+        pausedAgain.Result.Errors.ShouldBeEmpty();
+        var saved = await assertionDbContext.DownloadTaskMovieFile.AsNoTracking().SingleAsync(CancellationToken);
+        (saved.Id, saved.DownloadStatus, saved.DataReceived).ShouldBe(
+            (childDownloadTask.Id, DownloadStatus.Paused, (long)MOCK_DOWNLOAD_RECEIVED_BYTES)
+        );
+        (await fileSystem.File.ReadAllBytesAsync(saved.DownloadFilePath, CancellationToken)).ShouldBe(
             expectedPartialFileBytes
         );
     }

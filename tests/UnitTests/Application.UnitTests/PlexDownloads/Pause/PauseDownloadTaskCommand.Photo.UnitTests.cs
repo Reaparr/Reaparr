@@ -204,6 +204,81 @@ public class PauseDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<PauseD
     }
 
     [Test]
+    [Arguments(DownloadStatus.DownloadFinished)]
+    [Arguments(DownloadStatus.AutoMovePaused)]
+    public async Task ShouldPauseBothWaitingQueuesBeforeInterruptingActivePhoto(DownloadStatus waitingStatus)
+    {
+        await SetupDatabase(88019, config =>
+        {
+            config.PlexPhotoLibraryCount = 1;
+            config.PhotoFolderDownloadTasksCount = 1;
+            config.PhotoImageDownloadTasksCount = 3;
+        });
+        var db = IDbContext;
+        var folder = await db.DownloadTaskPhotoFolders.SingleAsync(CancellationToken);
+        var photos = await db
+            .DownloadTaskPhotoImageFiles.AsTracking()
+            .OrderBy(x => x.Id)
+            .ToArrayAsync(CancellationToken);
+        photos[0].DownloadStatus = DownloadStatus.Downloading;
+        photos[1].DownloadStatus = waitingStatus;
+        photos[1].FileDataTransferred = photos[1].CurrentFileTransferBytesOffset = 123;
+        photos[2].DownloadStatus = DownloadStatus.Queued;
+        await db.SaveChangesAsync(CancellationToken);
+        var active = photos[0].ToKey();
+        var waiting = photos[1].ToKey();
+        var queued = photos[2].ToKey();
+        var calendar = new Mock<IServerDownloadCalendar>(MockBehavior.Strict);
+        calendar
+            .Setup(x => x.UpdateScheduledLimitsAsync(null, CancellationToken.None))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        SetupDependencies(b =>
+        {
+            b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>();
+            b.RegisterInstance(calendar.Object).As<IServerDownloadCalendar>();
+        });
+        var downloads = Mock.Mock<IDownloadTaskScheduler>();
+        downloads.Setup(x => x.IsDownloading(active, CancellationToken)).ReturnsAsync(true);
+        downloads.Setup(x => x.IsDownloading(queued, CancellationToken)).ReturnsAsync(false);
+        downloads
+            .Setup(x => x.StopDownloadTaskJob(active, CancellationToken, true, true))
+            .Returns(async () =>
+            {
+                (await db.GetDownloadStatusAsync(waiting)).ShouldBe(DownloadStatus.MovePaused);
+                (await db.GetDownloadStatusAsync(queued)).ShouldBe(DownloadStatus.Paused);
+                return Result.Ok();
+            })
+            .Verifiable(Times.Once());
+        var moves = Mock.Mock<IMoveDownloadFileScheduler>();
+        moves
+            .Setup(x => x.IsDownloadFileMoving(waiting, CancellationToken))
+            .ReturnsAsync(false)
+            .Verifiable(Times.Once());
+        Mock.Mock<IMoveDownloadFileQueue>()
+            .Setup(x => x.CheckMoveDownloadFileJobQueue(CancellationToken.None))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+
+        var result = await TestHandlerExecuteAsync(new PauseDownloadTaskCommand(folder.Id));
+
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        (await db.GetDownloadStatusAsync(active)).ShouldBe(DownloadStatus.Paused);
+        var saved = await db
+            .DownloadTaskPhotoImageFiles.AsNoTracking()
+            .SingleAsync(x => x.Id == waiting.Id, CancellationToken);
+        (saved.DownloadStatus, saved.FileDataTransferred, saved.CurrentFileTransferBytesOffset).ShouldBe(
+            (DownloadStatus.MovePaused, 123L, 123L)
+        );
+        calendar.Verify();
+        downloads.Verify();
+        moves.Verify();
+        moves.VerifyNoOtherCalls();
+        Mock.Mock<IMoveDownloadFileQueue>().Verify();
+    }
+
+    [Test]
     [Arguments(DownloadStatus.Completed)]
     [Arguments(DownloadStatus.DownloadFinished)]
     public async Task ShouldFollowLaterPhotoIntoTransfer_WhenItFinishesDuringFolderPause(DownloadStatus next)

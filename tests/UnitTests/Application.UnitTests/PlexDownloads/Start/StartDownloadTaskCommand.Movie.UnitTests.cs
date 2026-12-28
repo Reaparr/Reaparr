@@ -193,6 +193,41 @@ public class StartDownloadTaskCommandMovieUnitTests : BaseUnitTest<StartDownload
     }
 
     [Test]
+    public async Task ShouldAuthorizeOnlyTheCapturedRevision_WhenResumingFirstManualMovePause()
+    {
+        await SetupDatabase(11237, config => config.MovieDownloadTasksCount = 1);
+        var db = IDbContext;
+        var file = await db.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        var key = file.ToKey();
+        (await db.SetDownloadStatus(key, DownloadStatus.MovePaused)).ShouldBe(1);
+        var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+        dispatcher.SetupSequence(x => x.GetLifecycleRevision(key.Id)).Returns(0L).Returns(1L);
+        var moves = Mock.Mock<IMoveDownloadFileScheduler>();
+        moves.Setup(x => x.StartMoveDownloadFileJob(key, CancellationToken, 0L)).ReturnsAsync(Result.Ok());
+        Mock.PublishEvent(It.IsAny<CheckDownloadQueueEvent>).Returns(Task.CompletedTask);
+
+        var result = await Sut.ExecuteAsync(new StartDownloadTaskCommand(file.ParentId), CancellationToken);
+
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        (await db.GetDownloadStatusAsync(key)).ShouldBe(DownloadStatus.MovePaused);
+        dispatcher.Verify(x => x.GetLifecycleRevision(key.Id), Times.Once());
+        dispatcher.VerifyNoOtherCalls();
+        moves.Verify(x => x.StartMoveDownloadFileJob(key, CancellationToken, 0L), Times.Once());
+        moves.VerifyNoOtherCalls();
+        Mock.Mock<IDownloadTaskScheduler>().VerifyNoOtherCalls();
+        Mock.Mock<IEventPublisher>()
+            .Verify(
+                x =>
+                    x.PublishAsync(
+                        It.Is<CheckDownloadQueueEvent>(e => e.PlexServerIds.SequenceEqual(new[] { key.PlexServerId })),
+                        CancellationToken
+                    ),
+                Times.Once()
+            );
+    }
+
+    [Test]
     public async Task ShouldKeepMovePausedStatus_WhenStartMoveDownloadFileJobFails()
     {
         // Arrange
@@ -448,7 +483,7 @@ public class StartDownloadTaskCommandMovieUnitTests : BaseUnitTest<StartDownload
             .Verifiable(Times.Once());
         var restoreError = new Error("Could not restore paused file");
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x => x.RestoreQueuedTaskAsync(fileTask.ToKey(), DownloadStatus.Paused))
+            .Setup(x => x.RestoreQueuedTaskAsync(fileTask.ToKey(), DownloadStatus.Paused, null))
             .ReturnsAsync(Result.Fail(restoreError))
             .Verifiable(Times.Once());
         Mock.Mock<IDownloadTaskScheduler>()
