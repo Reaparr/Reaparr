@@ -173,11 +173,17 @@ public class CheckAllConnectionsStatusByPlexServerEndpointUnitTests
     }
 
     [Test]
-    public async Task ShouldReturnFailure_WhenConnectionProbeFails()
+    [Arguments(false, StatusCodes.Status500InternalServerError)]
+    [Arguments(true, StatusCodes.Status409Conflict)]
+    public async Task ShouldReturnFailure_WhenConnectionProbeFails(bool disabled, int expectedStatus)
     {
         // Arrange
         const int serverId = 9;
-        var result = Result.Fail<List<PlexServerStatus>>("Probe failed");
+        var result = disabled
+            ? ResultExtensions
+                .ServerIsDisabled("Offline server", serverId, nameof(CheckAllConnectionsStatusByPlexServerCommand))
+                .ToResult<List<PlexServerStatus>>()
+            : Result.Fail<List<PlexServerStatus>>("Probe failed");
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(new CheckAllConnectionsStatusByPlexServerCommand(serverId), CancellationToken))
             .ReturnsAsync(result)
@@ -189,7 +195,7 @@ public class CheckAllConnectionsStatusByPlexServerEndpointUnitTests
 
         // Assert
         endpointResult.IsValid.ShouldBeTrue();
-        endpointResult.StatusCode.ShouldBe(StatusCodes.Status500InternalServerError);
+        endpointResult.StatusCode.ShouldBe(expectedStatus);
         endpointResult.Endpoint.HttpContext.Response.Body.Position = 0;
         var response = (
             await JsonSerializer.DeserializeAsync<BaseResultDTO>(
@@ -199,8 +205,14 @@ public class CheckAllConnectionsStatusByPlexServerEndpointUnitTests
             )
         ).ShouldNotBeNull();
         response.IsSuccess.ShouldBeFalse();
-        response.Errors.ShouldHaveSingleItem().Message.ShouldBe(result.Errors.Single().Message);
+        response.StatusCode.ShouldBe(expectedStatus);
+        response.Successes.ShouldBeEmpty();
+        var error = response.Errors.Single();
+        error.Message.ShouldBe(result.Errors.Single().Message);
+        if (disabled)
+            error.Metadata[ResultExtensions.StatusCodeName].ToString().ShouldBe("409");
         Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
         Mock.Mock<ITelemetry>().Verify();
         Mock.Mock<ITelemetry>().VerifyNoOtherCalls();
     }

@@ -47,6 +47,69 @@ public class CheckConnectionStatusByIdCommandUnitTests : BaseCommandUnitTest<Che
     }
 
     [Test]
+    public async Task ShouldPreserveProbeFailureWithoutChangingExistingStatus_WhenProbeReturnsNotFound()
+    {
+        await SetupDatabase(57236, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexServerConnectionPerServerCount = 1;
+        });
+        using var db = IDbContext;
+        var connection = await db.PlexServerConnections.SingleAsync(CancellationToken);
+        var before = await db.PlexServerStatuses.SingleAsync(CancellationToken);
+        var missing = ResultExtensions
+            .EntityNotFound(nameof(PlexServerConnection), connection.Id)
+            .ToResult<PlexServerStatus>();
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x =>
+                x.Send(
+                    It.Is<GetServerStatusCommand>(command =>
+                        command.PlexServerConnectionId == connection.Id && command.Timeout == 7
+                    ),
+                    CancellationToken
+                )
+            )
+            .ReturnsAsync(missing)
+            .Verifiable(Times.Once());
+
+        var result = await TestHandlerExecuteAsync<PlexServerStatus>(
+            new CheckConnectionStatusByIdCommand(connection.Id, 7)
+        );
+
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        result.Has404NotFoundError().ShouldBeTrue();
+        result.Errors.Single().ShouldBeSameAs(missing.Errors.Single());
+        result.ValueOrDefault.ShouldBeNull();
+        using var verify = IDbContext;
+        var saved = await verify.PlexServerStatuses.SingleAsync(CancellationToken);
+        (
+            saved.Id,
+            saved.PlexServerId,
+            saved.PlexServerConnectionId,
+            saved.IsSuccessful,
+            saved.StatusCode,
+            saved.StatusMessage,
+            saved.LastChecked
+        ).ShouldBe(
+            (
+                before.Id,
+                connection.PlexServerId,
+                connection.Id,
+                before.IsSuccessful,
+                before.StatusCode,
+                before.StatusMessage,
+                before.LastChecked
+            )
+        );
+        executor.Verify();
+        executor.VerifyNoOtherCalls();
+        Mock.Mock<IProgressHubService>().VerifyNoOtherCalls();
+        Mock.Mock<ITelemetry>().VerifyNoOtherCalls();
+    }
+
+    [Test]
     public async Task ShouldReturnProbeWithoutChangingExistingStatus_WhenConnectionAlreadyHasStatus()
     {
         // Arrange
@@ -68,7 +131,7 @@ public class CheckConnectionStatusByIdCommandUnitTests : BaseCommandUnitTest<Che
                         IsSuccessful = false,
                         StatusCode = 503,
                         StatusMessage = "The Plex server could not be reached.",
-                        LastChecked = DateTime.UtcNow.AddMinutes(1),
+                        LastChecked = existingStatus.LastChecked.AddMinutes(1),
                         PlexServerId = plexServerConnection.PlexServerId,
                         PlexServerConnectionId = plexServerConnection.Id,
                     }

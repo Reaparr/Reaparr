@@ -190,32 +190,94 @@ public class CheckAllConnectionsStatusByPlexServerJobUnitTests : BaseUnitTest<Ch
     }
 
     [Test]
-    public async Task ShouldCaptureNestedTerminalException_WhenScheduledConnectionCheckFails()
+    public async Task ShouldRetainFailureDiagnosticsAndActiveServerPayload_WhenAnotherCheckIsCancelled()
     {
         // Arrange
         await SetupDatabase(135045, config =>
         {
-            config.PlexServerCount = 1;
+            config.PlexServerCount = 5;
+            config.PlexServerConnectionPerServerCount = 2;
         });
-
-        Mock.Mock<IProgressHubService>()
+        using var db = IDbContext;
+        var servers = await db
+            .PlexServers.Include(x => x.PlexServerConnections)
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        (
+            await db
+                .PlexServers.Where(x => x.Id == servers[3].Id)
+                .ExecuteUpdateAsync(set => set.SetProperty(x => x.IsEnabled, false), CancellationToken)
+        ).ShouldBe(1);
+        (
+            await db
+                .PlexServers.Where(x => x.Id == servers[4].Id)
+                .ExecuteUpdateAsync(
+                    set => set.SetProperty(x => x.DeletionState, PlexServerDeletionState.Pending),
+                    CancellationToken
+                )
+        ).ShouldBe(1);
+        var expected = servers
+            .Take(3)
+            .ToDictionary(x => x.Id, x => x.PlexServerConnections.Select(c => c.Id).Order().ToArray());
+        JobStatusUpdate<CheckAllConnectionStatusUpdateDTO>? started = null;
+        var progress = Mock.Mock<IProgressHubService>();
+        progress
             .Setup(x => x.SendJobStatusUpdateAsync(It.IsAny<JobStatusUpdate<CheckAllConnectionStatusUpdateDTO>>()))
-            .Returns(Task.CompletedTask);
-        var exception = new InvalidOperationException("connection transport failed");
-        Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.IsAny<CheckAllConnectionsStatusByPlexServerCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Fail<List<PlexServerStatus>>(new ExceptionalError(exception)));
-        Mock.Mock<ITelemetry>()
-            .Setup(x => x.CaptureErrors(It.IsAny<ResultBase>(), TelemetryActivity.ScheduledConnectionCheck))
+            .Callback<JobStatusUpdate<CheckAllConnectionStatusUpdateDTO>>(update => started = update)
+            .Returns(Task.CompletedTask)
             .Verifiable(Times.Once());
-        var context = SetupJobContext();
+        var exception = new InvalidOperationException("connection transport failed");
+        var failure = Result.Fail<List<PlexServerStatus>>(new Error("Check failed").CausedBy(exception));
+        var cancelled = ResultExtensions.TaskIsCancelled("Check cancelled").ToResult<List<PlexServerStatus>>();
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x => x.Send(new CheckAllConnectionsStatusByPlexServerCommand(servers[0].Id), CancellationToken))
+            .ReturnsAsync(failure)
+            .Verifiable(Times.Once());
+        executor
+            .Setup(x => x.Send(new CheckAllConnectionsStatusByPlexServerCommand(servers[1].Id), CancellationToken))
+            .ReturnsAsync(cancelled)
+            .Verifiable(Times.Once());
+        executor
+            .Setup(x => x.Send(new CheckAllConnectionsStatusByPlexServerCommand(servers[2].Id), CancellationToken))
+            .ReturnsAsync(Result.Ok(new List<PlexServerStatus>()))
+            .Verifiable(Times.Once());
+        var captured = new List<ResultBase>();
+        var telemetry = Mock.Mock<ITelemetry>();
+        telemetry
+            .Setup(x => x.CaptureErrors(It.IsAny<ResultBase>(), TelemetryActivity.ScheduledConnectionCheck))
+            .Callback<ResultBase, TelemetryActivity>((result, _) => captured.Add(result))
+            .Verifiable(Times.Exactly(2));
+        var context = SetupJobContext(CancellationToken);
         SetupBeginJob();
 
         // Act
         await Sut.Execute(context.Object, context.Object.CancellationToken);
 
         // Assert
-        Mock.Mock<ITelemetry>().Verify();
+        var report = context.Object.Result.ShouldBeOfType<BackgroundJobResult>();
+        report.Status.ShouldBe(JobStatus.Cancelled);
+        ((IJobRunReport)report).Result.ShouldBe(JobRunResult.Cancelled);
+        var terminal = report.CronUpdate.ShouldBeOfType<JobStatusUpdate<CheckAllConnectionStatusUpdateDTO>>();
+        terminal.Status.ShouldBe(JobStatus.Cancelled);
+        started.ShouldNotBeNull().Status.ShouldBe(JobStatus.Started);
+        foreach (var update in new[] { started, terminal })
+        {
+            var actual = update.Data.PlexServersWithConnectionIds;
+            actual.Keys.Order().ShouldBe(expected.Keys.Order());
+            foreach (var (id, connectionIds) in expected)
+                actual[id].Order().ShouldBe(connectionIds);
+        }
+        captured.Single(x => x.IsCancelled).ShouldBeSameAs(cancelled);
+        var failed = captured.Single(x => !x.IsCancelled);
+        failed.ShouldBeSameAs(failure);
+        failed.Errors.Single().Reasons.Single().ShouldBeOfType<ExceptionalError>().Exception.ShouldBeSameAs(exception);
+        executor.Verify();
+        executor.VerifyNoOtherCalls();
+        progress.Verify();
+        progress.VerifyNoOtherCalls();
+        telemetry.Verify();
+        telemetry.VerifyNoOtherCalls();
     }
 
     [Test]
