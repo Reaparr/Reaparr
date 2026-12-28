@@ -15,6 +15,7 @@ public class DownloadQueue : IDownloadQueue
     private static readonly TimeSpan _retryCooldown = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan _maxRetryCooldown = TimeSpan.FromMinutes(30);
     private static readonly TimeSpan _jobReleaseCheckDelay = TimeSpan.FromSeconds(1);
+    private static readonly TimeSpan _pauseRetryDelay = TimeSpan.FromSeconds(5);
     private static readonly DownloadStatus[] _retryBackoffStatuses =
     [
         DownloadStatus.Error,
@@ -234,6 +235,12 @@ public class DownloadQueue : IDownloadQueue
                 new PausePlexServerDownloadsCommand(plexServerId) { Scheduled = true },
                 cancellationToken
             );
+            if (paused.IsCancelledOrFailed && !cancellationToken.IsCancellationRequested)
+            {
+                var retryAt = _timeProvider.GetUtcNow() + _pauseRetryDelay;
+                if (schedule.NextChangeAt is not { } opening || retryAt < opening)
+                    _serverChecksAt[plexServerId] = retryAt;
+            }
             return paused.ToResult<DownloadTaskGeneric?>();
         }
 
