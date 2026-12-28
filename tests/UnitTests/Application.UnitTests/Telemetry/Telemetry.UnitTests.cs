@@ -1284,9 +1284,10 @@ public class TelemetryUnitTests : BaseUnitTest
             .GetProperty("Monday")
             .GetProperty("18:00")
             .ValueKind.ShouldBe(JsonValueKind.Null);
-        ((JsonElement)firstProfile["settings.networkSettings.reverseProxyUrl"])
-            .GetString()
-            .ShouldBe("http://192.168.4.20:5000/reaparr");
+        firstProfile["settings.networkSettings.hasReverseProxyUrl"].ShouldBe(true);
+        firstProfile.ShouldNotContainKey("settings.networkSettings.reverseProxyUrl");
+        firstProfile.ShouldNotContainKey("settings.networkSettings.basePath");
+        firstProfile.ShouldNotContainKey("settings.networkSettings.allowedProxyIps");
         ((JsonElement)secondCapture[keepPath]).GetBoolean().ShouldBeTrue();
         ((JsonElement)secondCapture[schedulePath])
             .GetProperty("days")
