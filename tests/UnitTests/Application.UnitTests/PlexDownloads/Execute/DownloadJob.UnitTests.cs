@@ -384,7 +384,7 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
     {
         // Arrange
         await SetupDatabase(39392, config => config.MovieDownloadTasksCount = 1);
-        using var db = IDbContext;
+        var db = IDbContext;
         var key = (await db.DownloadTaskMovieFile.SingleAsync(CancellationToken)).ToKey();
         var context = SetupJobContext(key);
         var startResult =

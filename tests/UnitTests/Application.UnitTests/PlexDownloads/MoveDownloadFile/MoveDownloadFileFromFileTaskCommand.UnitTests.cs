@@ -1525,7 +1525,7 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
                 (command, ct) => Mock.Create<MoveFileWithResumeCommandHandler>().ExecuteAsync(command, ct)
             )
             .Verifiable(Times.Once());
-        using var realDispatcher = Mock.Create<DownloadTaskUpdateDispatcher>();
+        var realDispatcher = Mock.Create<DownloadTaskUpdateDispatcher>();
         var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
         dispatcher
             .Setup(x => x.OnStatusChangedAsync(key, DownloadStatus.Moving, CancellationToken))
