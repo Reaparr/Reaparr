@@ -88,6 +88,111 @@ public class GenerateDownloadTaskPhotoImagesFolderSelectionUnitTests
             .ShouldBe(folders.SelectMany(x => x.Files).Select(x => x.Id).Order());
     }
 
+    [Test]
+    public async Task ShouldKeepRetainedPhotosSeparate_WhenLibrariesShareDownloadRootButNotDestination()
+    {
+        // Arrange
+        await SetupDatabase(62321, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexPhotoLibraryCount = 2;
+            config.PhotoAlbumCount = 1;
+            config.PhotoCount = 1;
+        });
+        using var db = IDbContext;
+        var libraries = await db
+            .PlexLibraries.AsTracking()
+            .Where(x => x.Type == PlexMediaType.PhotoAlbum)
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        libraries.Count.ShouldBe(2);
+        var assets = await db
+            .PlexPhotoMediaData.AsTracking()
+            .OrderBy(x => x.PlexLibraryId)
+            .ToListAsync(CancellationToken);
+        var roots = await db
+            .PlexPhotoFolders.Where(x => x.ParentId == null)
+            .ToDictionaryAsync(x => x.PlexLibraryId, CancellationToken);
+        foreach (var library in libraries)
+        {
+            library.Title = "Shared Photos";
+            var asset = assets.Single(x => x.PlexLibraryId == library.Id);
+            db.Entry(asset).CurrentValues.SetValues(new { OriginalFilename = "lake.jpg" });
+            asset.PlexPhotoFolder = new PlexPhotoFolder
+            {
+                PlexServerId = library.PlexServerId,
+                PlexLibraryId = library.Id,
+                ParentId = roots[library.Id].Id,
+                RelativePath = "Trips",
+                Title = "Trips",
+            };
+            db.PlexPhotoFolders.Add(asset.PlexPhotoFolder);
+        }
+        await db.SaveChangesAsync(CancellationToken);
+        GenerateDownloadTaskPhotoImagesCommand SelectFolder(PlexPhotoMediaData asset, string destination) =>
+            new(
+                new CreateDownloadTasksRequest(
+                    [
+                        new DownloadMediaDTO
+                        {
+                            Type = PlexMediaType.PhotoImage,
+                            SelectionKind = PhotoItemKind.Folder,
+                            PlexServerId = asset.PlexServerId,
+                            PlexLibraryId = asset.PlexLibraryId,
+                            MediaIds = [asset.PlexPhotoFolderId!.Value],
+                            Qualities = [],
+                            KeepCompletedInDownloadFolder = true,
+                        },
+                    ],
+                    customDestinationFolderPath: destination
+                )
+            );
+        var first = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(SelectFolder(assets[0], "/archive-a"));
+        first.IsSuccess.ShouldBeTrue();
+        first.Errors.ShouldBeEmpty();
+        (first.Value.PhotoFolders, first.Value.PhotoImages).ShouldBe((2, 1));
+        var original = await db.DownloadTaskPhotoImageFiles.SingleAsync(CancellationToken);
+        var originalLog = await db.DownloadTaskPhotoImageFileLogs.SingleAsync(CancellationToken);
+        var originalRoot = await db.DownloadTaskPhotoFolders.SingleAsync(x => x.ParentId == null, CancellationToken);
+        first.Value.RootTaskIds.ShouldBe([originalRoot.Id]);
+
+        // Act
+        var second = await TestHandlerExecuteAsync<DownloadTaskCreationReport>(SelectFolder(assets[1], "/archive-b"));
+
+        // Assert
+        second.IsSuccess.ShouldBeTrue();
+        second.Errors.ShouldBeEmpty();
+        (second.Value.PhotoFolders, second.Value.PhotoImages, second.Value.Total).ShouldBe((2, 1, 3));
+        using var after = IDbContext;
+        var folders = await after.DownloadTaskPhotoFolders.Include(x => x.Files).ToListAsync(CancellationToken);
+        folders.Count.ShouldBe(4);
+        var root = folders.Single(x => x.ParentId == null && x.PlexLibraryId == assets[1].PlexLibraryId);
+        second.Value.RootTaskIds.ShouldBe([root.Id]);
+        root.Title.ShouldBe($"{originalRoot.Title} [{assets[1].PlexServerId}-{assets[1].PlexLibraryId}]");
+        folders.Single(x => x.Id == originalRoot.Id).Title.ShouldBe(originalRoot.Title);
+        var trips = folders.Single(x => x.ParentId == root.Id);
+        trips.RelativePath.ShouldBe("Trips");
+        var queued = trips.Files.Single();
+        queued.PlexApiPartId.ShouldBe(assets[1].PlexApiPartId);
+        queued.FileName.ShouldBe("lake.jpg");
+        queued.DirectoryMeta.PhotoFolder.ShouldBe($"{root.Title}/Trips");
+        queued.DirectoryMeta.DownloadRootPath.ShouldBe(original.DirectoryMeta.DownloadRootPath);
+        queued.DirectoryMeta.DestinationRootPath.ShouldBe(Path.GetFullPath("/archive-b"));
+        queued.DirectoryMeta.KeepCompletedInDownloadFolder.ShouldBeTrue();
+        queued.GetDownloadFilePath().ShouldNotBe(original.GetDownloadFilePath());
+        var retained = folders.Single(x => x.ParentId == originalRoot.Id).Files.Single();
+        (retained.Id, retained.GetDownloadFilePath(), retained.GetDestinationFilePath()).ShouldBe(
+            (original.Id, original.GetDownloadFilePath(), original.GetDestinationFilePath())
+        );
+        var logs = await after.DownloadTaskPhotoImageFileLogs.ToListAsync(CancellationToken);
+        logs.Single(x => x.Id == originalLog.Id).DownloadTaskFileId.ShouldBe(original.Id);
+        logs.Select(x => (x.DownloadTaskFileId, x.Status))
+            .ShouldBe(
+                new[] { (original.Id, DownloadStatus.Queued), (queued.Id, DownloadStatus.Queued) },
+                ignoreOrder: true
+            );
+    }
+
     private async Task<List<DownloadMediaDTO>> CreateOverlappingFolderSelectionsAsync(bool includeDirectSelection)
     {
         await SetupDatabase(62318, config =>

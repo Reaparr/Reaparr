@@ -19,6 +19,8 @@ internal static class MusicDownloadScope
                         selection.MediaIds.Contains(x.Id)
                         && x.PlexLibraryId == selection.PlexLibraryId
                         && x.PlexServerId == selection.PlexServerId
+                        && x.PlexLibrary!.PlexServerId == selection.PlexServerId
+                        && x.PlexLibrary.Type == PlexMediaType.MusicArtist
                         && x.PlexArtist!.PlexServerId == selection.PlexServerId
                         && !x.Tracks.Any(t => t.PlexServerId != selection.PlexServerId && t.MediaDataList.Any()),
                     cancellationToken
@@ -29,6 +31,8 @@ internal static class MusicDownloadScope
                         selection.MediaIds.Contains(x.Id)
                         && x.PlexLibraryId == selection.PlexLibraryId
                         && x.PlexServerId == selection.PlexServerId
+                        && x.PlexLibrary!.PlexServerId == selection.PlexServerId
+                        && x.PlexLibrary.Type == PlexMediaType.MusicArtist
                         && x.PlexAlbum!.PlexServerId == selection.PlexServerId
                         && x.PlexAlbum!.PlexArtist!.PlexServerId == selection.PlexServerId,
                     cancellationToken

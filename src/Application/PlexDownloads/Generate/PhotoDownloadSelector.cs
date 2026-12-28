@@ -528,13 +528,19 @@ internal sealed class PhotoDownloadSelector
 
             var selectedCollision = libraries.Any(x =>
                 (x.MediaData.PlexServerId, x.MediaData.PlexLibraryId) != scope
-                && DestinationPathComparer.Equals(x.DestinationRootPath, selection.DestinationRootPath)
                 && DestinationPathComparer.Equals(x.RootName, selection.RootName)
+                && (
+                    DestinationPathComparer.Equals(x.DownloadRootPath, selection.DownloadRootPath)
+                    || DestinationPathComparer.Equals(x.DestinationRootPath, selection.DestinationRootPath)
+                )
             );
             var existingCollision = existing.Any(x =>
-                DestinationPathComparer.Equals(x.DestinationRoot, selection.DestinationRootPath)
+                (x.PlexServerId, x.PlexLibraryId) != scope
                 && DestinationPathComparer.Equals(x.Title, selection.RootName)
-                && (x.PlexServerId, x.PlexLibraryId) != scope
+                && (
+                    DestinationPathComparer.Equals(x.DownloadRoot, selection.DownloadRootPath)
+                    || DestinationPathComparer.Equals(x.DestinationRoot, selection.DestinationRootPath)
+                )
             );
             names[scope] =
                 selectedCollision || existingCollision

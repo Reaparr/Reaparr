@@ -60,6 +60,11 @@ public class GenerateDownloadTaskTvShowSeasonsCommandHandler
                 plexSeasonList.SelectMany(x => x.MediaIds).ToList().Count
             );
 
+        // Show expansion already applied explicit season placement for overlapping selections.
+        var expandedShowIds = groupedList
+            .Where(x => x.Type == PlexMediaType.TvShow)
+            .SelectMany(x => x.MediaIds)
+            .ToHashSet();
         var episodesIds = new List<DownloadMediaDTO>();
         var rootTaskIds = new HashSet<Guid>();
         var request = command.Request;
@@ -77,14 +82,17 @@ public class GenerateDownloadTaskTvShowSeasonsCommandHandler
                 continue;
             }
 
-            var plexTvShowSeasons = await _dbContext
-                .PlexTvShowSeason.Include(x => x.Episodes.Where(e => e.MediaDataList.Any()))
-                .Where(x => downloadMediaDto.MediaIds.Contains(x.Id) && x.Episodes.Any(e => e.MediaDataList.Any()))
+            var seasons = _dbContext.PlexTvShowSeason.Where(x =>
+                downloadMediaDto.MediaIds.Contains(x.Id) && x.Episodes.Any(e => e.MediaDataList.Any())
+            );
+            if (expandedShowIds.Count > 0)
+                seasons = seasons.Where(x => !expandedShowIds.Contains(x.TvShowId));
+            var plexTvShowSeasons = await seasons
+                .Include(x => x.Episodes.Where(e => e.MediaDataList.Any()))
                 .ToListAsync(cancellationToken);
 
             foreach (var season in plexTvShowSeasons)
             {
-                var episodeRatingKeys = season.Episodes.Select(x => x.PlexApiRatingKey).ToHashSet();
                 var episodeIds = season.Episodes.Select(x => x.Id).ToHashSet();
                 var directEpisodeSelections = groupedList
                     .Where(x =>
@@ -105,38 +113,13 @@ public class GenerateDownloadTaskTvShowSeasonsCommandHandler
                     )
                     .Where(x => x.MediaIds.Count > 0)
                     .ToList();
-                var queuedEpisodes = await _dbContext
-                    .DownloadTaskTvShowEpisodeFile.WhereIntegrationOwnershipMatches(request.Integration)
-                    .Where(x =>
-                        x.PlexServerId == season.PlexServerId
-                        && x.PlexLibraryId == season.PlexLibraryId
-                        && episodeRatingKeys.Contains(x.PlexApiRatingKey)
-                        && x.DownloadStatus == DownloadStatus.Queued
-                    )
-                    .Select(x => new
-                    {
-                        x.PlexApiRatingKey,
-                        x.VideoQuality,
-                        RootId = x.Parent!.Parent!.ParentId,
-                        // A queued part reserves its version, not every file in that version.
-                        MissingDataId = _dbContext
-                            .PlexTvShowEpisodeData.Where(part =>
-                                part.PlexTvShowEpisode!.TvShowSeasonId == season.Id
-                                && part.PlexApiRatingKey == x.PlexApiRatingKey
-                                && part.PlexApiMediaId == x.PlexApiMediaId
-                                && !x.Parent!.Children.Any(file =>
-                                    file.PlexApiMediaId == part.PlexApiMediaId
-                                    && file.PlexApiPartId == part.PlexApiPartId
-                                )
-                            )
-                            .OrderBy(part => part.Id)
-                            .Select(part => (int?)part.Id)
-                            .FirstOrDefault(),
-                    })
-                    .Distinct()
-                    .ToListAsync(cancellationToken);
-                rootTaskIds.UnionWith(queuedEpisodes.Select(x => x.RootId));
-                var queuedByKey = queuedEpisodes.ToLookup(x => x.PlexApiRatingKey);
+                var queuedEpisodes = await EpisodeDownloadParts.GetQueuedVersionsAsync(
+                    _dbContext,
+                    _dbContext.PlexTvShowEpisodes.Where(x => x.TvShowSeasonId == season.Id && x.MediaDataList.Any()),
+                    request.Integration,
+                    cancellationToken
+                );
+                rootTaskIds.UnionWith(queuedEpisodes.SelectMany(x => x).Select(x => x.RootId));
                 episodesIds.AddRange(directEpisodeSelections);
                 var directIds = directEpisodeSelections.SelectMany(x => x.MediaIds).ToHashSet();
                 var inheritedEpisodeIds = new List<int>();
@@ -145,10 +128,9 @@ public class GenerateDownloadTaskTvShowSeasonsCommandHandler
                 {
                     if (directIds.Contains(episode.Id))
                         continue;
-                    if (queuedByKey.Contains(episode.PlexApiRatingKey))
+                    if (queuedEpisodes.Contains(episode.Id))
                     {
-                        var missing = queuedByKey[episode.PlexApiRatingKey]
-                            .FirstOrDefault(x => x.MissingDataId != null);
+                        var missing = queuedEpisodes[episode.Id].FirstOrDefault(x => x.MissingDataId != null);
                         if (missing?.MissingDataId is not { } dataId)
                             continue;
                         inheritedQualities.Add(

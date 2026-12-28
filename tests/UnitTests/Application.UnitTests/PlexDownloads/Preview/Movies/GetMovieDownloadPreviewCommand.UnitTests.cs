@@ -66,30 +66,57 @@ public class GetMovieDownloadPreviewCommandUnitTests : BaseCommandUnitTest<GetMo
     [Test]
     [Arguments(false)]
     [Arguments(true)]
-    public async Task ShouldRejectMissingLibraryBeforePreviewOrPersistence(bool includeValidSelectionFirst)
+    [Arguments(true, true)]
+    public async Task ShouldRejectUnavailableLibraryBeforePreviewOrPersistence(
+        bool includeValidSelectionFirst,
+        bool disabledServer = false
+    )
     {
         // Arrange
         await SetupDatabase(62571, config =>
         {
+            config.PlexServerCount = disabledServer ? 2 : 1;
             config.PlexMovieLibraryCount = 1;
             config.MovieCount = 1;
         });
         var dbContext = IDbContext;
-        var movie = await dbContext.PlexMovies.Include(x => x.MediaDataList).SingleAsync(CancellationToken);
-        var part = movie.MediaDataList.Single();
+        var movies = await dbContext
+            .PlexMovies.Include(x => x.MediaDataList)
+            .OrderBy(x => x.PlexServerId)
+            .ToListAsync(CancellationToken);
+        var movie = movies[^1];
+        if (disabledServer)
+        {
+            movie.PlexServerId.ShouldNotBe(movies[0].PlexServerId);
+            var server = await dbContext
+                .PlexServers.AsTracking()
+                .SingleAsync(x => x.Id == movie.PlexServerId, CancellationToken);
+            server.IsEnabled = false;
+            await dbContext.SaveChangesAsync(CancellationToken);
+            (await dbContext.PlexMovies.AnyAsync(x => x.Id == movie.Id, CancellationToken)).ShouldBeTrue();
+        }
         (await dbContext.PlexLibraries.AnyAsync(x => x.Id == int.MaxValue, CancellationToken)).ShouldBeFalse();
         var selection = new DownloadMediaDTO
         {
             Type = PlexMediaType.Movie,
             SelectionKind = null,
             PlexServerId = movie.PlexServerId,
-            PlexLibraryId = int.MaxValue,
+            PlexLibraryId = disabledServer ? movie.PlexLibraryId : int.MaxValue,
             MediaIds = [movie.Id],
             Qualities = [],
         };
 
         List<DownloadMediaDTO> selections = includeValidSelectionFirst
-            ? [selection with { PlexLibraryId = movie.PlexLibraryId }, selection]
+            ?
+            [
+                selection with
+                {
+                    PlexLibraryId = movies[0].PlexLibraryId,
+                    PlexServerId = movies[0].PlexServerId,
+                    MediaIds = [movies[0].Id],
+                },
+                selection,
+            ]
             : [selection];
 
         // Act
@@ -106,10 +133,19 @@ public class GetMovieDownloadPreviewCommandUnitTests : BaseCommandUnitTest<GetMo
         generated.IsFailed.ShouldBeTrue();
         generated.Errors.Count.ShouldBe(1);
         generated.ToResult().Has400BadRequestError().ShouldBeTrue();
-        (await dbContext.DownloadTaskMovie.CountAsync(CancellationToken)).ShouldBe(0);
-        (await dbContext.DownloadTaskMovieFile.CountAsync(CancellationToken)).ShouldBe(0);
-        (await dbContext.DownloadTaskMovieFileLogs.CountAsync(CancellationToken)).ShouldBe(0);
-        (await dbContext.PlexMovieData.SingleAsync(CancellationToken)).Id.ShouldBe(part.Id);
+        using var after = IDbContext;
+        (await after.DownloadTaskMovie.IgnoreQueryFilters().AnyAsync(CancellationToken)).ShouldBeFalse();
+        (await after.DownloadTaskMovieFile.IgnoreQueryFilters().AnyAsync(CancellationToken)).ShouldBeFalse();
+        (await after.DownloadTaskMovieFileLogs.IgnoreQueryFilters().AnyAsync(CancellationToken)).ShouldBeFalse();
+        var parts = await after.PlexMovieData.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        parts
+            .Select(x => (x.Id, x.PlexMovieId, x.Size))
+            .ShouldBe(
+                movies
+                    .Select(x => x.MediaDataList.Single())
+                    .OrderBy(x => x.Id)
+                    .Select(x => (x.Id, x.PlexMovieId, x.Size))
+            );
     }
 
     [Test]
@@ -122,11 +158,17 @@ public class GetMovieDownloadPreviewCommandUnitTests : BaseCommandUnitTest<GetMo
         await SetupDatabase(53419, config =>
         {
             config.PlexMovieLibraryCount = 1;
-            config.MovieCount = 1;
+            config.MovieCount = 2;
             config.IncludeMultiPartMovies = true;
         });
         var db = IDbContext;
-        var movie = await db.PlexMovies.Include(x => x.MediaDataList).SingleAsync(CancellationToken);
+        var movies = await db
+            .PlexMovies.Include(x => x.MediaDataList)
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        var control = movies[0];
+        var movie = movies[1];
+        control.PlexLibraryId.ShouldBe(movie.PlexLibraryId);
         var original = movie.MediaDataList.OrderBy(x => x.Id).ToArray();
         original.Length.ShouldBe(2);
         original.Select(x => x.PlexApiMediaId).Distinct().Count().ShouldBe(1);
@@ -169,29 +211,85 @@ public class GetMovieDownloadPreviewCommandUnitTests : BaseCommandUnitTest<GetMo
         };
 
         // Act
+        var conflict = explicitVersion ? alternative : original[0];
+        List<DownloadMediaDTO> selections =
+        [
+            selection with
+            {
+                MediaIds = [control.Id],
+                Qualities =
+                [
+                    new PlexMediaQualityDTO
+                    {
+                        MediaId = movie.Id,
+                        DataId = conflict.Id,
+                        MediaDataType = PlexMediaType.Movie,
+                        VideoQuality = conflict.VideoQuality,
+                    },
+                ],
+            },
+            selection with
+            {
+                KeepCompletedInDownloadFolder = true,
+            },
+        ];
         var preview = await TestHandlerExecuteAsync<IEnumerable<DownloadPreview>>(
-            new GetMovieDownloadPreviewCommand([selection])
+            new GetMovieDownloadPreviewCommand(selections)
         );
-        var created = await Mock.Create<GenerateDownloadTaskMoviesCommandHandler>()
-            .ExecuteAsync(new GenerateDownloadTaskMoviesCommand([selection]), CancellationToken);
+        var generator = Mock.Create<GenerateDownloadTaskMoviesCommandHandler>();
+        var created = await generator.ExecuteAsync(
+            new GenerateDownloadTaskMoviesCommand(selections),
+            CancellationToken
+        );
+        var replay = await generator.ExecuteAsync(new GenerateDownloadTaskMoviesCommand(selections), CancellationToken);
 
         // Assert
         created.IsSuccess.ShouldBeTrue();
         created.Errors.ShouldBeEmpty();
-        created.Value.Total.ShouldBe(1);
+        (created.Value.Movies, created.Value.Total).ShouldBe((2, 2));
+        replay.IsSuccess.ShouldBeTrue();
+        replay.Errors.ShouldBeEmpty();
+        replay.Value.Total.ShouldBe(0);
         preview.IsSuccess.ShouldBeTrue();
         preview.Errors.ShouldBeEmpty();
-        var expected = explicitVersion ? original : [alternative];
-        var files = await db.DownloadTaskMovieFile.OrderBy(x => x.PlexApiPartId).ToListAsync(CancellationToken);
-        var rootId = created.Value.RootTaskIds.Single();
-        files
-            .Select(x => (x.ParentId, x.PlexApiMediaId, x.PlexApiPartId, x.DataTotal))
+        var shown = preview.Value.ToDictionary(x => x.Id);
+        shown.Keys.Order().ShouldBe(movies.Select(x => x.Id));
+        using var after = IDbContext;
+        var roots = await after.DownloadTaskMovie.Include(x => x.Children).ToListAsync(CancellationToken);
+        roots.Count.ShouldBe(2);
+        created.Value.RootTaskIds.Order().ShouldBe(roots.Select(x => x.Id).Order());
+        replay.Value.RootTaskIds.Order().ShouldBe(roots.Select(x => x.Id).Order());
+        foreach (var source in movies)
+        {
+            var expected =
+                source == control ? control.MediaDataList.ToArray()
+                : explicitVersion ? original
+                : [alternative];
+            var root = roots.Single(x => x.PlexApiRatingKey == source.PlexApiRatingKey);
+            root.Children.OrderBy(x => x.PlexApiPartId)
+                .Select(x =>
+                    (
+                        x.ParentId,
+                        x.PlexApiMediaId,
+                        x.PlexApiPartId,
+                        x.DataTotal,
+                        x.DirectoryMeta.KeepCompletedInDownloadFolder
+                    )
+                )
+                .ShouldBe(
+                    expected
+                        .OrderBy(x => x.PlexApiPartId)
+                        .Select(x => (root.Id, x.PlexApiMediaId, x.PlexApiPartId, x.Size, source == movie))
+                );
+            shown[source.Id].Size.ShouldBe(expected.Sum(x => x.Size));
+            shown[source.Id].Qualities.Select(x => x.DataId).Order().ShouldBe(expected.Select(x => x.Id).Order());
+        }
+        var logs = await after.DownloadTaskMovieFileLogs.ToListAsync(CancellationToken);
+        logs.Select(x => (x.DownloadTaskFileId, x.DownloadTaskMovieId, x.Status))
             .ShouldBe(
-                expected.OrderBy(x => x.PlexApiPartId).Select(x => (rootId, x.PlexApiMediaId, x.PlexApiPartId, x.Size))
+                roots.SelectMany(x => x.Children).Select(x => (x.Id, x.ParentId, DownloadStatus.Queued)),
+                ignoreOrder: true
             );
-        var shown = preview.Value.Single();
-        shown.Size.ShouldBe(files.Sum(x => x.DataTotal));
-        shown.Qualities.Select(x => x.DataId).Order().ShouldBe(expected.Select(x => x.Id).Order());
     }
 
     [Test]

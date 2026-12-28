@@ -44,6 +44,9 @@ public class GetMovieDownloadPreviewCommandHandler
                     selection.MediaIds.Contains(x.Id)
                     && x.PlexLibraryId == selection.PlexLibraryId
                     && x.PlexServerId == selection.PlexServerId
+                    && x.PlexLibrary!.PlexServerId == selection.PlexServerId
+                    && x.PlexLibrary.Type == PlexMediaType.Movie
+                    && x.PlexLibrary.PlexServer!.IsEnabled
                 )
                 .Include(x => x.MediaDataList)
                 .ToListAsync(cancellationToken);

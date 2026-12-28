@@ -49,11 +49,8 @@ public class GetTvShowDownloadPreviewCommandHandler
         if (downloadMedias.Count == 0)
             return Result.Ok<IEnumerable<DownloadPreview>>([]);
 
-        var scope = await TvDownloadScope.ValidateAsync(
-            _dbContext,
-            downloadMedias.MergeAndGroupList(),
-            cancellationToken
-        );
+        var selections = downloadMedias.MergeAndGroupList();
+        var scope = await TvDownloadScope.ValidateAsync(_dbContext, selections, cancellationToken);
         if (scope.IsCancelledOrFailed)
             return scope.LogIfFailed();
 
@@ -62,23 +59,30 @@ public class GetTvShowDownloadPreviewCommandHandler
             .Where(x => x.Type == PlexMediaType.Season)
             .SelectMany(x => x.MediaIds)
             .ToHashSet();
-        var direct = downloadMedias.Where(x => x.Type == PlexMediaType.Episode).ToList();
+        var direct = selections.Where(x => x.Type == PlexMediaType.Episode).ToList();
         var episodeIds = direct.SelectMany(x => x.MediaIds).ToHashSet();
         var requested = direct
             .SelectMany(x => x.Qualities, (s, quality) => (s.PlexServerId, s.PlexLibraryId, Quality: quality))
             .ToLookup(x => (x.PlexServerId, x.PlexLibraryId, x.Quality.MediaId), x => x.Quality);
 
         // The same episode can be selected directly and through either parent.
-        var episodes = await _dbContext
-            .PlexTvShowEpisodes.Where(x =>
-                showIds.Contains(x.TvShowId) || seasonIds.Contains(x.TvShowSeasonId) || episodeIds.Contains(x.Id)
-            )
-            .Where(x => x.MediaDataList.Any())
-            .Include(x => x.MediaDataList)
-            .ToListAsync(cancellationToken);
+        var selectedEpisodes = _dbContext.PlexTvShowEpisodes.Where(x =>
+            (showIds.Contains(x.TvShowId) || seasonIds.Contains(x.TvShowSeasonId) || episodeIds.Contains(x.Id))
+            && x.MediaDataList.Any()
+        );
+        var episodes = await selectedEpisodes.Include(x => x.MediaDataList).ToListAsync(cancellationToken);
         if (episodes.Count == 0)
             return Result.Ok<IEnumerable<DownloadPreview>>([]);
 
+        var queued =
+            showIds.Count > 0 || seasonIds.Count > 0
+                ? await EpisodeDownloadParts.GetQueuedVersionsAsync(
+                    _dbContext,
+                    selectedEpisodes,
+                    null,
+                    cancellationToken
+                )
+                : null;
         var previews = new List<DownloadPreview>(episodes.Count);
         var matchedShows = new HashSet<int>();
         var matchedSeasons = new HashSet<int>();
@@ -86,7 +90,7 @@ public class GetTvShowDownloadPreviewCommandHandler
         {
             var requestedDataId = episodeIds.Contains(episode.Id)
                 ? requested[(episode.PlexServerId, episode.PlexLibraryId, episode.Id)].FirstOrDefault()?.DataId
-                : null;
+                : queued?[episode.Id].FirstOrDefault(x => x.MissingDataId != null)?.MissingDataId;
             var parts = EpisodeDownloadParts.Select(episode, requestedDataId);
             previews.Add(episode.ToEpisodeDownloadPreview(parts));
             matchedShows.Add(episode.TvShowId);
