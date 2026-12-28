@@ -152,6 +152,54 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
     }
 
     [Test]
+    public async Task ShouldRetryTheClosingEdgeWithoutAnotherEvent_WhenTheServerLookupFails()
+    {
+        // Arrange
+        await SetupDatabase(77905, config => config.PlexServerCount = 1);
+        var serverId = await IDbContext.PlexServers.Select(x => x.Id).SingleAsync(CancellationToken);
+        Mock.Container.Resolve<IUserSettings>().DownloadManagerSettings.DownloadSchedule = new DownloadSchedule
+        {
+            Enabled = true,
+            Days = new() { ["Thursday"] = new() { ["00:30"] = DownloadSchedule.Pause, ["01:00"] = null } },
+        };
+        var factory = new Mock<IReaparrDbContextFactory>(MockBehavior.Strict);
+        factory.SetupSequence(x => x.CreateAsync())
+            .Returns(() => Task.FromResult(IDbContext))
+            .ThrowsAsync(new InvalidOperationException("Database temporarily unavailable"))
+            .Returns(() => Task.FromResult(IDbContext));
+        Mock.Mock<IDownloadTaskScheduler>().Setup(x => x.GetCurrentlyDownloadingKeysByServer(serverId)).ReturnsAsync([]);
+        using var cancellation = new CancellationTokenSource();
+        var token = cancellation.Token;
+        var pause = new PausePlexServerDownloadsCommand(serverId) { Scheduled = true };
+        var commands = Mock.Mock<ICommandExecutor>();
+        commands.Setup(x => x.Send(pause, token)).ReturnOk();
+        var queue = Mock.Create<DownloadQueue>(new NamedParameter("dbContextFactory", factory.Object));
+        await queue.CheckDownloadQueueServer(serverId, token);
+        queue.Setup(token);
+        try
+        {
+            // Act
+            var closing = await _clock.NextTimerAsync();
+            closing.DueTime.ShouldBe(TimeSpan.FromMinutes(30));
+            _clock.Advance(closing.DueTime);
+            closing.Fire();
+            var retry = await _clock.NextTimerAsync();
+            retry.DueTime.ShouldBe(TimeSpan.FromSeconds(5));
+            commands.Verify(x => x.Send(pause, token), Times.Never());
+            _clock.Advance(retry.DueTime);
+            retry.Fire();
+
+            // Assert
+            var opening = await _clock.NextTimerAsync();
+            opening.DueTime.ShouldBe(TimeSpan.FromMinutes(30) - retry.DueTime);
+            commands.Verify(x => x.Send(pause, token), Times.Once());
+        }
+        finally
+        {
+            await StopQueueAsync(queue, cancellation);
+        }
+    }
+    [Test]
     [Arguments(2)]
     [Arguments(30)]
     public async Task ShouldRetryFailedScheduledPauseUnlessTheWindowOpensFirst(int secondsUntilOpen)

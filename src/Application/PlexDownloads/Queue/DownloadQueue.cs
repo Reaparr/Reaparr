@@ -43,7 +43,7 @@ public class DownloadQueue : IDownloadQueue
     private readonly ITelemetry _telemetry;
     private Task? _workerTask;
 
-    private readonly record struct ServerCheck(int ServerId, ActivityContext Parent, string? SessionId);
+    private readonly record struct ServerCheck(int ServerId, ActivityContext Parent, string? SessionId, bool Timed = false);
 
     private readonly Channel<ServerCheck> _plexServersToCheckChannel = Channel.CreateUnbounded<ServerCheck>();
     private readonly ConcurrentDictionary<Guid, DateTimeOffset> _retryCooldownUntil = new();
@@ -92,6 +92,9 @@ public class DownloadQueue : IDownloadQueue
                             check.SessionId,
                             check.ServerId
                         );
+                        // Keep a wake-up until the server lookup succeeds, even if opening the database fails.
+                        if (check.Timed && !cancellationToken.IsCancellationRequested)
+                            _serverChecksAt.TryAdd(check.ServerId, _timeProvider.GetUtcNow() + _pauseRetryDelay);
                         var queueResult = await Result.Try(async Task<Result> () =>
                             (await CheckDownloadQueueServer(check.ServerId, cancellationToken)).ToResult()
                         );
@@ -127,7 +130,7 @@ public class DownloadQueue : IDownloadQueue
                 if (retryAt <= now)
                 {
                     _serverChecksAt.Remove(serverId);
-                    _plexServersToCheckChannel.Writer.TryWrite(new ServerCheck(serverId, default, null));
+                    _plexServersToCheckChannel.Writer.TryWrite(new ServerCheck(serverId, default, null, Timed: true));
                 }
                 else if (nextRetryAt is null || retryAt < nextRetryAt)
                     nextRetryAt = retryAt;
@@ -206,8 +209,6 @@ public class DownloadQueue : IDownloadQueue
         if (plexServerId <= 0)
             return ResultExtensions.IsInvalidId(nameof(plexServerId), plexServerId);
 
-        _serverChecksAt.Remove(plexServerId, out var previousCheck);
-
         // Create a new DbContext for this operation to avoid threading issues
         using var dbContext = await _dbContextFactory.CreateAsync();
 
@@ -221,6 +222,7 @@ public class DownloadQueue : IDownloadQueue
                 IsOnline = x.ServerStatus.Any(status => status.IsSuccessful),
             });
         var server = await serverQuery.SingleOrDefaultAsync(CancellationToken.None);
+        _serverChecksAt.Remove(plexServerId, out var previousCheck);
         if (server is null)
             return Result.Ok();
 
