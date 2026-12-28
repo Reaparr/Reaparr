@@ -563,7 +563,6 @@
             "resume-failed": "Es konnte nicht bestätigt werden, dass die Downloads auf {serverName} fortgesetzt wurden. Prüfe vor einem erneuten Versuch die Warteschlange.",
             "pause": "Pause",
             "resume": "Fortsetzen",
-            "start": "Start",
             "paused-manually": "Manuell pausiert",
             "scheduled-pause": "Durch Zeitplan pausiert",
             "no-start": "Kein Start geplant",
