@@ -567,6 +567,7 @@
 		"server-download-status": {
 			"pause-failed": "Could not confirm that downloads paused on {serverName}. Check the queue before retrying.",
 			"resume-failed": "Could not confirm that downloads resumed on {serverName}. Check the queue before retrying.",
+			"refresh-failed": "Downloads were updated on {serverName}, but the server status could not be refreshed.",
 			"pause": "Pause",
 			"resume": "Resume",
 			"paused-manually": "Paused manually",

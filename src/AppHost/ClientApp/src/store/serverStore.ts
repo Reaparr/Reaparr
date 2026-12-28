@@ -199,7 +199,10 @@ export const useServerStore = defineStore(StoreNames.ServerStore, () => {
 				switchMap((response) =>
 					actions.refreshPlexServer(serverId).pipe(
 						catchError(() => of(null)),
-						map(() => response),
+						map((refresh) => {
+							if (!response.isSuccess || refresh?.isSuccess) return response;
+							return { ...refresh, isSuccess: false, refreshFailed: true };
+						}),
 					),
 				),
 			);

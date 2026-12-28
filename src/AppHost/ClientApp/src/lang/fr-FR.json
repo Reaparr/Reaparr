@@ -563,6 +563,7 @@
         "server-download-status": {
             "pause-failed": "Impossible de confirmer la mise en pause des téléchargements sur {serverName}. Vérifiez la file d’attente avant de réessayer.",
             "resume-failed": "Impossible de confirmer la reprise des téléchargements sur {serverName}. Vérifiez la file d’attente avant de réessayer.",
+            "refresh-failed": "Les téléchargements sur {serverName} ont été modifiés, mais l’état du serveur n’a pas pu être actualisé.",
             "pause": "Pause",
             "resume": "Reprendre",
             "paused-manually": "En pause manuelle",
