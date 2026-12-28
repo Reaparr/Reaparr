@@ -1,3 +1,5 @@
+using Microsoft.EntityFrameworkCore.ChangeTracking;
+
 namespace Reaparr.Data.Contracts;
 
 public static partial class DbContextExtensions
@@ -97,13 +99,14 @@ public static partial class DbContextExtensions
         string message
     )
     {
+        EntityEntry? entry = null;
         if (downloadTaskKey.Type is DownloadTaskType.MovieData)
         {
             var parentId = await dbContext
                 .DownloadTaskMovieFile.Where(x => x.Id == downloadTaskKey.Id)
                 .Select(x => x.ParentId)
                 .FirstOrDefaultAsync(CancellationToken.None);
-            dbContext.DownloadTaskMovieFileLogs.Add(
+            entry = dbContext.DownloadTaskMovieFileLogs.Add(
                 new DownloadTaskMovieFileLog
                 {
                     Message = message,
@@ -128,7 +131,7 @@ public static partial class DbContextExtensions
                 })
                 .FirstOrDefaultAsync(CancellationToken.None);
 
-            dbContext.DownloadTaskTvShowEpisodeFileLogs.Add(
+            entry = dbContext.DownloadTaskTvShowEpisodeFileLogs.Add(
                 new DownloadTaskTvShowEpisodeFileLog
                 {
                     Message = message,
@@ -155,7 +158,7 @@ public static partial class DbContextExtensions
                 })
                 .FirstOrDefaultAsync(CancellationToken.None);
 
-            await dbContext.DownloadTaskTrackFileLogs.AddAsync(
+            entry = await dbContext.DownloadTaskTrackFileLogs.AddAsync(
                 new DownloadTaskTrackFileLog
                 {
                     Message = message,
@@ -172,7 +175,7 @@ public static partial class DbContextExtensions
 
         if (downloadTaskKey.Type is DownloadTaskType.PhotoAsset)
         {
-            await dbContext.DownloadTaskPhotoImageFileLogs.AddAsync(
+            entry = await dbContext.DownloadTaskPhotoImageFileLogs.AddAsync(
                 new DownloadTaskPhotoImageFileLog
                 {
                     Message = message,
@@ -190,7 +193,7 @@ public static partial class DbContextExtensions
                 .DownloadTaskOtherVideoFiles.Where(x => x.Id == downloadTaskKey.Id)
                 .Select(x => x.ParentId)
                 .FirstOrDefaultAsync(CancellationToken.None);
-            await dbContext.DownloadTaskOtherVideoFileLogs.AddAsync(
+            entry = await dbContext.DownloadTaskOtherVideoFileLogs.AddAsync(
                 new DownloadTaskOtherVideoFileLog
                 {
                     Message = message,
@@ -204,6 +207,10 @@ public static partial class DbContextExtensions
         }
 
         await dbContext.SaveChangesAsync(CancellationToken.None);
+
+        // The next media table can generate the same ID in the shared log identity map.
+        if (entry is not null)
+            entry.State = EntityState.Detached;
     }
 
     public static Task CreateDownloadClientLogs(

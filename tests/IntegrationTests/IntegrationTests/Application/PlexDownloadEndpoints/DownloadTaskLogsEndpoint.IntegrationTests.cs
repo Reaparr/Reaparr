@@ -184,6 +184,12 @@ public class DownloadTaskLogsEndpointIntegrationTests : BaseIntegrationTests
         await db.CreateDownloadClientLog(second.ToKey(), NotificationLevel.Warning, DownloadStatus.Paused, "part two");
         await db.CreateDownloadClientLog(sibling.ToKey(), NotificationLevel.Error, DownloadStatus.Error, "sibling");
         await db.CreateDownloadClientLog(first.ToKey(), NotificationLevel.Information, DownloadStatus.Paused, "paused");
+        await db
+            .DownloadTaskTvShowEpisodeFileLogs.Where(x => x.Message == "sibling")
+            .ExecuteUpdateAsync(
+                s => s.SetProperty(x => x.CreatedAt, new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc)),
+                CancellationToken
+            );
         var logs = await db.DownloadTaskTvShowEpisodeFileLogs.OrderBy(x => x.Id).ToListAsync(CancellationToken);
         logs.Select(x => x.DownloadTaskFileId).ShouldBe([first.Id, otherSeason.Id, second.Id, sibling.Id, first.Id]);
         using var client = container.GetApiClient();
@@ -193,6 +199,20 @@ public class DownloadTaskLogsEndpointIntegrationTests : BaseIntegrationTests
         var seasonRoute = $"{route}/{season.Id}/?type=Season&{scope}";
 
         // Act
+        using var initial = await client.GetAsync($"{seasonRoute}&take=2", CancellationToken);
+        initial.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var firstPage = await initial.Deserialize<List<DownloadTaskLogDTO>>();
+        (firstPage.IsSuccess, firstPage.Errors.Count).ShouldBe((true, 0));
+        var entries = firstPage.Value.ShouldNotBeNull();
+        entries.Select(x => (x.Id, x.Message)).ShouldBe([(logs[0].Id, "queued"), (logs[2].Id, "part two")]);
+        using var next = await client.GetAsync($"{seasonRoute}&sinceId={entries[^1].Id}&take=2", CancellationToken);
+        next.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var secondPage = await next.Deserialize<List<DownloadTaskLogDTO>>();
+        (secondPage.IsSuccess, secondPage.Errors.Count).ShouldBe((true, 0));
+        secondPage
+            .Value.ShouldNotBeNull()
+            .Select(x => (x.Id, x.Message))
+            .ShouldBe([(logs[3].Id, "sibling"), (logs[4].Id, "paused")]);
         using var page = await client.GetAsync($"{seasonRoute}&sinceId={logs[0].Id}&take=2", CancellationToken);
         using var tail = await client.GetAsync($"{seasonRoute}&sinceId={logs[3].Id}", CancellationToken);
         using var delete = await client.DeleteAsync($"{route}/{episode.Id}/?type=Episode&{scope}", CancellationToken);
@@ -232,6 +252,104 @@ public class DownloadTaskLogsEndpointIntegrationTests : BaseIntegrationTests
         retained
             .Select(x => (x.Id, x.ParentId, x.DownloadStatus))
             .ShouldBe(files.OrderBy(x => x.Id).Select(x => (x.Id, x.ParentId, DownloadStatus.Paused)));
+    }
+
+    [Test]
+    public async Task ShouldClearOnlyMatchingAlbumLogs_WhenServerOrLibraryWasWrongOnEarlierRequests()
+    {
+        using var container = await CreateContainer(62338, config =>
+        {
+            config.DatabaseOptions = options =>
+            {
+                options.PlexMusicLibraryCount = 1;
+                options.MusicArtistDownloadTasksCount = 2;
+                options.MusicAlbumDownloadTasksCount = 2;
+                options.MusicTrackDownloadTasksCount = 2;
+                options.MusicTrackFileDownloadTasksCount = 2;
+            };
+        });
+        using var db = container.DbContext;
+        await db.DownloadTaskMusicTrackFiles.ExecuteUpdateAsync(
+            s => s.SetProperty(x => x.DownloadStatus, DownloadStatus.Paused),
+            CancellationToken
+        );
+        var files = await db
+            .DownloadTaskMusicTrackFiles.Include(x => x.Parent)
+                .ThenInclude(x => x!.Parent)
+            .OrderBy(x => x.Parent!.Parent!.ParentId)
+            .ThenBy(x => x.Parent!.ParentId)
+            .ThenBy(x => x.ParentId)
+            .ThenBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        files.Count.ShouldBe(16);
+        var album = files[0].Parent!.Parent!;
+        foreach (var index in new[] { 0, 1, 2, 4, 8 })
+            await db.CreateDownloadClientLog(
+                files[index].ToKey(),
+                NotificationLevel.Information,
+                DownloadStatus.Paused,
+                $"part {index}"
+            );
+        var logs = await db.DownloadTaskTrackFileLogs.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        logs.Select(x => x.DownloadTaskFileId)
+            .ShouldBe([files[0].Id, files[1].Id, files[2].Id, files[4].Id, files[8].Id]);
+        using var client = container.GetApiClient();
+        await client.SignIn();
+        string Route(int server, int library) =>
+            $"{ApiRoutes.DownloadController}/logs/{album.Id}/?type=MusicAlbum&plexServerId={server}&plexLibraryId={library}";
+
+        foreach (
+            var wrong in new[]
+            {
+                Route(album.PlexServerId + 1, album.PlexLibraryId),
+                Route(album.PlexServerId, album.PlexLibraryId + 1),
+            }
+        )
+        {
+            using var response = await client.DeleteAsync(wrong, CancellationToken);
+            response.StatusCode.ShouldBe(HttpStatusCode.OK);
+            var result = await response.Deserialize<int>();
+            (result.IsSuccess, result.Errors.Count, result.Value).ShouldBe((true, 0, 0));
+            (
+                await db.DownloadTaskTrackFileLogs.OrderBy(x => x.Id).Select(x => x.Id).ToListAsync(CancellationToken)
+            ).ShouldBe(logs.Select(x => x.Id));
+        }
+        using var delete = await client.DeleteAsync(Route(album.PlexServerId, album.PlexLibraryId), CancellationToken);
+        delete.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var cleared = await delete.Deserialize<int>();
+        (cleared.IsSuccess, cleared.Errors.Count, cleared.Value).ShouldBe((true, 0, 3));
+        using var after = await container.Resolve<IReaparrDbContextFactory>().CreateAsync();
+        var survivors = await after.DownloadTaskTrackFileLogs.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        survivors
+            .Select(x =>
+                (x.Id, x.DownloadTaskFileId, x.DownloadTaskTrackId, x.DownloadTaskAlbumId, x.DownloadTaskArtistId)
+            )
+            .ShouldBe(
+                logs.Skip(3)
+                    .Select(x =>
+                        (
+                            x.Id,
+                            x.DownloadTaskFileId,
+                            x.DownloadTaskTrackId,
+                            x.DownloadTaskAlbumId,
+                            x.DownloadTaskArtistId
+                        )
+                    )
+            );
+        var retained = await after
+            .DownloadTaskMusicTrackFiles.Include(x => x.Parent)
+                .ThenInclude(x => x!.Parent)
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        retained
+            .Select(x => (x.Id, x.ParentId, x.Parent!.ParentId, x.Parent.Parent!.ParentId, x.DownloadStatus))
+            .ShouldBe(
+                files
+                    .OrderBy(x => x.Id)
+                    .Select(x =>
+                        (x.Id, x.ParentId, x.Parent!.ParentId, x.Parent.Parent!.ParentId, DownloadStatus.Paused)
+                    )
+            );
     }
 
     [Test]

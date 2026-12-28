@@ -29,9 +29,8 @@ public class DbContextExtensionsDownloadTaskLogMusicUnitTests : BaseUnitTest
             DownloadStatus.Downloading,
             "movie-control"
         );
-        var movieLog = await dbContext.DownloadTaskMovieFileLogs.SingleAsync(CancellationToken);
-        movieLog.Id.ShouldBe(1);
-        ((DbContext)dbContext).ChangeTracker.Clear();
+        var movieLogId = await dbContext.DownloadTaskMovieFileLogs.Select(x => x.Id).SingleAsync(CancellationToken);
+        movieLogId.ShouldBe(1);
 
         // Act
         await dbContext.CreateDownloadClientLog(
@@ -46,7 +45,7 @@ public class DbContextExtensionsDownloadTaskLogMusicUnitTests : BaseUnitTest
 
         // Assert
         var log = await dbContext.DownloadTaskTrackFileLogs.SingleAsync(CancellationToken);
-        log.Id.ShouldBe(movieLog.Id);
+        log.Id.ShouldBe(movieLogId);
         log.Message.ShouldBe("track-log");
         log.LogLevel.ShouldBe(NotificationLevel.Warning);
         log.Status.ShouldBe(DownloadStatus.Downloading);
@@ -127,38 +126,43 @@ public class DbContextExtensionsDownloadTaskLogMusicUnitTests : BaseUnitTest
     }
 
     [Test]
-    [Arguments(DownloadTaskType.MusicArtist)]
-    [Arguments(DownloadTaskType.MusicAlbum)]
-    [Arguments(DownloadTaskType.MusicTrack)]
-    [Arguments(DownloadTaskType.MusicTrackData)]
-    public async Task ShouldDeleteOnlyRequestedMusicLogs_WhenSiblingLogsExist(DownloadTaskType type)
+    [Arguments(DownloadTaskType.MusicArtist, 4)]
+    [Arguments(DownloadTaskType.MusicAlbum, 3)]
+    [Arguments(DownloadTaskType.MusicTrack, 2)]
+    [Arguments(DownloadTaskType.MusicTrackData, 1)]
+    public async Task ShouldDeleteOnlyRequestedMusicLogs_WhenSiblingLogsExist(DownloadTaskType type, int expectedCount)
     {
         // Arrange
         await SetupDatabase(62303, config =>
         {
             config.PlexMusicLibraryCount = 1;
             config.MusicArtistDownloadTasksCount = 2;
-            config.MusicAlbumDownloadTasksCount = 1;
-            config.MusicTrackDownloadTasksCount = 1;
-            config.MusicTrackFileDownloadTasksCount = 1;
+            config.MusicAlbumDownloadTasksCount = 2;
+            config.MusicTrackDownloadTasksCount = 2;
+            config.MusicTrackFileDownloadTasksCount = 2;
         });
         var dbContext = IDbContext;
         var musicFiles = await dbContext
             .DownloadTaskMusicTrackFiles.Include(x => x.Parent)
                 .ThenInclude(x => x!.Parent)
                     .ThenInclude(x => x!.Parent)
-            .OrderBy(x => x.PlexApiRatingKey)
+            .OrderBy(x => x.Parent!.Parent!.ParentId)
+            .ThenBy(x => x.Parent!.ParentId)
+            .ThenBy(x => x.ParentId)
+            .ThenBy(x => x.Id)
             .ToArrayAsync(CancellationToken);
+        musicFiles.Length.ShouldBe(16);
         var file = musicFiles[0];
-        var sibling = musicFiles[1];
-        dbContext.DownloadTaskTrackFileLogs.AddRange(MusicLog(file, "target"), MusicLog(sibling, "sibling"));
+        var logs = new[]
+        {
+            MusicLog(file, "first part"),
+            MusicLog(musicFiles[1], "second part"),
+            MusicLog(musicFiles[2], "other track"),
+            MusicLog(musicFiles[4], "other album"),
+            MusicLog(musicFiles[8], "other artist"),
+        };
+        dbContext.DownloadTaskTrackFileLogs.AddRange(logs);
         await dbContext.SaveChangesAsync(CancellationToken);
-        (
-            await dbContext
-                .DownloadTaskTrackFileLogs.OrderBy(x => x.Id)
-                .Select(x => x.Message)
-                .ToListAsync(CancellationToken)
-        ).ShouldBe(["target", "sibling"]);
         var key = file.ToKey() with
         {
             Type = type,
@@ -172,17 +176,43 @@ public class DbContextExtensionsDownloadTaskLogMusicUnitTests : BaseUnitTest
         };
 
         // Act
+        var read = await dbContext.GetDownloadTaskLogsAsync(key, null, null, CancellationToken);
         var result = await dbContext.DeleteDownloadTaskLogsAsync(key, CancellationToken);
 
         // Assert
-        result.IsSuccess.ShouldBeTrue();
-        result.Errors.Count.ShouldBe(0);
-        result.Value.ShouldBe(1);
-        (
-            await dbContext
-                .DownloadTaskTrackFileLogs.Select(x => new { x.DownloadTaskFileId, x.Message })
-                .ToListAsync(CancellationToken)
-        ).ShouldBe([new { DownloadTaskFileId = sibling.Id, Message = "sibling" }]);
+        (read.IsSuccess, read.Errors.Count).ShouldBe((true, 0));
+        read.Value.Select(x => (x.Id, x.Message)).ShouldBe(logs.Take(expectedCount).Select(x => (x.Id, x.Message)));
+        (result.IsSuccess, result.Errors.Count, result.Value).ShouldBe((true, 0, expectedCount));
+        using var after = IDbContext;
+        var survivors = await after.DownloadTaskTrackFileLogs.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        survivors
+            .Select(x =>
+                (
+                    x.Id,
+                    x.DownloadTaskFileId,
+                    x.DownloadTaskTrackId,
+                    x.DownloadTaskAlbumId,
+                    x.DownloadTaskArtistId,
+                    x.Message
+                )
+            )
+            .ShouldBe(
+                logs.Skip(expectedCount)
+                    .Select(x =>
+                        (
+                            x.Id,
+                            x.DownloadTaskFileId,
+                            x.DownloadTaskTrackId,
+                            x.DownloadTaskAlbumId,
+                            x.DownloadTaskArtistId,
+                            x.Message
+                        )
+                    )
+            );
+        var retained = await after.DownloadTaskMusicTrackFiles.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        retained
+            .Select(x => (x.Id, x.ParentId, x.DownloadStatus))
+            .ShouldBe(musicFiles.OrderBy(x => x.Id).Select(x => (x.Id, x.ParentId, x.DownloadStatus)));
     }
 
     private static DownloadTaskTrackFileLog MusicLog(DownloadTaskMusicTrackFile file, string message) =>
