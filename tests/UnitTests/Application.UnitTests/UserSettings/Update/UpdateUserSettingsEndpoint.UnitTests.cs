@@ -140,6 +140,54 @@ public class UpdateUserSettingsEndpointUnitTests
     }
 
     [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldWakeOnlyForChangesToTheFirstMatchingServerRow(bool disabledFirst)
+    {
+        // Arrange
+        await SetupDatabase(77906, config => config.PlexServerCount = 1);
+        var server = await IDbContext.PlexServers.SingleAsync(CancellationToken);
+        var settings = new UserSettings();
+        var schedule = new ServerDownloadSchedule
+        {
+            Enabled = true,
+            Days = new() { ["Monday"] = new() { ["09:00"] = DownloadSchedule.Pause } },
+        };
+        var row = PlexServerSettingItemModule.Create("Target", server.MachineIdentifier);
+        settings.ServerSettings.Data.Add(row with { DownloadSchedule = disabledFirst ? schedule with { Enabled = false } : null });
+        settings.ServerSettings.Data.Add(row with { DownloadSchedule = schedule });
+        var scheduler = Mock.Mock<IScheduler>();
+        scheduler.Setup(x => x.TriggerJob(UpdateScheduledDownloadLimitsJob.GetJobKey(), null, CancellationToken.None))
+            .Returns(ValueTask.CompletedTask);
+        var queue = Mock.Mock<IDownloadQueue>();
+        queue.Setup(x => x.CheckDownloadQueue(It.Is<List<int>>(ids => ids.Count == 1 && ids[0] == server.Id), CancellationToken.None))
+            .ReturnOk();
+
+        // Editing the shadowed row does not change the effective schedule.
+        var request = UserSettingsSerializer.Deserialize(UserSettingsSerializer.Serialize(settings)).ToDTO();
+        request.ServerSettings.Data[1] = row with { DownloadSchedule = schedule with { UseReaparrTime = true } };
+        var unchanged = await TestEndpointHandleAsync(
+            new UpdateUserSettingsEndpointRequest { SettingsModelDto = request },
+            services => services.AddSingleton<IUserSettings>(settings)
+        );
+        unchanged.StatusCode.ShouldBe(200);
+        queue.Verify(x => x.CheckDownloadQueue(It.IsAny<List<int>>(), CancellationToken.None), Times.Never());
+        scheduler.Verify(x => x.TriggerJob(UpdateScheduledDownloadLimitsJob.GetJobKey(), null, CancellationToken.None), Times.Never());
+
+        // Moving that same row to the front activates the restriction immediately.
+        var reordered = UserSettingsSerializer.Deserialize(UserSettingsSerializer.Serialize(settings)).ToDTO();
+        reordered.ServerSettings.Data.Reverse();
+        var changed = await TestEndpointHandleAsync(
+            new UpdateUserSettingsEndpointRequest { SettingsModelDto = reordered },
+            services => services.AddSingleton<IUserSettings>(settings)
+        );
+        changed.StatusCode.ShouldBe(200);
+        settings.ServerSettings.GetDownloadSchedule(server.MachineIdentifier).ShouldNotBeNull().Enabled.ShouldBeTrue();
+        queue.Verify(x => x.CheckDownloadQueue(It.IsAny<List<int>>(), CancellationToken.None), Times.Once());
+        scheduler.Verify(x => x.TriggerJob(UpdateScheduledDownloadLimitsJob.GetJobKey(), null, CancellationToken.None), Times.Once());
+    }
+
+    [Test]
     public async Task ShouldWakeQueuesImmediately_WhenGlobalPauseIsAppliedOrRemoved()
     {
         var settings = new UserSettings();

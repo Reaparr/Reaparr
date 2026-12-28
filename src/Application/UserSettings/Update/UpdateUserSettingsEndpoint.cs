@@ -159,12 +159,12 @@ public class UpdateUserSettingsEndpoint : Endpoint<UpdateUserSettingsEndpointReq
     )
     {
         var active = new Dictionary<string, ServerDownloadSchedule>(StringComparer.Ordinal);
-        foreach (var server in previous.Data)
+        foreach (var server in previous.Data.DistinctBy(x => x.MachineIdentifier, StringComparer.Ordinal))
             if (server.DownloadSchedule is { Enabled: true } schedule)
-                active.TryAdd(server.MachineIdentifier, schedule);
+                active.Add(server.MachineIdentifier, schedule);
 
         var changed = new List<string>();
-        foreach (var server in updated.Data)
+        foreach (var server in updated.Data.DistinctBy(x => x.MachineIdentifier, StringComparer.Ordinal))
         {
             if (server.DownloadSchedule is not { Enabled: true } schedule)
                 continue;
