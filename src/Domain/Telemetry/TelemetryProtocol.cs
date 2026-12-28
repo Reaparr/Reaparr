@@ -7,6 +7,7 @@ namespace Reaparr.Domain;
 public static class TelemetryProtocol
 {
     public const string ActivitySourceName = "Reaparr";
+    public const string StartupSettingsLoaded = "Reaparr.StartupSettingsLoaded";
     public const string SessionIdHeader = "X-POSTHOG-SESSION-ID";
     public const string SessionIdTag = "sessionId";
     public const string DistinctIdTag = "posthogDistinctId";

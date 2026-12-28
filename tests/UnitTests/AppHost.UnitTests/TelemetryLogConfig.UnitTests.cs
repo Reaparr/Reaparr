@@ -88,7 +88,13 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
     }
 
     [Test]
-    public async Task ShouldExportStartupTraceWithFatalResult_WhenDatabaseRecoveryFailsBeforeHostStarts()
+    [Arguments(true, true)]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    public async Task ShouldExportStartupFailureOnlyWithLoadedConsent_WhenInitializationFailsBeforeHostStarts(
+        bool configLoaded,
+        bool reportingEnabled
+    )
     {
         // Arrange
         var traces = new ConcurrentQueue<byte[]>();
@@ -114,6 +120,13 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
         builder.Services.ConfigureTelemetry(build, runtime);
         builder.Services.Configure<AspNetCoreTraceInstrumentationOptions>(options => options.Filter = _ => false);
         builder.Services.AddSingleton(_ => new ActivitySource(TelemetryProtocol.ActivitySourceName));
+        var settings = new UserSettings();
+        var user = new Mock<IUserService>(MockBehavior.Strict);
+        builder.Services.AddSingleton<IAppBuildInfo>(build);
+        builder.Services.AddSingleton<IAppRuntimeInfo>(runtime);
+        builder.Services.AddSingleton<IUserSettings>(settings);
+        builder.Services.AddSingleton(user.Object);
+        builder.Services.AddSingleton<ITelemetry, Telemetry>();
         var config = new Mock<IConfigManager>(MockBehavior.Strict);
         var database = new Mock<IReaparrDbContextManager>(MockBehavior.Strict);
         builder.Services.AddSingleton(config.Object);
@@ -127,6 +140,9 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
             .Returns(() =>
             {
                 startup = Activity.Current;
+                if (!configLoaded)
+                    return Result.Fail(new ExceptionalError(failure));
+                settings.GeneralSettings.ShareUsageAndErrorReports = reportingEnabled;
                 return Result.Ok();
             })
             .Verifiable(Times.Once());
@@ -137,7 +153,7 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
                 await Task.Yield();
                 return Result.Fail(new ExceptionalError(failure));
             })
-            .Verifiable(Times.Once());
+            .Verifiable(configLoaded ? Times.Once() : Times.Never());
 
         // Act
         var result = await Program.RunApplicationAsync(app, build, runtime, CancellationToken);
@@ -155,10 +171,16 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
         fatal.SpanId.ShouldBe(span.SpanId);
         fatal.Properties.ShouldNotContainKey(TelemetryProtocol.SessionIdTag);
         fatal.Properties.ShouldNotContainKey(TelemetryProtocol.DistinctIdTag);
-        var payload = traces.Single(body =>
-            body.AsSpan().IndexOf(Convert.FromHexString(span.SpanId.ToHexString())) >= 0
-        );
-        payload.AsSpan().IndexOf(Convert.FromHexString(span.TraceId.ToHexString())).ShouldBeGreaterThanOrEqualTo(0);
+        if (configLoaded && reportingEnabled)
+        {
+            var payload = traces.Single(body =>
+                body.AsSpan().IndexOf(Convert.FromHexString(span.SpanId.ToHexString())) >= 0
+            );
+            payload.AsSpan().IndexOf(Convert.FromHexString(span.TraceId.ToHexString())).ShouldBeGreaterThanOrEqualTo(0);
+        }
+        else
+            traces.ShouldBeEmpty();
+        user.Verify(x => x.GetTelemetryId(), Times.Never());
         config.Verify();
         database.Verify();
         await receiver.StopAsync(CancellationToken);
