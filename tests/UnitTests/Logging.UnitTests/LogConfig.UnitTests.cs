@@ -133,10 +133,11 @@ public class LogConfigUnitTests : BaseUnitTest
     }
 
     [Test]
-    [Arguments(null)]
-    [Arguments("")]
-    [Arguments("active-session")]
-    public async Task ShouldTrimOnlyRedundantPostHogAttributes_WhenSeqAlsoReceivesDebugLogs(string? sessionId)
+    [Arguments(null, false)]
+    [Arguments("", false)]
+    [Arguments("active-session", false)]
+    [Arguments("active-session", true)]
+    public async Task ShouldApplyPostHogPrivacyWithoutChangingSeqOrFileLogs(string? sessionId, bool unmasked)
     {
         // Arrange
         var directory = Directory.CreateTempSubdirectory(nameof(LogConfigUnitTests));
@@ -163,8 +164,9 @@ public class LogConfigUnitTests : BaseUnitTest
         });
         await receiver.StartAsync(CancellationToken);
         var host = receiver.Urls.Single();
-        var runtime = new MockAppRuntimeInfo { SEQ_Url = host };
+        var runtime = new MockAppRuntimeInfo { SEQ_Url = host, IsUnmasked = unmasked };
         var build = new MockAppBuildInfo { TelemetryHost = host, TelemetryProjectToken = "phc_loopback_test" };
+        var taskId = Guid.Parse("7e46fd77-e1a0-4f23-99e9-36309cf9638b");
 
         var context = new DefaultHttpContext();
         context.Request.Method = HttpMethods.Get;
@@ -188,7 +190,23 @@ public class LogConfigUnitTests : BaseUnitTest
                 .Here()
                 .DebugApiCall(context);
             logger.ForContext("DownloadProgress", true).Debug("Local transfer update {Percentage}", 42);
-            logger.Information("Download summary {Outcome}", "Succeeded");
+            logger.ForContext("EventName", "DownloadFinished")
+                .Information(
+                    "Download summary {DownloadTaskId} ({MediaFileName}) ended with {Outcome}: {FileSizeBytes} bytes in {DurationMilliseconds} ms at {AverageSpeedBytesPerSecond} bytes/s",
+                    taskId,
+                    "private-video.mkv",
+                    "Succeeded",
+                    4294967296L,
+                    8192,
+                    524288000
+                );
+            logger.Debug(
+                "Moving {DownloadTaskFullTitle} from {SourcePath} to {DestinationPath}",
+                "private-title",
+                "/private-source/video",
+                "/private-target/video"
+            );
+            logger.Warning("Skipped library {LibraryName}", "Plex account private-inline-library");
         }
         await receiver.StopAsync(CancellationToken);
 
@@ -196,8 +214,17 @@ public class LogConfigUnitTests : BaseUnitTest
         var exported = string.Concat(logs);
         exported.ShouldNotContain("Local transfer update");
         exported.ShouldContain("Download summary");
-        exported.ShouldContain("/api/probe");
-        exported.ShouldContain("RequestPath");
+        exported.ShouldContain("DownloadFinished");
+        exported.ShouldContain(taskId.ToString());
+        exported.ShouldContain("Succeeded");
+        exported.ShouldContain("4294967296 bytes in 8192 ms at 524288000 bytes/s");
+        exported.ShouldContain("Moving {DownloadTaskFullTitle} from {SourcePath} to {DestinationPath}");
+        exported.ShouldNotContain("Skipped library");
+        exported.ShouldContain("{Method}: {RequestPath}");
+        exported.Contains("/api/probe", StringComparison.Ordinal).ShouldBe(unmasked);
+        exported.Contains("movies", StringComparison.Ordinal).ShouldBe(unmasked && context.Request.Query.Count > 0);
+        if (!unmasked)
+            exported.ShouldContain("***MASKED***");
         exported.ShouldContain("job-fire-id");
         exported.ShouldContain("person-test");
         exported.ShouldContain("telemetry_name");
@@ -221,7 +248,15 @@ public class LogConfigUnitTests : BaseUnitTest
         var lines = string.Join('\n', seq).Split('\n', StringSplitOptions.RemoveEmptyEntries);
         lines.Count(line => line.Contains("Local transfer update", StringComparison.Ordinal)).ShouldBe(1);
         var file = Directory.GetFiles(directory.FullName, "log*.txt").ShouldHaveSingleItem();
-        (await File.ReadAllTextAsync(file, CancellationToken)).ShouldContain("Local transfer update 42");
+        var fileContent = await File.ReadAllTextAsync(file, CancellationToken);
+        fileContent.ShouldContain("Local transfer update 42");
+        fileContent.ShouldContain("Plex account private-inline-library");
+        foreach (var value in new[] { "private-video.mkv", "private-title", "/private-source/video", "/private-target/video" })
+        {
+            exported.Contains(value, StringComparison.Ordinal).ShouldBe(unmasked);
+            fileContent.ShouldContain(value);
+            lines.ShouldContain(line => line.Contains(value, StringComparison.Ordinal));
+        }
         using var local = JsonDocument.Parse(
             lines.Single(line => line.Contains("request-test", StringComparison.Ordinal))
         );
