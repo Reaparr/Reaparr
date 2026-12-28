@@ -84,7 +84,6 @@ export interface ITelemetry {
 	languageSettingsChanged(): void;
 	networkSettingsChanged(): void;
 	debugSettingsChanged(): void;
-	serverDownloadLimitChanged(machineIdentifier: string): void;
 	serverStreamDownloaderChanged(serverId: number): void;
 	downloadScheduleSaved(): void;
 	downloadScheduleResetRequested(): void;

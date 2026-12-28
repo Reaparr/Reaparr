@@ -27,17 +27,14 @@ describe('SettingsStore server download schedule saves', () => {
 
 	const oldSchedule: ServerDownloadSchedule = {
 		enabled: false,
-		timeZone: 'Europe/Amsterdam',
-		windows: [{ days: [1, 2, 3, 4, 5], fromMinute: 540, untilMinute: 1020 }],
+		useReaparrTime: false,
+		days: { Monday: { '00:00': -1, '09:00': null, '17:00': -1 } },
 	};
 
 	const newSchedule: ServerDownloadSchedule = {
 		enabled: true,
-		timeZone: 'Europe/Paris',
-		windows: [
-			{ days: [1, 3, 5], fromMinute: 600, untilMinute: 1080 },
-			{ days: [6, 7], fromMinute: 1320, untilMinute: 180 },
-		],
+		useReaparrTime: false,
+		days: { Monday: { '10:00': 600, '18:00': -1 }, Sunday: { '22:00': null } },
 	};
 
 	function createSettings(): SettingsModelDTO {
@@ -46,19 +43,17 @@ describe('SettingsStore server download schedule saves', () => {
 			{
 				machineIdentifier: 'server-1',
 				plexServerName: 'Media',
-				downloadSpeedLimit: 128,
 				allowStreamDownloader: true,
 				downloadSchedule: oldSchedule,
 			},
 			{
 				machineIdentifier: 'server-2',
 				plexServerName: 'Archive',
-				downloadSpeedLimit: 64,
 				allowStreamDownloader: false,
 				downloadSchedule: {
 					enabled: false,
-					timeZone: null,
-					windows: [],
+					useReaparrTime: true,
+					days: {},
 				},
 			},
 		];
@@ -92,9 +87,9 @@ describe('SettingsStore server download schedule saves', () => {
 		expect(store.getServerSettings('server-1')?.downloadSchedule).toEqual(newSchedule);
 		expect(store.getServerSettings('server-2')).toEqual(settings.serverSettings.data[1]);
 
-		newSchedule.windows[0]!.fromMinute = 999;
-		expect(store.getServerSettings('server-1')?.downloadSchedule?.windows[0]?.fromMinute).toBe(600);
-		newSchedule.windows[0]!.fromMinute = 600;
+		newSchedule.days.Monday!['10:00'] = 999;
+		expect(store.getServerSettings('server-1')?.downloadSchedule?.days.Monday?.['10:00']).toBe(600);
+		newSchedule.days.Monday!['10:00'] = 600;
 
 		await vi.advanceTimersByTimeAsync(600);
 		expect(mock.history.put).toHaveLength(1);

@@ -35,6 +35,21 @@ describe('ServerDownloadStatus', () => {
 		return element;
 	}
 
+	test('Should show no scheduled start for a fully paused week', async () => {
+		container = document.createElement('div');
+		document.body.append(container);
+		const vnode = h(ServerDownloadStatus, {
+			plexServerId: 1,
+			isDownloadsPausedByUser: false,
+			downloadScheduleStatus: { isAllowed: false, isCustom: false, usesFallbackTimeZone: false, timeZone: 'UTC', nextChangeAt: null },
+		});
+		vnode.appContext = useNuxtApp().vueApp._context;
+		render(vnode, container);
+		await nextTick();
+		expect(getControl('[data-cy="server-download-status-next-change"]').textContent).toContain('No scheduled start');
+		expect(getControl('[data-cy="server-download-status-toggle"]').textContent).toContain('Pause');
+	});
+
 	test('Should show mixed pause reasons and server-local next start, then resume with busy protection', async () => {
 		// Arrange
 		const server = generatePlexServers({ config: { seed: 77920, plexServerCount: 1 } })[0]!;
@@ -49,6 +64,8 @@ describe('ServerDownloadStatus', () => {
 			isDownloadsPausedByUser: true,
 			downloadScheduleStatus: {
 				timeZone: 'America/New_York',
+				isCustom: true,
+				usesFallbackTimeZone: false,
 				isAllowed: false,
 				nextChangeAt: '2026-12-27T07:30:00.000Z',
 			},
@@ -60,7 +77,7 @@ describe('ServerDownloadStatus', () => {
 		// Assert: both holds are reported and the next start uses the server time zone, not the browser time zone.
 		expect(getControl('[data-cy="server-download-status-paused-manually"]').textContent).toContain('Paused manually');
 		expect(getControl('[data-cy="server-download-status-outside-window"]').textContent).toContain(
-			'Outside allowed download windows',
+			'Paused by schedule',
 		);
 		const nextChange = getControl('[data-cy="server-download-status-next-change"]').textContent ?? '';
 		expect(nextChange).toContain('2:30');

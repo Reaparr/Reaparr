@@ -3,6 +3,11 @@ import { enUS, fr } from 'date-fns/locale';
 import { TZDate } from '@date-fns/tz';
 import type { MaybeRefOrGetter } from 'vue';
 
+export function formatDownloadScheduleTimeZone(timeZone: string, now: Date): string {
+	const date = new TZDate(now.getTime(), timeZone);
+	return `${timeZone} (UTC${format(date, 'xxx')})`;
+}
+
 // Schedule slots are local wall-clock times, not instants to convert between timezones.
 const slotDates = Array.from({ length: 49 }, (_, slot) => new TZDate(2000, 0, 1, 0, slot * 30, 0, 'UTC'));
 

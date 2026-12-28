@@ -54,26 +54,21 @@
 			:title="$t('components.server-download-status.settings-title')"
 			:text="$t('components.server-download-status.settings-text')">
 			<ServerDownloadStatus
+				as-toggle
 				:plex-server-id="plexServer.id"
-				:is-downloads-paused-by-user="plexServer.isDownloadsPausedByUser"
-				:download-schedule-status="plexServer.downloadScheduleStatus" />
+				:is-downloads-paused-by-user="plexServer.isDownloadsPausedByUser" />
 		</HelpRow>
 
 		<!-- Download Schedule -->
-		<div class="server-config-row q-mt-md">
+		<HelpRow
+			class="server-config-row"
+			:label="$t('components.server-download-schedule.title')"
+			:title="$t('components.server-download-schedule.use-custom-schedule')"
+			:text="$t('components.server-download-schedule.custom-schedule-help')">
 			<ServerDownloadScheduleEditor
 				:key="plexServer.machineIdentifier"
 				:plex-server="plexServer"
 				@saved="onScheduleSaved" />
-		</div>
-
-		<!-- Download Speed Limit -->
-		<HelpRow
-			class="server-config-row"
-			:label="$t('help.server-dialog.server-config.download-speed-limit.label')"
-			:title="$t('help.server-dialog.server-config.download-speed-limit.title')"
-			:text="$t('help.server-dialog.server-config.download-speed-limit.text')">
-			<DownloadLimitInput :machine-identifier="plexServer.machineIdentifier" />
 		</HelpRow>
 	</template>
 

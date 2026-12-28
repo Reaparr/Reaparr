@@ -57,7 +57,6 @@ describe('ServerStore.getServers()', () => {
 		settingsStore.serverSettings.data = [{
 			machineIdentifier: server.machineIdentifier,
 			plexServerName: 'Custom Home NAS',
-			downloadSpeedLimit: 0,
 			allowStreamDownloader: false,
 		}];
 		expect(serverStore.getServerName(server.id)).toBe('Custom Home NAS');

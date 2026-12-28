@@ -76,7 +76,6 @@ export function generateSettingsModel({
 				return {
 					machineIdentifier: x.machineIdentifier,
 					plexServerName: '',
-					downloadSpeedLimit: 0,
 					allowStreamDownloader: false,
 				};
 			}),

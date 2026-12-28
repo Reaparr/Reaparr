@@ -1033,8 +1033,6 @@ export type ListOfPlexServerSettingItemModule = PlexServerSettingItemModule[];
 
 export type ListOfServerDownloadProgressDTO = ServerDownloadProgressDTO[];
 
-export type ListOfServerDownloadWindow = ServerDownloadWindow[];
-
 export type ListOfString = string[];
 
 export interface LiveLogEventDTO {
@@ -1921,8 +1919,6 @@ export interface PlexServerLocationDTO {
 export interface PlexServerSettingItemModule {
   allowStreamDownloader: boolean;
   downloadSchedule?: null | ServerDownloadSchedule;
-  /** @format int32 */
-  downloadSpeedLimit: number;
   machineIdentifier: string;
   plexServerName: string;
 }
@@ -2583,24 +2579,20 @@ export interface ServerDownloadProgressMessagePackDTO {
 }
 
 export interface ServerDownloadSchedule {
+  days: DictionaryOfStringAndDictionaryOfStringAndNullableOfInt32;
   enabled: boolean;
-  timeZone?: null | string;
-  windows: ListOfServerDownloadWindow;
+  useReaparrTime: boolean;
 }
 
 export interface ServerDownloadScheduleStatusDTO {
   isAllowed: boolean;
+  isCustom: boolean;
+  /** @format int32 */
+  limitKb?: null | number;
   /** @format date-time */
   nextChangeAt?: null | string;
   timeZone?: null | string;
-}
-
-export interface ServerDownloadWindow {
-  days: ListOfInt32;
-  /** @format int32 */
-  fromMinute: number;
-  /** @format int32 */
-  untilMinute: number;
+  usesFallbackTimeZone: boolean;
 }
 
 export interface ServerIdentityDTO {

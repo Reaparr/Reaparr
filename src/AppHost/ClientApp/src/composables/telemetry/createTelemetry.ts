@@ -121,7 +121,6 @@ export function createTelemetry(client?: Pick<PostHog, 'capture'>): ITelemetry {
 		languageSettingsChanged() { capture(Event.FrontendSettingsInteraction, { action: Action.Update, settings_module: Module.Language }); },
 		networkSettingsChanged() { capture(Event.FrontendSettingsInteraction, { action: Action.Update, settings_module: Module.Network }); },
 		debugSettingsChanged() { capture(Event.FrontendSettingsInteraction, { action: Action.Update, settings_module: Module.Debug }); },
-		serverDownloadLimitChanged(machineIdentifier: string) { capture(Event.FrontendSettingsInteraction, { action: Action.Update, settings_module: Module.Server, machine_identifier: machineIdentifier }); },
 		serverStreamDownloaderChanged(serverId: number) { capture(Event.FrontendSettingsInteraction, { action: Action.Update, settings_module: Module.Server, server_id: serverId }); },
 		downloadScheduleSaved() { capture(Event.FrontendSettingsInteraction, { action: Action.Save, settings_module: Module.DownloadManager }); },
 		downloadScheduleResetRequested() { capture(Event.FrontendSettingsInteraction, { action: Action.Reset, settings_module: Module.DownloadManager }); },

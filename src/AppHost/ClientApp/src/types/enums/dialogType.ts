@@ -28,6 +28,7 @@ export enum DialogType {
 	RefreshAccountAccessDialog = 'refresh-account-access-dialog',
 	RefreshMediaDialog = 'refresh-media-dialog',
 	ServerDeleteConfirmationDialog = 'server-delete-confirmation-dialog',
+	ServerDownloadScheduleDialog = 'server-download-schedule-dialog',
 	ServerHideConfirmationDialog = 'server-hide-confirmation-dialog',
 	ServerSettingsDialog = 'server-settings-dialog',
 	SyncServerMediaDialog = 'sync-server-media-dialog',
