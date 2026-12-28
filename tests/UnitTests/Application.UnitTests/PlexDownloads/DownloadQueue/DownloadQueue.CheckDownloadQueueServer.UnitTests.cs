@@ -338,7 +338,8 @@ public class DownloadQueueCheckDownloadQueueUnitTests : BaseUnitTest<DownloadQue
         );
         var clock = new Mock<TimeProvider>();
         clock.Setup(x => x.GetUtcNow()).Returns(DateTimeOffset.UnixEpoch);
-        var queue = Mock.Create<DownloadQueue>(new NamedParameter("timeProvider", clock.Object));
+        using var calendar = Mock.Create<ServerDownloadCalendar>(new NamedParameter("clock", clock.Object));
+        var queue = Mock.Create<DownloadQueue>(new NamedParameter("timeProvider", clock.Object), new NamedParameter("calendar", calendar));
         var scheduler = Mock.Mock<IDownloadTaskScheduler>();
         scheduler
             .Setup(x => x.GetCurrentlyDownloadingKeysByServer(server.Id))

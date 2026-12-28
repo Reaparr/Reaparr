@@ -329,7 +329,7 @@ public class StartDownloadTaskCommandHandoffUnitTests : BaseCommandUnitTest<Star
                     .ReturnsAsync(true)
                     .Verifiable(Times.Once());
                 scheduler
-                    .Setup(x => x.StopDownloadTaskJob(started, CancellationToken.None, true))
+                    .Setup(x => x.StopDownloadTaskJob(started, CancellationToken.None, true, true))
                     .ReturnsAsync(Result.Ok())
                     .Verifiable(Times.Once());
             }

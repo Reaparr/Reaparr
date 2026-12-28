@@ -23,16 +23,13 @@ public class StartDownloadTaskCommandMovieUnitTests : BaseUnitTest<StartDownload
         var db = IDbContext;
         var file = await db.DownloadTaskMovieFile.FirstAsync(CancellationToken);
         await db.SetDownloadStatus(file.ToKey(), DownloadStatus.Paused);
-        var clock = new Mock<TimeProvider>();
-        clock.Setup(x => x.GetUtcNow()).Returns(DateTimeOffset.UnixEpoch);
+        Mock.Mock<TimeProvider>().Setup(x => x.GetUtcNow()).Returns(DateTimeOffset.UnixEpoch);
         Mock.Container.Resolve<IUserSettings>().DownloadManagerSettings.DownloadSchedule = new DownloadSchedule
         {
             Enabled = true,
             Days = new() { ["Thursday"] = new() { ["00:00"] = DownloadSchedule.Pause } },
         };
-        var handler = Mock.Create<StartDownloadTaskCommandHandler>(new NamedParameter("timeProvider", clock.Object));
-
-        var result = await handler.ExecuteAsync(new StartDownloadTaskCommand(file.Id), CancellationToken);
+        var result = await Sut.ExecuteAsync(new StartDownloadTaskCommand(file.Id), CancellationToken);
 
         result.IsFailed.ShouldBeTrue();
         (await db.GetDownloadStatusAsync(file.ToKey())).ShouldBe(DownloadStatus.Paused);
