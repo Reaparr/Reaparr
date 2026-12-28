@@ -109,10 +109,23 @@ public class StopDownloadTaskCommandHandler : ICommandHandler<StopDownloadTaskCo
                     return await FinishAsync(stopMoveResult.LogIfFailed());
             }
 
-            // A rename can win cancellation, leaving the only completed copy in the download folder.
-            var status = await _dbContext.GetDownloadStatusAsync(downloadTaskKey);
-            if (status is null)
+            // The job can write bytes or finish a rename while Stop waits for cancellation.
+            IQueryable<DownloadTaskFileBase> files = downloadTaskKey.Type switch
+            {
+                DownloadTaskType.MovieData => _dbContext.DownloadTaskMovieFile,
+                DownloadTaskType.EpisodeData => _dbContext.DownloadTaskTvShowEpisodeFile,
+                DownloadTaskType.PhotoAsset => _dbContext.DownloadTaskPhotoImageFiles,
+                DownloadTaskType.MusicTrackData => _dbContext.DownloadTaskMusicTrackFiles,
+                DownloadTaskType.OtherVideoData => _dbContext.DownloadTaskOtherVideoFiles,
+                _ => throw new InvalidOperationException($"Unexpected download file type: {downloadTaskKey.Type}"),
+            };
+            var current = await files
+                .Where(x => x.Id == downloadTaskKey.Id)
+                .Select(x => new { x.DownloadStatus, x.DataReceived })
+                .FirstOrDefaultAsync(CancellationToken.None);
+            if (current is null)
                 continue;
+            var status = current.DownloadStatus;
             if (
                 command.DeleteFiles
                 && (
@@ -138,14 +151,14 @@ public class StopDownloadTaskCommandHandler : ICommandHandler<StopDownloadTaskCo
                                         or DownloadStatus.SourceUnavailable
                                         or DownloadStatus.Restarting
                                 || (
-                                    downloadTask.DataReceived == 0
+                                    current.DataReceived == 0
                                     // Cancellation during URL lookup can pause a queued restart before any write.
                                     && (
                                         !isDownloading
                                         || status == DownloadStatus.Queued
                                         || downloadTask.DownloadStatus == DownloadStatus.Queued
                                     )
-                                    && status.Value.ToDownloadTaskPhase() != DownloadTaskPhase.FileTransfer
+                                    && status.ToDownloadTaskPhase() != DownloadTaskPhase.FileTransfer
                                 )
                             ),
                     },
@@ -155,12 +168,11 @@ public class StopDownloadTaskCommandHandler : ICommandHandler<StopDownloadTaskCo
                 var reconciled =
                     (
                         status is DownloadStatus.Paused or DownloadStatus.AutoPaused
-                        || status.Value.ToDownloadTaskPhase() == DownloadTaskPhase.FileTransfer
+                        || status.ToDownloadTaskPhase() == DownloadTaskPhase.FileTransfer
                     )
                     && await _dbContext.GetDownloadStatusAsync(downloadTaskKey) == DownloadStatus.Stopped;
                 if (reconciled)
-                    continueMoveQueue |=
-                        isMoving || status.Value.ToDownloadTaskPhase() == DownloadTaskPhase.FileTransfer;
+                    continueMoveQueue |= isMoving || status.ToDownloadTaskPhase() == DownloadTaskPhase.FileTransfer;
                 if (deleteFilesResult.IsCancelledOrFailed)
                     return await FinishAsync(deleteFilesResult.LogIfFailed());
                 if (reconciled)
@@ -186,7 +198,7 @@ public class StopDownloadTaskCommandHandler : ICommandHandler<StopDownloadTaskCo
                 DownloadStatus.Stopped,
                 cancellationToken
             );
-            continueMoveQueue |= isMoving || status.Value.ToDownloadTaskPhase() == DownloadTaskPhase.FileTransfer;
+            continueMoveQueue |= isMoving || status.ToDownloadTaskPhase() == DownloadTaskPhase.FileTransfer;
         }
 
         return await FinishAsync(Result.Ok());
