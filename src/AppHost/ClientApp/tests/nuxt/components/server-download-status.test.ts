@@ -3,9 +3,10 @@ import { fireEvent, waitFor } from '@testing-library/dom';
 import { h, nextTick, render } from 'vue';
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { baseSetup, baseVars, getAxiosMock } from '@services-test-base';
-import { generatePlexServers, generateResultDTO } from '@mock';
+import { generateFailedResultDTO, generatePlexServers, generateResultDTO } from '@mock';
 import { PlexServerPaths } from '@api-urls';
 import { useServerStore } from '@store';
+import { Notify } from 'quasar';
 import ServerDownloadStatus from '@/components/Views/Downloads/ServerDownloadStatus.vue';
 
 describe('ServerDownloadStatus', () => {
@@ -34,6 +35,27 @@ describe('ServerDownloadStatus', () => {
 		if (!element) throw new Error(`Missing element: ${selector}`);
 		return element;
 	}
+
+	test.each([true, false])('Should notify when the server command fails (resuming: %s)', async (resuming) => {
+		const server = generatePlexServers({ config: { seed: 77921, plexServerCount: 1 } })[0]!;
+		const notify = vi.spyOn(Notify, 'create').mockReturnValue(() => {});
+		const command = resuming ? PlexServerPaths.resumePlexServerDownloadsEndpoint(server.id) : PlexServerPaths.pausePlexServerDownloadsEndpoint(server.id);
+		mock.onPut(command).reply(200, generateFailedResultDTO({ statusCode: 500 }));
+		mock.onGet(PlexServerPaths.getPlexServerByIdEndpoint(server.id)).reply(200, generateResultDTO({ ...server, isDownloadsPausedByUser: !resuming }));
+		const appContext = useNuxtApp().vueApp._context;
+		container = document.createElement('div');
+		document.body.append(container);
+		const vnode = h(ServerDownloadStatus, { plexServerId: server.id, isDownloadsPausedByUser: resuming });
+		vnode.appContext = appContext;
+		render(vnode, container);
+		await nextTick();
+
+		fireEvent.click(getControl('button'));
+		await waitFor(() => expect(notify).toHaveBeenCalledWith(expect.objectContaining({
+			type: 'negative',
+			message: expect.stringContaining(resuming ? 'Could not confirm that downloads resumed' : 'Could not confirm that downloads paused'),
+		})));
+	});
 
 	test('Should show no scheduled start for a fully paused week', async () => {
 		container = document.createElement('div');

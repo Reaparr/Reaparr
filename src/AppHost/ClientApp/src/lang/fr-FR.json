@@ -561,6 +561,7 @@
             "fallback-warning-masked": "La localisation du serveur est masquée. Si la détection échoue, le planning utilise l’heure de Reaparr : {timezone}."
         },
         "server-download-status": {
+            "pause-failed": "Impossible de confirmer la mise en pause des téléchargements sur {serverName}. Vérifiez la file d’attente avant de réessayer.",
             "resume-failed": "Impossible de confirmer la reprise des téléchargements sur {serverName}. Vérifiez la file d’attente avant de réessayer.",
             "pause": "Pause",
             "resume": "Reprendre",
