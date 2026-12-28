@@ -22,14 +22,15 @@ it('Keeps the original glowing splash visible until startup completes', () => {
 	cy.setCookie('i18n_redirected', 'fr-FR', { domain: 'localhost' });
 	cy.visit(route('/login'), {
 		onBeforeLoad(win) {
-			const lines = Object.values(french['loading-messages']);
-			cy.stub(win.Math, 'random').returns((lines.indexOf(french['loading-messages']['line-12']) + 0.5) / lines.length);
+			const lines = Object.keys(french['loading-messages']).filter((key) => key.startsWith('line-'));
+			cy.stub(win.Math, 'random').returns((lines.indexOf('line-12') + 0.5) / lines.length);
 			win.document.addEventListener('DOMContentLoaded', () => {
 				cy.spy(win.document.querySelector('#__nuxt-loader')!, 'remove').as('removeSplash');
 			}, { once: true });
 		},
 	});
 	cy.get('@removeSplash').should('not.have.been.called');
+	cy.getCy('page-load-refresh').should('not.be.visible');
 	cy.getCy('page-load-message').should('be.visible').and('have.length', 1).should(($message) => {
 		const line = $message[0]!;
 		const logo = line.previousElementSibling!;

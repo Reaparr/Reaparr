@@ -106,10 +106,11 @@ export default defineNuxtConfig({
 				const template = readFileSync(new URL('./src/app/spa-loading-template.html', import.meta.url), 'utf8');
 				const messages = Object.fromEntries(['en-US', 'fr-FR', 'de-DE', 'pl-PL'].map((locale) => {
 					const catalog = JSON.parse(readFileSync(new URL(`./src/lang/${locale}.json`, import.meta.url), 'utf8'));
-					return [locale, Object.values<string>(catalog['loading-messages'])];
+					const { failed, ...lines } = catalog['loading-messages'];
+					return [locale, { lines: Object.values<string>(lines), failed, refresh: catalog.general.commands.refresh }];
 				}));
 				const json = JSON.stringify(messages).replace(/</g, '\\u003c');
-				const fallbackMessage = messages['en-US']?.[0];
+				const fallbackMessage = messages['en-US']?.lines[0];
 				if (fallbackMessage === undefined)
 					throw new Error('Missing English startup loading message');
 				const fallback = fallbackMessage.replaceAll('&', '&amp;').replaceAll('<', '&lt;');

@@ -45,6 +45,10 @@
 				overflow-wrap: anywhere;
 			}
 
+			button.page-load-overlay-message {
+				cursor: pointer;
+			}
+
 			@media (prefers-reduced-motion: reduce) {
 				.background-effect .logo-square {
 					animation: none;
@@ -66,19 +70,38 @@
 		<div class="background-effect">
 			<img alt="Reaparr Logo" class="logo-square" height="256" src="/img/logo/reaparr-full.svg" width="256" />
 			<p class="page-load-overlay-message" role="status" data-cy="page-load-message">LOADING_FALLBACK</p>
+			<button type="button" class="page-load-overlay-message" data-cy="page-load-refresh" hidden></button>
 			<script>
 				(() => {
 					const messages = /* LOADING_MESSAGES */ {};
-					const message = document.currentScript.previousElementSibling;
+					const refresh = document.currentScript.previousElementSibling;
+					const message = refresh.previousElementSibling;
 					const supported = Object.keys(messages);
 					const preferences = [document.cookie.match(/(?:^|;\s*)i18n_redirected=([^;]*)/)?.[1], ...navigator.languages];
 					const locale = preferences.map((preference) => supported.find((code) =>
 						code.toLowerCase().split('-')[0] === preference?.toLowerCase().split('-')[0],
 					)).find(Boolean) || 'en-US';
-					const lines = messages[locale];
-					if (!lines) return;
+					const text = messages[locale];
+					if (!text) return;
 					message.lang = locale;
-					message.textContent = lines[Math.floor(Math.random() * lines.length)];
+					message.textContent = text.lines[Math.floor(Math.random() * text.lines.length)];
+
+					// The deferred entry runs after parsing. If it fails, Nuxt's chunk recovery plugin never starts.
+					const entry = document.head.querySelector('script[type="module"][src*="/_nuxt/"]');
+					if (!entry) return;
+					entry.onerror = () => {
+						// A reload is never a fresh navigation, so a broken deployment cannot loop.
+						if (navigator.onLine && performance.getEntriesByType('navigation')[0]?.type === 'navigate') {
+							location.reload();
+							return;
+						}
+						message.textContent = text.failed;
+						refresh.lang = locale;
+						refresh.textContent = text.refresh;
+						refresh.onclick = () => location.reload();
+						refresh.hidden = false;
+					};
+					entry.addEventListener('load', () => { entry.onerror = null; }, { once: true });
 				})();
 			</script>
 		</div>

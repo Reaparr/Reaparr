@@ -43,7 +43,8 @@
 		"line-41": "Uploading your war crimes to WikiLeaks...",
 		"line-42": "Fact-checking the fact-checkers...",
 		"line-43": "Generating evidence to support our conclusion...",
-		"line-44": "Open source is just unpaid labour..."
+		"line-44": "Open source is just unpaid labour...",
+		"failed": "Reaparr couldn't load. Refresh the page to try again."
 	},
 	"components": {
 		"download-schedule": {
