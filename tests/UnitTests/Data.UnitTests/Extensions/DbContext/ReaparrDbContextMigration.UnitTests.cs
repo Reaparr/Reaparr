@@ -708,7 +708,10 @@ public class ReaparrDbContextMigrationUnitTests : BaseUnitTest
             .ShouldBe(legacyDefault);
         var expectedColumns = ensureCreatedSchema
             .Schema.Columns.Where(x => modelTables.Contains(x.Table))
-            .Where(x => x.Table != "BackgroundJobLibrarySyncJobQueues" || x.Name is not ("ResumePending" or "PendingCancellationAccountId"))
+            .Where(x =>
+                x.Table != "BackgroundJobLibrarySyncJobQueues"
+                || x.Name is not ("ResumePending" or "PendingCancellationAccountId")
+            )
             .Where(x =>
                 x.Table != "PlexServers"
                 || x.Name
