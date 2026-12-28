@@ -6,8 +6,14 @@ import { baseSetup, baseVars, getAxiosMock } from '@services-test-base';
 import { generateFailedResultDTO, generatePlexServers, generateResultDTO } from '@mock';
 import { PlexServerPaths } from '@api-urls';
 import { useServerStore } from '@store';
-import { Notify } from 'quasar';
+import type * as Composables from '@composables';
+import { showErrorNotification } from '@composables';
 import ServerDownloadStatus from '@/components/Views/Downloads/ServerDownloadStatus.vue';
+
+vi.mock('@composables', async (importOriginal) => ({
+	...await importOriginal<typeof Composables>(),
+	showErrorNotification: vi.fn(),
+}));
 
 describe('ServerDownloadStatus', () => {
 	let container: HTMLElement | undefined;
@@ -16,6 +22,7 @@ describe('ServerDownloadStatus', () => {
 	beforeAll(() => baseSetup());
 	beforeEach(() => {
 		mock = getAxiosMock();
+		vi.mocked(showErrorNotification).mockClear();
 		useNuxtApp().vueApp.runWithContext(() => useServerStore()).$reset();
 	});
 	afterEach(() => {
@@ -38,7 +45,6 @@ describe('ServerDownloadStatus', () => {
 
 	test.each([true, false])('Should notify when the server command fails (resuming: %s)', async (resuming) => {
 		const server = generatePlexServers({ config: { seed: 77921, plexServerCount: 1 } })[0]!;
-		const notify = vi.spyOn(Notify, 'create').mockReturnValue(() => {});
 		const command = resuming ? PlexServerPaths.resumePlexServerDownloadsEndpoint(server.id) : PlexServerPaths.pausePlexServerDownloadsEndpoint(server.id);
 		mock.onPut(command).reply(200, generateFailedResultDTO({ statusCode: 500 }));
 		mock.onGet(PlexServerPaths.getPlexServerByIdEndpoint(server.id)).reply(200, generateResultDTO({ ...server, isDownloadsPausedByUser: !resuming }));
@@ -51,15 +57,14 @@ describe('ServerDownloadStatus', () => {
 		await nextTick();
 
 		fireEvent.click(getControl('button'));
-		await waitFor(() => expect(notify).toHaveBeenCalledWith(expect.objectContaining({
-			type: 'negative',
-			message: expect.stringContaining(resuming ? 'Could not confirm that downloads resumed' : 'Could not confirm that downloads paused'),
-		})));
+		await waitFor(() => expect(showErrorNotification).toHaveBeenCalledWith(
+			expect.stringContaining(resuming ? 'Could not confirm that downloads resumed' : 'Could not confirm that downloads paused'),
+			5000,
+		));
 	});
 
 	test('Should distinguish a failed status refresh from a failed resume', async () => {
 		const server = generatePlexServers({ config: { seed: 77922, plexServerCount: 1 } })[0]!;
-		const notify = vi.spyOn(Notify, 'create').mockReturnValue(() => {});
 		mock.onPut(PlexServerPaths.resumePlexServerDownloadsEndpoint(server.id)).reply(200, generateResultDTO(null));
 		mock.onGet(PlexServerPaths.getPlexServerByIdEndpoint(server.id)).reply(503, generateFailedResultDTO({ statusCode: 503 }));
 		container = document.createElement('div');
@@ -71,9 +76,10 @@ describe('ServerDownloadStatus', () => {
 
 		const button = getControl<HTMLButtonElement>('button');
 		fireEvent.click(button);
-		await waitFor(() => expect(notify).toHaveBeenCalledWith(expect.objectContaining({
-			message: expect.stringContaining('server status could not be refreshed'),
-		})));
+		await waitFor(() => expect(showErrorNotification).toHaveBeenCalledWith(
+			expect.stringContaining('server status could not be refreshed'),
+			5000,
+		));
 		expect(button.disabled).toBe(false);
 	});
 
