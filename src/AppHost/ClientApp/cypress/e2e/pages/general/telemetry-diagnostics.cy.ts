@@ -481,6 +481,7 @@ describe('Telemetry diagnostics', () => {
 		cy.wait('@nativeExceptionAutocapture');
 		cy.window().then((window) => {
 			const expected = new Error(expectedExceptionMessage);
+			expected.name = 'NativeTelemetryProbeError';
 			window.setTimeout(() => {
 				throw expected;
 			}, 0);
@@ -564,11 +565,13 @@ describe('Telemetry diagnostics', () => {
 			expect(inputValues.some((value) => /^\*+$/.test(value) && value.length === 'login-password-secret'.length), 'decoded password input is masked').to.equal(true);
 			expect(inputValues.every((value) => !value.includes('login-username-secret') && !value.includes('login-password-secret')), 'decoded input omits credentials').to.equal(true);
 			const exceptions = nativeCaptures.filter((event) => event.event === '$exception');
-			expect(exceptions.some((event) => {
+			const probe = exceptions.find((event) => {
 				const list = event.properties.$exception_list;
-				return Array.isArray(list)
-					&& list.some((exception) => asRecord(exception)?.value === expectedExceptionMessage);
-			}), 'native original exception').to.equal(true);
+				return Array.isArray(list) && list.some((exception) => asRecord(exception)?.type === 'NativeTelemetryProbeError');
+			});
+			expect(probe?.properties.distinct_id, 'native exception identity').to.equal(bootstrap.distinctId);
+			expect(probe?.properties.$session_id, 'native exception session').to.be.a('string').and.not.be.empty;
+			expect(JSON.stringify(exceptions), 'native exception excludes its message sentinel').not.to.contain(expectedExceptionMessage);
 			expect(nativeCaptures.some((event) => event.event === '$rageclick'), 'native rageclick').to.equal(true);
 			const heatmapRoutes = nativeCaptures.filter((event) => event.event === '$$heatmap')
 				.flatMap((event) => Object.keys(asRecord(event.properties.$heatmap_data) ?? {}));
