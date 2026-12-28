@@ -53,14 +53,23 @@ public sealed class LibrarySyncJobListener : IJobListener
                 queueResult.LogIfFailed();
             }
 
-            using var dbContext = await _dbContextFactory.CreateAsync();
+            if (outcome.Status != JobStatus.Completed)
+                return;
 
-            var queueStatus = await dbContext
-                .LibrarySyncJobQueues.Where(x => x.PlexServerId == serverId && x.PlexLibraryId == libraryId)
-                .Select(x => x.Status)
+            using var dbContext = await _dbContextFactory.CreateAsync();
+            var completedAdmission = await dbContext
+                .LibrarySyncJobQueues.Where(x =>
+                    x.PlexServerId == serverId
+                    && x.PlexLibraryId == libraryId
+                    && x.Status == LibrarySyncJobStatus.Completed
+                )
+                .Select(x => (DateTime?)x.CreatedAt)
                 .FirstOrDefaultAsync(cancellationToken);
 
-            if (outcome.Status == JobStatus.Completed && queueStatus == LibrarySyncJobStatus.Completed)
+            if (
+                completedAdmission is { } createdAt
+                && context.JobDetail.Key.Equals(LibrarySyncJob.GetJobKey(serverId, libraryId, createdAt))
+            )
             {
                 var comparisonQueueResult = await _commandExecutor.Send(
                     new ScheduleAffectedLibraryComparisonJobsCommand(libraryId),

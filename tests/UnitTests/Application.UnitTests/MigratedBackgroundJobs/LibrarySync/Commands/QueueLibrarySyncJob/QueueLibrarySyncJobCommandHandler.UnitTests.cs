@@ -941,6 +941,94 @@ public class QueueLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<Qu
     }
 
     [Test]
+    public async Task ShouldPromotePendingWorkButOnlyReadmitFailures_WhenBothRefreshFlagsAreSet()
+    {
+        await SetupDatabase(3052, config =>
+        {
+            config.PlexAccountCount = 1;
+            config.PlexMovieLibraryCount = 3;
+        });
+        using var db = IDbContext;
+        await db.PlexLibraries.ExecuteUpdateAsync(s => s.SetProperty(x => x.Outdated, false), CancellationToken);
+        var libraries = await db.PlexLibraries.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var ids = libraries.ConvertAll(x => x.Id);
+        var created = DateTime.UnixEpoch;
+        LibrarySyncJobStatus[] statuses =
+        [
+            LibrarySyncJobStatus.Queued,
+            LibrarySyncJobStatus.Processing,
+            LibrarySyncJobStatus.Failed,
+        ];
+        db.LibrarySyncJobQueues.AddRange(
+            libraries.Select(
+                (library, i) =>
+                    new LibrarySyncJobQueue
+                    {
+                        PlexServerId = library.PlexServerId,
+                        PlexLibraryId = library.Id,
+                        Priority = 1,
+                        Status = statuses[i],
+                        CreatedAt = created.AddMinutes(i),
+                        StartedAt = i == 0 ? null : created.AddMinutes(i + 3),
+                        CompletedAt = i == 2 ? created.AddMinutes(6) : null,
+                        ErrorMessage = i == 2 ? "timeout" : null,
+                        IsServerOffline = i == 2,
+                    }
+            )
+        );
+        await db.SaveChangesAsync(CancellationToken);
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x => x.Send(It.IsAny<CheckQueuedPlexLibraryToSyncCommand>(), CancellationToken))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        var hub = Mock.Mock<INotificationHubService>();
+        hub.Setup(x =>
+                x.SendRefreshNotificationAsync(new List<RefreshDataType> { RefreshDataType.PlexLibrarySyncStatus })
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+
+        var result = await TestHandlerExecuteAsync(
+            new QueueLibrarySyncJobCommand(ids, ForceLibrarySync: true, ForceMediaRefresh: true)
+        );
+
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        using var after = IDbContext;
+        var rows = await after
+            .LibrarySyncJobQueues.IgnoreQueryFilters()
+            .OrderBy(x => x.PlexLibraryId)
+            .ToListAsync(CancellationToken);
+        rows.Select(x => (x.PlexServerId, x.PlexLibraryId)).ShouldBe(libraries.Select(x => (x.PlexServerId, x.Id)));
+        rows.Select(x => (x.Status, x.ForceMediaRefresh))
+            .ShouldBe([
+                (LibrarySyncJobStatus.Queued, true),
+                (LibrarySyncJobStatus.Processing, false),
+                (LibrarySyncJobStatus.Queued, true),
+            ]);
+        rows[0].CreatedAt.ShouldBe(created);
+        rows[1].CreatedAt.ShouldBe(created.AddMinutes(1));
+        rows[2].CreatedAt.ShouldBeGreaterThan(created.AddMinutes(6));
+        rows.Select(x => x.StartedAt).ShouldBe([null, created.AddMinutes(4), null]);
+        rows.ShouldAllBe(x => x.Priority == 1 && x.CompletedAt == null && x.ErrorMessage == null && !x.IsServerOffline);
+        (await after.PlexLibraries.Where(x => x.Outdated).Select(x => x.Id).ToListAsync(CancellationToken)).ShouldBe([
+            ids[2],
+        ]);
+        executor.Verify();
+        executor.VerifyNoOtherCalls();
+        hub.Verify();
+        hub.VerifyNoOtherCalls();
+        var admission = (ids[2], libraries[2].PlexServerId, rows[2].CreatedAt, true);
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x => x.LibrarySyncQueued(admission, PlexMediaType.Movie, true, TelemetryTrigger.Manual),
+                Times.Once()
+            );
+        Mock.Mock<ITelemetry>().VerifyNoOtherCalls();
+    }
+
+    [Test]
     public async Task ShouldSkipQueuedLibraries_WhenLibrariesAlreadyQueued()
     {
         // Arrange

@@ -96,13 +96,16 @@ public class CancelLibrarySyncJobCommandHandler : ICommandHandler<CancelLibraryS
                 );
         }
         else
-        {
-            // Deleting a scheduled job does not interrupt an execution that started in the meantime.
             deleted = await _scheduler.DeleteJob(jobKey, cancellationToken);
-            interrupted = await _scheduler.Interrupt(jobKey, cancellationToken);
-        }
 
-        var completionResult = await _scheduler.AwaitJobCompletion(jobKey, cancellationToken);
+        // Once the trigger is gone, a disconnected caller must not strand the processing claim.
+        using var deletionCleanup = deleted ? new CancellationTokenSource(TimeSpan.FromSeconds(30)) : null;
+        var completionToken = deletionCleanup?.Token ?? cancellationToken;
+        // Deleting a scheduled job does not interrupt an execution that started in the meantime.
+        if (!interrupted)
+            interrupted = await _scheduler.Interrupt(jobKey, completionToken);
+
+        var completionResult = await _scheduler.AwaitJobCompletion(jobKey, completionToken);
         if (completionResult.IsCancelledOrFailed)
         {
             _telemetry.LibrarySyncCancellationProcessed(queueItem, completionResult, interrupted);

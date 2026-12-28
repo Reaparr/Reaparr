@@ -56,6 +56,14 @@ public class AddOrUpdatePlexLibrariesBatchingUnitTests : BaseUnitTest<AddOrUpdat
         SetupDependencies(builder =>
             builder.Register(_ => CreateMeasuredContext(databaseName, reads)).As<IReaparrDbContext>().SingleInstance()
         );
+        // Observe the full read scope before the grant transaction clears the tracker.
+        var measuredContext = Mock.Container.Resolve<IReaparrDbContext>().ShouldBeOfType<ReaparrDbContext>();
+        var trackedIds = new List<int>();
+        measuredContext.ChangeTracker.Tracked += (_, args) =>
+        {
+            if (args.Entry.Entity is PlexLibrary library)
+                trackedIds.Add(library.Id);
+        };
         var pipeline = new ValidationPipeline<AddOrUpdatePlexLibrariesCommand, Result<List<PlexLibraryAccessRapport>>>([
             new AddOrUpdatePlexLibrariesValidator(),
         ]);
@@ -91,8 +99,7 @@ public class AddOrUpdatePlexLibrariesBatchingUnitTests : BaseUnitTest<AddOrUpdat
         // Assert: count only the handler's physical reads, not fixture or post-state queries.
         reads.LibraryReads.ShouldBe(1);
         reads.OwnershipReads.ShouldBe(1);
-        var measuredContext = Mock.Container.Resolve<IReaparrDbContext>().ShouldBeOfType<ReaparrDbContext>();
-        measuredContext.ChangeTracker.Entries<PlexLibrary>().Select(x => x.Entity.Id).Order().ShouldBe(targetIds);
+        trackedIds.Order().ShouldBe(targetIds);
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
         result.Value.Select(x => x.PlexServerId).Order().ShouldBe(scenario.ServerIds.Order());

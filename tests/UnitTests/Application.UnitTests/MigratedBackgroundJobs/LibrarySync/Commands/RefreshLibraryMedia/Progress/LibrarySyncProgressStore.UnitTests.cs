@@ -475,6 +475,52 @@ public class LibrarySyncProgressStoreUnitTests : BaseUnitTest<LibrarySyncProgres
     }
 
     [Test]
+    public async Task ShouldPublishLastProgressAndRemoveOnlyFailedLibrary_WhenSyncFails()
+    {
+        var updates = new List<LibrarySyncProgressDTO>();
+        Mock.Mock<IProgressHubService>()
+            .Setup(x => x.SendLibraryProgressUpdateAsync(It.IsAny<LibrarySyncProgressDTO>()))
+            .Callback<LibrarySyncProgressDTO>(updates.Add)
+            .Returns(Task.CompletedTask);
+        await Sut.StartAsync(41, PlexMediaType.Movie);
+        var control = Sut.Get(41).ShouldNotBeNull();
+        await Sut.StartAsync(42, PlexMediaType.TvShow);
+        var remaining = TimeSpan.FromSeconds(31);
+        await Sut.UpdateItemAsync(
+            42,
+            new LibraryProgressItem
+            {
+                MediaType = PlexMediaType.Season,
+                Received = 4,
+                Total = 9,
+                TimeRemaining = remaining,
+            }
+        );
+        var failure = Result.Fail("Season lookup failed").WithError("Missing parent");
+
+        await Sut.UpdateErrorAsync(42, failure);
+
+        updates.Count.ShouldBe(4);
+        var terminal = updates[^1];
+        terminal.PlexLibraryId.ShouldBe(42);
+        terminal.TimeRemaining.ShouldBe(remaining);
+        terminal
+            .Items.Select(x => (x.MediaType, x.Received, x.Total, x.TimeRemaining))
+            .ShouldBe([
+                (PlexMediaType.TvShow, 0, -1, TimeSpan.Zero),
+                (PlexMediaType.Season, 4, 9, remaining),
+                (PlexMediaType.Episode, 0, -1, TimeSpan.Zero),
+            ]);
+        terminal.Errors.ShouldBe(failure.Errors);
+        terminal.IsComplete.ShouldBeFalse();
+        updates[^2].Errors.ShouldBeEmpty();
+        Sut.Get(42).ShouldBeNull();
+        Sut.Get(41).ShouldBeSameAs(control);
+        Mock.Mock<INotificationIntegration>()
+            .Verify(x => x.TrackLibrarySyncUpdateAsync(It.IsAny<LibraryProgress>()), Times.Once());
+    }
+
+    [Test]
     public async Task ShouldMaintainCorrectPlexLibraryId_InProgressDTO()
     {
         // Arrange

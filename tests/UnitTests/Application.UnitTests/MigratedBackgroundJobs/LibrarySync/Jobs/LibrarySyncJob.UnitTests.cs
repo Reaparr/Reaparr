@@ -758,6 +758,63 @@ public class LibrarySyncJobUnitTests : BaseUnitTest<LibrarySyncJob>
     }
 
     [Test]
+    public async Task ShouldNotFailReplacementProcessingJob_WhenAdmissionLookupThrows()
+    {
+        await SetupDatabase(55115, config =>
+        {
+            config.PlexAccountCount = 1;
+            config.PlexMovieLibraryCount = 1;
+        });
+        using var db = IDbContext;
+        var library = await db.PlexLibraries.SingleAsync(CancellationToken);
+        var replacement = _createdAt.AddMinutes(1);
+        db.LibrarySyncJobQueues.Add(
+            new LibrarySyncJobQueue
+            {
+                PlexServerId = library.PlexServerId,
+                PlexLibraryId = library.Id,
+                Priority = 1,
+                Status = LibrarySyncJobStatus.Processing,
+                CreatedAt = replacement,
+                StartedAt = replacement,
+                ForceMediaRefresh = true,
+            }
+        );
+        await db.SaveChangesAsync(CancellationToken);
+        var failure = new InvalidOperationException("Admission lookup failed");
+        var database = new Mock<IReaparrDbContext>(MockBehavior.Strict);
+        database.SetupSequence(x => x.LibrarySyncJobQueues).Throws(failure).Returns(db.LibrarySyncJobQueues);
+        database.Setup(x => x.Dispose());
+        SetupDependencies(builder => builder.RegisterInstance(database.Object).As<IReaparrDbContext>());
+        var context = SetupJobContext(library.PlexServerId, library.Id, _createdAt);
+        SetupBeginJob();
+        ResultBase? captured = null;
+        Mock.Mock<ITelemetry>()
+            .Setup(x => x.CaptureErrors(It.IsAny<ResultBase>(), TelemetryActivity.LibrarySync))
+            .Callback<ResultBase, TelemetryActivity>((result, _) => captured = result)
+            .Verifiable(Times.Once());
+
+        await Sut.Execute(context.Object, CancellationToken);
+
+        context.Object.Result.ShouldBe(new BackgroundJobResult(JobStatus.Failed, failure.Message));
+        captured.ShouldNotBeNull().Errors.Single().ShouldBeOfType<ExceptionalError>().Exception.ShouldBeSameAs(failure);
+        var row = await db.LibrarySyncJobQueues.AsNoTracking().SingleAsync(CancellationToken);
+        (row.PlexServerId, row.PlexLibraryId, row.CreatedAt).ShouldBe((library.PlexServerId, library.Id, replacement));
+        row.Status.ShouldBe(LibrarySyncJobStatus.Processing);
+        row.StartedAt.ShouldBe(replacement);
+        row.CompletedAt.ShouldBeNull();
+        row.ErrorMessage.ShouldBeNull();
+        row.IsServerOffline.ShouldBeFalse();
+        row.ForceMediaRefresh.ShouldBeTrue();
+        Mock.Mock<IMediaOverviewRebuildCoordinator>().VerifyNoOtherCalls();
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+        Mock.Mock<INotificationIntegration>().VerifyNoOtherCalls();
+        Mock.Mock<INotificationHubService>().VerifyNoOtherCalls();
+        Mock.Mock<ITelemetry>().Verify();
+        Mock.Mock<ITelemetry>().VerifyNoOtherCalls();
+    }
+
+    [Test]
     public async Task ShouldPersistFailureAndContinueQueue_WhenLeaseAcquisitionThrows()
     {
         // Arrange

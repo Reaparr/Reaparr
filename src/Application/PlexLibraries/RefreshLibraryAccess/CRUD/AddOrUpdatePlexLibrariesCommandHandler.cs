@@ -266,9 +266,9 @@ public class AddOrUpdatePlexLibrariesCommandHandler
 
         await AddHistoryEventsAsync(rapportList, plexAccount, refreshRunId, bookkeepingToken);
 
-        if (command.DeferLibrarySync && grantedIds.Count > 0 && existingLibraries.Count > 0)
+        if (grantedIds.Count > 0 && existingLibraries.Count > 0)
         {
-            // A later server can cancel the check before admission. Commit the intent with the grant.
+            // Admission can fail or be deferred after the grant commits. Persist the resume intent with it.
             var saveResult = await _dbContext.ExecuteTransactionOnceAsync(
                 async (db, ct) =>
                 {

@@ -704,18 +704,32 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
             },
         ]);
         var jobKey = LibrarySyncJob.GetJobKey(targetLibrary.PlexServerId, targetLibrary.Id, createdAt);
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken);
+        var requestToken = request.Token;
+        Func<Task> cancelRequest = request.CancelAsync;
         Mock.Mock<IScheduler>()
-            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
-            .ReturnsAsync("test-scheduler");
+            .Setup(x => x.GetSchedulerInstanceId(It.Is<CancellationToken>(t => !t.IsCancellationRequested)))
+            .ReturnsAsync("test-scheduler")
+            .Verifiable(Times.Once());
         Mock.Mock<IScheduler>()
-            .Setup(x => x.Interrupt(jobKey, CancellationToken))
+            .Setup(x => x.Interrupt(jobKey, requestToken))
             .ReturnsAsync(false)
-            .Verifiable(Times.Exactly(2));
+            .Verifiable(Times.Once());
         Mock.Mock<IScheduler>()
-            .Setup(x => x.DeleteJob(jobKey, CancellationToken))
+            .Setup(x =>
+                x.Interrupt(
+                    jobKey,
+                    It.Is<CancellationToken>(t => t.CanBeCanceled && t != requestToken && !t.IsCancellationRequested)
+                )
+            )
+            .ReturnsAsync(false)
+            .Verifiable(Times.Once());
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.DeleteJob(jobKey, requestToken))
             .Returns(async () =>
             {
                 if (claimedBeforeDeletion)
+                {
                     (
                         await dbContext
                             .LibrarySyncJobQueues.Where(x => x.PlexLibraryId == targetLibrary.Id)
@@ -726,11 +740,18 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
                                 CancellationToken
                             )
                     ).ShouldBe(1);
+                    await cancelRequest();
+                }
                 return true;
             })
             .Verifiable(Times.Once());
         Mock.Mock<IScheduler>()
-            .Setup(x => x.QueryFireInstances(It.IsAny<FireInstanceQuery>(), It.IsAny<CancellationToken>()))
+            .Setup(x =>
+                x.QueryFireInstances(
+                    It.IsAny<FireInstanceQuery>(),
+                    It.Is<CancellationToken>(t => !t.IsCancellationRequested)
+                )
+            )
             .Returns(new ValueTask<PagedResult<FireInstance>>(new PagedResult<FireInstance>([], false)))
             .Verifiable(Times.Once());
         Mock.Mock<INotificationHubService>()
@@ -749,11 +770,13 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
             .Verifiable(Times.Once());
 
         // Act
-        var result = await TestHandlerExecuteAsync(new CancelLibrarySyncJobCommand(targetLibrary.Id, userInitiated));
+        var result = await Mock.Create<CancelLibrarySyncJobCommandHandler>()
+            .ExecuteAsync(new CancelLibrarySyncJobCommand(targetLibrary.Id, userInitiated), requestToken);
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
+        requestToken.IsCancellationRequested.ShouldBe(claimedBeforeDeletion);
         var queueItems = await dbContext
             .LibrarySyncJobQueues.AsNoTracking()
             .OrderBy(x => x.PlexLibraryId)
@@ -771,6 +794,7 @@ public class CancelLibrarySyncJobCommandHandlerUnitTests : BaseCommandUnitTest<C
         queueItems[1].StartedAt.ShouldBeNull();
         queueItems[1].CompletedAt.ShouldBeNull();
         Mock.Mock<IScheduler>().Verify();
+        Mock.Mock<IScheduler>().VerifyNoOtherCalls();
         Mock.Mock<INotificationHubService>().Verify();
         Mock.Mock<INotificationHubService>().VerifyNoOtherCalls();
         Mock.Mock<ICommandExecutor>().Verify();

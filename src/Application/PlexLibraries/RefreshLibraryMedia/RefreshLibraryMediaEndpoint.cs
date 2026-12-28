@@ -77,7 +77,8 @@ public class RefreshLibraryMediaEndpoint
         }
 
         var queueItem = await _dbContext
-            .LibrarySyncJobQueues.Where(x => x.PlexLibraryId == req.PlexLibraryId)
+            .LibrarySyncJobQueues.WhereCanSync(_dbContext)
+            .Where(x => x.PlexLibraryId == req.PlexLibraryId)
             .FirstOrDefaultAsync(ct);
         if (queueItem is null)
         {

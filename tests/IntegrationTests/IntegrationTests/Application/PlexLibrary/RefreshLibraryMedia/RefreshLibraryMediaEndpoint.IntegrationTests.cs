@@ -6,6 +6,73 @@ namespace Reaparr.IntegrationTests;
 public class RefreshLibraryMediaEndpointIntegrationTests : BaseIntegrationTests
 {
     [Test]
+    public async Task ShouldNotReturnHistoricalAdmission_WhenLibraryAccessWasRevoked()
+    {
+        var seed = new Seed(8933);
+        using var container = await CreateContainer(seed, config =>
+        {
+            config.HttpClientOptions = (x, _) => x.SetupIdentityRequest(seed);
+            config.DatabaseOptions = x =>
+            {
+                x.PlexAccountCount = 1;
+                x.PlexMovieLibraryCount = 1;
+            };
+        });
+        var client = container.GetApiClient();
+        await client.SignIn();
+        var db = container.DbContext;
+        var library = await db.PlexLibraries.SingleAsync(CancellationToken);
+        var createdAt = new DateTime(2026, 10, 14, 12, 0, 0, DateTimeKind.Utc);
+        db.LibrarySyncJobQueues.Add(
+            new LibrarySyncJobQueue
+            {
+                PlexLibraryId = library.Id,
+                PlexServerId = library.PlexServerId,
+                Priority = 1,
+                Status = LibrarySyncJobStatus.Cancelled,
+                CreatedAt = createdAt,
+                CompletedAt = createdAt.AddMinutes(1),
+            }
+        );
+        await db.SaveChangesAsync(CancellationToken);
+        (
+            await db
+                .PlexAccountLibraries.Where(x => x.PlexLibraryId == library.Id)
+                .ExecuteDeleteAsync(CancellationToken)
+        ).ShouldBe(1);
+
+        var response = await client.POSTAsync<
+            RefreshLibraryMediaEndpoint,
+            RefreshLibraryMediaEndpointRequest,
+            ResultDTO<LibrarySyncJobQueueDTO>
+        >(
+            new RefreshLibraryMediaEndpointRequest
+            {
+                PlexLibraryId = library.Id,
+                ForceLibrarySync = true,
+                ForceMediaRefresh = true,
+            }
+        );
+
+        response.Response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        var result = await response.Response.Deserialize<object>();
+        result.IsSuccess.ShouldBeFalse();
+        result.StatusCode.ShouldBe((int)HttpStatusCode.NotFound);
+        result.Errors.Single().Metadata[ResultExtensions.StatusCodeName].ShouldBe((int)HttpStatusCode.NotFound);
+        result.Value.ShouldBeNull();
+        using var after = await container.Resolve<IReaparrDbContextFactory>().CreateAsync();
+        var retained = await after.LibrarySyncJobQueues.SingleAsync(CancellationToken);
+        (retained.PlexLibraryId, retained.PlexServerId).ShouldBe((library.Id, library.PlexServerId));
+        retained.Status.ShouldBe(LibrarySyncJobStatus.Cancelled);
+        retained.CreatedAt.ShouldBe(createdAt);
+        retained.CompletedAt.ShouldBe(createdAt.AddMinutes(1));
+        retained.ForceMediaRefresh.ShouldBeFalse();
+        var unchanged = await after.PlexLibraries.SingleAsync(CancellationToken);
+        unchanged.Outdated.ShouldBe(library.Outdated);
+        unchanged.SyncedAt.ShouldBe(library.SyncedAt);
+    }
+
+    [Test]
     public async Task ShouldFullyRefreshLibraryMedia_WhenPlexLibraryIsOfTypeMovieAndCommandIsSent()
     {
         // Arrange

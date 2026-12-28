@@ -254,11 +254,15 @@ public class CheckPlexLibrariesForUpdatesJobUnitTests : BaseUnitTest<CheckPlexLi
     }
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task ShouldQueueChangedSectionsOnceAcrossEligibleAccounts_WhenVisibilityDiffers(bool firstFails)
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(true, true)]
+    public async Task ShouldQueueChangedSectionsOnceAcrossEligibleAccounts_WhenVisibilityDiffers(
+        bool firstFails,
+        bool revokeA
+    )
     {
-        // Arrange: A and B are private, C is shared. Only B and C changed on Plex.
+        // The second account sees B and C, and may have just lost A. Only B and C changed on Plex.
         await SetupDatabase(4506, config =>
         {
             config.PlexServerCount = 1;
@@ -293,7 +297,7 @@ public class CheckPlexLibrariesForUpdatesJobUnitTests : BaseUnitTest<CheckPlexLi
         await db
             .PlexAccountLibraries.Where(x =>
                 (x.PlexAccountId == accounts[0] && x.PlexLibraryId == b.Id)
-                || (x.PlexAccountId == accounts[1] && x.PlexLibraryId == a.Id)
+                || (!revokeA && x.PlexAccountId == accounts[1] && x.PlexLibraryId == a.Id)
             )
             .ExecuteDeleteAsync(CancellationToken);
         if (firstFails)
@@ -305,6 +309,15 @@ public class CheckPlexLibrariesForUpdatesJobUnitTests : BaseUnitTest<CheckPlexLi
         firstSections[1].ContentChangedAt = 11;
         var secondSections = new List<PlexLibrary> { b, shared }.ToApiLibraries(lastSync.AddHours(1), 11);
         var executor = Mock.Mock<ICommandExecutor>();
+        if (revokeA)
+        {
+            Mock.SetupCommand(It.IsAny<InvalidateLibraryComparisonJobsCommand>)
+                .ReturnsAsync(Result.Ok())
+                .Verifiable(Times.Once());
+            Mock.SetupCommand(() => new ScheduleAffectedLibraryComparisonJobsCommand(a.Id))
+                .ReturnsAsync(Result.Ok())
+                .Verifiable(Times.Once());
+        }
         var refresh = Mock.Create<RefreshLibraryAccessHandler>();
         var reconcile = Mock.Create<AddOrUpdatePlexLibrariesCommandHandler>();
         var queue = Mock.Create<QueueLibrarySyncJobCommandHandler>();
@@ -356,6 +369,36 @@ public class CheckPlexLibrariesForUpdatesJobUnitTests : BaseUnitTest<CheckPlexLi
         (
             await db.PlexLibraries.OrderBy(x => x.Id).Select(x => x.ContentChangedAt).ToArrayAsync(CancellationToken)
         ).ShouldBe([10L, 11L, 11L]);
+        if (revokeA)
+        {
+            (
+                await db
+                    .PlexAccountLibraries.Where(x =>
+                        x.PlexLibraryId == a.Id && (x.PlexAccountId == accounts[0] || x.PlexAccountId == accounts[1])
+                    )
+                    .Select(x => x.PlexAccountId)
+                    .ToListAsync(CancellationToken)
+            ).ShouldBe([accounts[0]]);
+            var revoked = await db.PlexLibraryAccessHistoryEvents.SingleAsync(
+                x => x.State == PlexAccessState.Revoked,
+                CancellationToken
+            );
+            (revoked.PlexAccountId, revoked.PlexLibraryId).ShouldBe((accounts[1], (int?)a.Id));
+        }
+        executor.Verify(
+            x => x.Send(It.IsAny<CancelLibrarySyncJobCommand>(), It.IsAny<CancellationToken>()),
+            Times.Never()
+        );
+        executor.Verify(
+            x =>
+                x.Send(
+                    It.Is<QueueLibrarySyncJobCommand>(command =>
+                        command.PlexLibraryIds.Order().SequenceEqual(new[] { b.Id, shared.Id })
+                    ),
+                    CancellationToken
+                ),
+            Times.Once()
+        );
         executor.Verify();
         Mock.Mock<ITelemetry>()
             .Verify(

@@ -9,16 +9,28 @@ public class RefreshLibraryAccessAggregationUnitTests : BaseUnitTest<RefreshLibr
         var seed = await SetupDatabase(4601, config =>
         {
             config.PlexAccountCount = 1;
-            config.PlexServerCount = 4;
+            config.PlexServerCount = 5;
         });
+        var account = await IDbContext.PlexAccounts.SingleAsync(CancellationToken);
         var servers = await IDbContext.PlexServers.OrderBy(x => x.Id).ToListAsync(CancellationToken);
-        servers.Count.ShouldBe(4);
+        servers.Count.ShouldBe(5);
         var libraries = FakeData
             .GetPlexLibrary(seed)
             .RuleFor(x => x.PlexServerId, servers[1].Id)
             .Generate(1)
             .ToApiLibraries(new DateTime(2025, 1, 2, 0, 0, 0, DateTimeKind.Utc));
-        var gates = MockPendingRefreshes(servers);
+        var gates = MockPendingRefreshes(servers.Take(4));
+        var reports = new List<PlexLibraryAccessRapport>
+        {
+            new PlexLibraryAccessRapport(account.DisplayName, servers[1].Id, servers[1].Name).AddGranted(
+                42,
+                libraries[0].Name
+            ),
+            new PlexLibraryAccessRapport(account.DisplayName, servers[2].Id, servers[2].Name).AddRevoked(
+                43,
+                "Previous library"
+            ),
+        };
         var firstTimeout = ResultExtensions
             .Create504GatewayTimeoutResult("First timeout")
             .ToResult<List<PlexLibrary>>();
@@ -26,7 +38,8 @@ public class RefreshLibraryAccessAggregationUnitTests : BaseUnitTest<RefreshLibr
             .Setup(x =>
                 x.Send(
                     It.Is<AddOrUpdatePlexLibrariesCommand>(command =>
-                        command
+                        command.PlexAccountId == account.Id
+                        && command
                             .SuccessfulServerLibraries.Keys.Order()
                             .SequenceEqual(new[] { servers[1].Id, servers[2].Id }.Order())
                         && command
@@ -38,11 +51,14 @@ public class RefreshLibraryAccessAggregationUnitTests : BaseUnitTest<RefreshLibr
                     CancellationToken
                 )
             )
-            .ReturnsAsync(Result.Ok(new List<PlexLibraryAccessRapport>()))
+            .ReturnsAsync(Result.Ok(reports))
             .Verifiable(Times.Once());
 
         // Act: all refreshes must start before any of them is released.
-        var execution = Sut.ExecuteAsync(new RefreshLibraryAccessCommand(1), CancellationToken);
+        var execution = Sut.ExecuteAsync(
+            new RefreshLibraryAccessCommand(account.Id) { PendingInspectionIds = new HashSet<int> { servers[4].Id } },
+            CancellationToken
+        );
         await Task.WhenAll(gates.Values.Select(x => x.Started.Task)).WaitAsync(CancellationToken);
         gates[servers[1].Id].Completion.SetResult(Result.Ok(libraries));
         gates[servers[2].Id].Completion.SetResult(Result.Ok(new List<PlexLibrary>()));
@@ -55,7 +71,46 @@ public class RefreshLibraryAccessAggregationUnitTests : BaseUnitTest<RefreshLibr
         result.Errors.ShouldBeEmpty();
         result.Value.OfflineServers.ShouldBe([servers[0].Id]);
         result.Value.FailedServers.ShouldBe([servers[3].Id]);
+        result.Value.Reports.ShouldBe(reports);
+        Mock.Mock<ICommandExecutor>()
+            .Verify(
+                x =>
+                    x.Send(
+                        It.Is<GetLibrarySectionsCommand>(c => c.PlexServerId == servers[4].Id),
+                        It.IsAny<CancellationToken>()
+                    ),
+                Times.Never()
+            );
         Mock.Mock<ICommandExecutor>().Verify();
+    }
+
+    [Test]
+    public async Task ShouldSkipSectionReadsAndReconciliation_WhenAllServersAwaitInspection()
+    {
+        await SetupDatabase(4605, config =>
+        {
+            config.PlexAccountCount = 1;
+            config.PlexServerCount = 2;
+        });
+        using var db = IDbContext;
+        var accountId = await db.PlexAccounts.Select(x => x.Id).SingleAsync(CancellationToken);
+        var pending = await db
+            .PlexAccountServers.Where(x => x.PlexAccountId == accountId)
+            .Select(x => x.PlexServerId)
+            .ToHashSetAsync(CancellationToken);
+        pending.Count.ShouldBe(2);
+
+        var result = await Sut.ExecuteAsync(
+            new RefreshLibraryAccessCommand(accountId) { PendingInspectionIds = pending },
+            CancellationToken
+        );
+
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        result.Value.Reports.ShouldBeEmpty();
+        result.Value.OfflineServers.ShouldBeEmpty();
+        result.Value.FailedServers.ShouldBeEmpty();
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
     }
 
     [Test]
