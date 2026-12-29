@@ -252,7 +252,9 @@ public class TelemetryProxyUnitTests : BaseUnitTest
     [Arguments(true, false, true)]
     [Arguments(true, false, false)]
     public async Task ShouldReturnNotFoundWithoutTransmission_WhenTelemetryIsInactive(
-        bool configured, bool optedOut, bool forcedOff
+        bool configured,
+        bool optedOut,
+        bool forcedOff
     )
     {
         // Arrange
@@ -281,9 +283,20 @@ public class TelemetryProxyUnitTests : BaseUnitTest
             .Verifiable(identityUnavailable ? Times.Once() : Times.Never());
         using var source = new ActivitySource(TelemetryProtocol.ActivitySourceName);
         using var telemetry = new Telemetry(
-            new Mock<IPostHogClient>().Object, build, runtime, user.Object, source, settings
+            new Mock<IPostHogClient>().Object,
+            build,
+            runtime,
+            user.Object,
+            source,
+            settings
         );
-        var proxy = new TelemetryProxy(serviceProvider.GetRequiredService<IHttpForwarder>(), invoker, build, runtime, telemetry);
+        var proxy = new TelemetryProxy(
+            serviceProvider.GetRequiredService<IHttpForwarder>(),
+            invoker,
+            build,
+            runtime,
+            telemetry
+        );
 
         // Act
         await telemetry.InitializeAsync();
