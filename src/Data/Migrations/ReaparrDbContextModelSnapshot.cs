@@ -15,7 +15,7 @@ partial class ReaparrDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261227131215_AddPendingSyncCancellationAccount";
+    public override string LastMigrationId => "20261229002602_GroupDownloadNotifications";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -1536,6 +1536,9 @@ partial class ReaparrDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("TEXT")
                     .HasColumnOrder(2);
 
+                b.Property<int?>("FailureStatus")
+                    .HasColumnType("INTEGER");
+
                 b.Property<bool>("Hidden")
                     .HasColumnType("INTEGER")
                     .HasColumnOrder(4);
@@ -1552,7 +1555,13 @@ partial class ReaparrDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("TEXT")
                     .HasColumnOrder(3);
 
+                b.Property<int?>("PlexServerId")
+                    .HasColumnType("INTEGER");
+
                 b.HasKey("Id");
+
+                b.HasIndex("PlexServerId", "FailureStatus")
+                    .IsUnique();
 
                 b.ToTable("Notifications");
             });
