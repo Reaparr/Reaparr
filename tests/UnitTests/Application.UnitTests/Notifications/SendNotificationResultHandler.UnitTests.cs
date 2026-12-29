@@ -5,22 +5,25 @@ namespace Reaparr.Application.UnitTests;
 public class SendNotificationResultHandlerUnitTests : BaseUnitTest<SendNotificationResultHandler>
 {
     [Test]
-    public async Task ShouldCommitTheEntireBatchBeforeFirstDelivery_WhenTwoErrorsHaveTheSameMessage()
+    public async Task ShouldCommitEachDistinctMessageBeforeFirstDelivery_WhenResponseAndStatusRepeatAnError()
     {
         // Arrange
         await SetupDatabase(53112);
-        var notification = new SendNotificationResult(Result.Fail("Move failed").WithError("Move failed"));
+        var notification = new SendNotificationResult(
+            Result.Fail("Internal Server Error").WithError(new Error("Internal Server Error").WithMetadata("StatusCode", 500)).WithError("Move failed")
+        );
         using var db = IDbContext;
         (await db.Notifications.AnyAsync(CancellationToken)).ShouldBeFalse();
         var delivered = new List<int>();
         var hub = Mock.Mock<INotificationHubService>();
-        hub.Setup(x => x.SendNotificationAsync(It.Is<Notification>(n => n.Message == "Move failed" && n.Id > 0)))
+        hub.Setup(x => x.SendNotificationAsync(It.Is<Notification>(n => n.Id > 0 && !n.Hidden)))
             .Returns<Notification>(async item =>
             {
                 using var observed = IDbContext;
                 var committed = await observed.Notifications.OrderBy(x => x.Id).ToListAsync(CancellationToken);
-                committed.Select(x => x.Message).ShouldBe(["Move failed", "Move failed"]);
+                committed.Select(x => x.Message).ShouldBe(["Internal Server Error", "Move failed"]);
                 var row = committed.Single(x => x.Id == item.Id);
+                row.Message.ShouldBe(item.Message);
                 (row.Level, row.Hidden, row.CreatedAt).ShouldBe((NotificationLevel.Error, false, item.CreatedAt));
                 delivered.Add(item.Id);
             })

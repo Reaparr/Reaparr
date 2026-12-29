@@ -24,7 +24,7 @@ public class SendNotificationResultHandler : IEventHandler<SendNotificationResul
             // Create a new DbContext for this operation to avoid threading issues
             using var dbContext = await _dbContextFactory.CreateAsync();
             var createdNotifications = new List<Notification>();
-            foreach (var error in notification.Result.Errors)
+            foreach (var error in notification.Result.Errors.DistinctBy(x => x.Message))
             {
                 var createdNotification = new Notification(error);
                 await dbContext.Notifications.AddAsync(createdNotification, cancellationToken);
