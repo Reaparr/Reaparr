@@ -16,6 +16,7 @@ public class MoveDownloadFileJob : IJob
     private readonly IReaparrDbContext _dbContext;
     private readonly IDownloadTaskUpdateDispatcher _downloadTaskUpdateDispatcher;
     private readonly IMoveDownloadFileQueue _moveDownloadFileQueue;
+    private readonly IEventPublisher _eventPublisher;
     private readonly ITelemetry _telemetry;
 
     public MoveDownloadFileJob(
@@ -24,6 +25,7 @@ public class MoveDownloadFileJob : IJob
         IReaparrDbContext dbContext,
         IDownloadTaskUpdateDispatcher downloadTaskUpdateDispatcher,
         IMoveDownloadFileQueue moveDownloadFileQueue,
+        IEventPublisher eventPublisher,
         ITelemetry telemetry
     )
     {
@@ -32,6 +34,7 @@ public class MoveDownloadFileJob : IJob
         _dbContext = dbContext;
         _downloadTaskUpdateDispatcher = downloadTaskUpdateDispatcher;
         _moveDownloadFileQueue = moveDownloadFileQueue;
+        _eventPublisher = eventPublisher;
         _telemetry = telemetry;
     }
 
@@ -72,6 +75,21 @@ public class MoveDownloadFileJob : IJob
         var retryCount = GetRetryCount(context);
         _telemetry.SetMoveDownloadJobContext(downloadTaskKey, retryCount);
         var captureTerminalException = true;
+
+        async Task NotifyMoveAsync(Result result)
+        {
+            var delivery = await Result.Try(() =>
+                _eventPublisher.PublishAsync(
+                    new SendNotificationResult(result)
+                    {
+                        DownloadTask = downloadTaskKey,
+                        FailureStatus = result.IsFailed ? DownloadStatus.MoveError : null,
+                    },
+                    CancellationToken.None
+                )
+            );
+            delivery.LogIfFailed();
+        }
 
         async Task QueueNextAsync(Guid? executingFileId)
         {
@@ -126,6 +144,7 @@ public class MoveDownloadFileJob : IJob
                 new MoveDownloadFileFromFileTaskCommand(downloadTaskKey)
                 {
                     ExpectedStatus = currentTask.DownloadStatus,
+                    DeferFailureNotification = true,
                     ResumeRevision =
                         currentTask.DownloadStatus == DownloadStatus.MovePaused
                             ? payloadResult.Value.ResumeRevision
@@ -152,7 +171,10 @@ public class MoveDownloadFileJob : IJob
                 var failure = moveResult.ToResult();
                 // Keep MoveError for manual restart once the filesystem permissions are corrected.
                 if (retryCount >= MaxRetryCount || DownloadDirectoryAccessDeniedError.IsAccessDenied(failure))
+                {
+                    await NotifyMoveAsync(failure);
                     return failure;
+                }
 
                 // The current key is still executing. A separate one-shot trigger survives this firing
                 // and Quartz's non-concurrency guard holds it until this execution has been released.
@@ -175,6 +197,8 @@ public class MoveDownloadFileJob : IJob
                     await context.Scheduler.ScheduleJob(retryTrigger, cancellationToken: ct);
                 });
                 retryResult.LogIfFailed();
+                if (retryResult.IsFailed && !retryResult.IsCancelled)
+                    await NotifyMoveAsync(failure);
                 _telemetry.CaptureErrors(retryResult, TelemetryActivity.MoveDownloadJob);
                 captureTerminalException = false;
                 return failure;
@@ -197,6 +221,16 @@ public class MoveDownloadFileJob : IJob
                 );
                 if (!committed)
                     return completionResult;
+
+                if (
+                    await _dbContext.Notifications.AnyAsync(
+                        x =>
+                            x.PlexServerId == downloadTaskKey.PlexServerId
+                            && x.FailureStatus == DownloadStatus.MoveError,
+                        CancellationToken.None
+                    )
+                )
+                    await NotifyMoveAsync(Result.Ok());
 
                 // Clean up the Download task folders
                 var cleanupResult = await _commandExecutor.Send(

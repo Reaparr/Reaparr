@@ -13,6 +13,7 @@ public record MoveDownloadFileFromFileTaskCommand(
 {
     internal DownloadStatus? ExpectedStatus { get; init; }
     internal long? ResumeRevision { get; init; }
+    internal bool DeferFailureNotification { get; init; }
 }
 
 public class MoveDownloadFileFromFileTaskCommandValidator : AbstractValidator<MoveDownloadFileFromFileTaskCommand>
@@ -94,6 +95,26 @@ public class MoveDownloadFileFromFileTaskCommandHandler
     {
         var key = command.Key;
         var moveDownloadFileProgress = command.MoveDownloadFileProgress;
+
+        async Task<Result> ErrorDownloadTask(DownloadTaskKey task, Result result)
+        {
+            await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
+                task,
+                DownloadStatus.MoveError,
+                result,
+                CancellationToken.None
+            );
+            if (!command.DeferFailureNotification)
+                await _eventPublisher.PublishAsync(
+                    new SendNotificationResult(result)
+                    {
+                        DownloadTask = task,
+                        FailureStatus = DownloadStatus.MoveError,
+                    },
+                    CancellationToken.None
+                );
+            return result.LogError();
+        }
 
         var downloadTask = await _dbContext.GetDownloadTaskFileAsync(command.Key, cancellationToken);
         if (downloadTask == null)

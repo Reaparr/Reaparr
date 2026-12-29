@@ -666,17 +666,6 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
             .Setup(x => x.CheckMoveDownloadFileJobQueue(CancellationToken.None, key.Id))
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
-        Result? notified = null;
-        Mock.Mock<IEventPublisher>()
-            .Setup(x =>
-                x.PublishAsync(
-                    It.Is<SendNotificationResult>(n => n.Result.IsFailed && n.Result.Errors.Count == 1),
-                    CancellationToken.None
-                )
-            )
-            .Callback<IEvent, CancellationToken>((n, _) => notified = ((SendNotificationResult)n).Result)
-            .Returns(Task.CompletedTask)
-            .Verifiable(scenario == "cancelled" ? Times.Never() : Times.Once());
 
         // Act
         await Sut.Execute(context, context.CancellationToken);
@@ -713,8 +702,7 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
                 fs.File.Exists(target.DownloadFilePath.RemoveReapTempSuffix()).ShouldBeFalse();
             }
         }
-        if (scenario != "cancelled")
-            notified.ShouldNotBeNull().Errors.ShouldBe(moveOutcome.Errors);
+        Mock.Mock<IEventPublisher>().VerifyNoOtherCalls();
         var retained = (await dbContext.GetDownloadTaskFileAsync(control.ToKey(), CancellationToken))!;
         retained.DownloadStatus.ShouldBe(DownloadStatus.Queued);
         retained.FileDataTransferred.ShouldBe(0);
@@ -742,7 +730,7 @@ public class MoveDownloadFileJobUnitTests : BaseUnitTest<MoveDownloadFileJob>
             .Message.ShouldBe(
                 scenario == "cancelled"
                     ? $"Download {target.FileName} transitioned to status: {DownloadStatus.MovePaused}"
-                    : notified!.ToString()
+                    : moveOutcome.ToResult().ToString()
             );
         var controlLogs = await dbContext.GetDownloadTaskLogsAsync(control.ToKey(), null, null, CancellationToken);
         controlLogs.IsSuccess.ShouldBeTrue();
