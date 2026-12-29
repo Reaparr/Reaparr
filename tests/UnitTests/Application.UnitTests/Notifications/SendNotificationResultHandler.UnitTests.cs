@@ -10,7 +10,10 @@ public class SendNotificationResultHandlerUnitTests : BaseUnitTest<SendNotificat
         // Arrange
         await SetupDatabase(53112);
         var notification = new SendNotificationResult(
-            Result.Fail("Internal Server Error").WithError(new Error("Internal Server Error").WithMetadata("StatusCode", 500)).WithError("Move failed")
+            Result
+                .Fail("Internal Server Error")
+                .WithError(new Error("Internal Server Error").WithMetadata("StatusCode", 500))
+                .WithError("Move failed")
         );
         using var db = IDbContext;
         (await db.Notifications.AnyAsync(CancellationToken)).ShouldBeFalse();
@@ -35,6 +38,98 @@ public class SendNotificationResultHandlerUnitTests : BaseUnitTest<SendNotificat
         // Assert
         var ids = await db.Notifications.OrderBy(x => x.Id).Select(x => x.Id).ToListAsync(CancellationToken);
         delivered.Order().ShouldBe(ids);
+        hub.Verify();
+    }
+
+    [Test]
+    [Arguments(DownloadStatus.ServerUnreachable)]
+    [Arguments(DownloadStatus.DownloadClientError)]
+    public async Task ShouldResolveOnePersistentAlertOnlyAfterBothFilesRecover(DownloadStatus status)
+    {
+        await SetupDatabase(53115, c => c.MovieDownloadTasksCount = 2);
+        using var db = IDbContext;
+        var files = await db.DownloadTaskMovieFile.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var first = files[0].ToKey();
+        var second = files[1].ToKey();
+        second.PlexServerId.ShouldBe(first.PlexServerId);
+        await db.SetDownloadStatus(first, status);
+        await db.SetDownloadStatus(second, status);
+        var sent = new List<(int Id, bool Hidden)>();
+        Mock.Mock<INotificationHubService>()
+            .Setup(x => x.SendNotificationAsync(It.IsAny<Notification>()))
+            .Callback<Notification>(x => sent.Add((x.Id, x.Hidden)))
+            .Returns(Task.CompletedTask);
+        var failure = new SendNotificationResult(Result.Fail("Bad Gateway").WithError("Bad Gateway"))
+        {
+            DownloadTask = first,
+            FailureStatus = status,
+        };
+        await Sut.HandleAsync(failure, CancellationToken);
+        (await db.Notifications.AnyAsync(CancellationToken)).ShouldBeFalse();
+        sent.ShouldBeEmpty();
+
+        await Sut.HandleAsync(failure with { IsRetry = true }, CancellationToken);
+        await Sut.HandleAsync(failure with { IsRetry = true, DownloadTask = second }, CancellationToken);
+        var alert = await db.Notifications.AsNoTracking().SingleAsync(CancellationToken);
+        alert.Message.ShouldBe(
+            $"Downloads from {await db.GetPlexServerNameById(first.PlexServerId)} keep failing. Reaparr will retry. Bad Gateway"
+        );
+        alert.FailureStatus.ShouldBe(status);
+        sent.ShouldBe([(alert.Id, false)]);
+        var recovered = new SendNotificationResult(Result.Ok()) { DownloadTask = first };
+        await db.SetDownloadStatus(first, DownloadStatus.DownloadFinished);
+        await Sut.HandleAsync(recovered, CancellationToken);
+        (await db.Notifications.AsNoTracking().SingleAsync(CancellationToken)).Hidden.ShouldBeFalse();
+        await db.SetDownloadStatus(second, DownloadStatus.DownloadFinished);
+        await Sut.HandleAsync(recovered with { DownloadTask = second }, CancellationToken);
+        await Sut.HandleAsync(failure with { IsRetry = true }, CancellationToken);
+        var history = await db.Notifications.AsNoTracking().SingleAsync(CancellationToken);
+        history.Hidden.ShouldBeTrue();
+        history.PlexServerId.ShouldBeNull();
+        sent.ShouldBe([(alert.Id, false), (alert.Id, true)]);
+    }
+
+    [Test]
+    [Arguments(DownloadStatus.AuthError)]
+    [Arguments(DownloadStatus.Paused)]
+    [Arguments(DownloadStatus.StorageError)]
+    [Arguments(DownloadStatus.SourceUnavailable)]
+    [Arguments(DownloadStatus.PlexPassRequired)]
+    [Arguments(DownloadStatus.MoveError)]
+    public async Task ShouldNotifyImmediatelyAndRespectDismissalUntilRecovery(DownloadStatus status)
+    {
+        await SetupDatabase(53116, c => c.MovieDownloadTasksCount = 1);
+        using var db = IDbContext;
+        var key = (await db.DownloadTaskMovieFile.SingleAsync(CancellationToken)).ToKey();
+        await db.SetDownloadStatus(key, status);
+        var failure = new SendNotificationResult(Result.Fail("Action required"))
+        {
+            DownloadTask = key,
+            FailureStatus = status,
+        };
+        var hub = Mock.Mock<INotificationHubService>();
+        hub.Setup(x =>
+                x.SendNotificationAsync(
+                    It.Is<Notification>(n =>
+                        !n.Hidden && n.FailureStatus == status && n.PlexServerId == key.PlexServerId
+                    )
+                )
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Exactly(2));
+        await Sut.HandleAsync(failure, CancellationToken);
+        var original = await db.Notifications.AsNoTracking().SingleAsync(CancellationToken);
+        original.Hidden.ShouldBeFalse();
+        original.Message.ShouldContain("Action required");
+        await db.Notifications.ExecuteUpdateAsync(x => x.SetProperty(n => n.Hidden, true), CancellationToken);
+        await Sut.HandleAsync(failure with { IsRetry = true }, CancellationToken);
+        (await db.Notifications.AsNoTracking().SingleAsync(CancellationToken)).Hidden.ShouldBeTrue();
+        await db.SetDownloadStatus(key, DownloadStatus.Completed);
+        await Sut.HandleAsync(new SendNotificationResult(Result.Ok()) { DownloadTask = key }, CancellationToken);
+        await db.SetDownloadStatus(key, status);
+        await Sut.HandleAsync(failure, CancellationToken);
+        var active = await db.Notifications.SingleAsync(x => !x.Hidden, CancellationToken);
+        active.Id.ShouldNotBe(original.Id);
         hub.Verify();
     }
 
