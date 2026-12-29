@@ -58,6 +58,17 @@ public class ReaparrDbContextManager : IReaparrDbContextManager
         if (cancellationToken.IsCancellationRequested)
             return ResultExtensions.TaskIsCancelled(nameof(SetupAsync));
 
+        // The OS releases this handle on process exit, unlike EF's persisted SQLite lock row.
+        var lockResult = Result.Try(() =>
+            _file.Open(DatabasePath + ".migration.lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)
+        );
+        if (lockResult.IsCancelledOrFailed)
+            return lockResult
+                .WithError($"Could not acquire the database setup lock for {DatabasePath}.")
+                .LogIfFailed()
+                .ToResult();
+
+        await using var setupLock = lockResult.Value;
         if (_file.Exists(DatabasePath))
         {
             // Check if the database can be connected to.
@@ -175,6 +186,13 @@ public class ReaparrDbContextManager : IReaparrDbContextManager
             if (!_reaparrDbContextDatabase.IsInMemory())
             {
                 _log.Here().Information("Attempting to migrate database, this might take a while");
+                // Both contexts share the same SQLite lock. Only the setup lock owner may clear it.
+                var cleared = _reaparrDbContextDatabase.ClearAbandonedMigrationLock();
+                if (cleared.IsCancelledOrFailed)
+                    return cleared.LogIfFailed().ToResult();
+                if (cleared.Value > 0)
+                    _log.Here().Warning("Cleared an abandoned SQLite migration lock at {DatabasePath}", DatabasePath);
+
                 var migrateResult = ApplyMigrations(_reaparrDbContextDatabase, out var pendingReaparrMigrations);
                 if (migrateResult.IsFailed)
                 {

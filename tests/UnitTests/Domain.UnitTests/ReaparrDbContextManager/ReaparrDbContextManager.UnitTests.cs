@@ -1,4 +1,5 @@
 using System.IO.Abstractions;
+using System.IO.Abstractions.TestingHelpers;
 using Autofac;
 using Reaparr.Data;
 using Reaparr.Data.Contracts;
@@ -12,11 +13,81 @@ public class ReaparrDbContextManagerUnitTests : BaseUnitTest<ReaparrDbContextMan
 {
     private string DatabasePath => Mock.Container.Resolve<IPathProvider>().DatabasePath;
 
+    private void SetupDatabaseLock()
+    {
+        var files = new MockFileSystem();
+        files.AddDirectory(Mock.Container.Resolve<IPathProvider>().ConfigDirectory);
+        var path = DatabasePath + ".migration.lock";
+        Mock.Mock<IFile>()
+            .Setup(x => x.Open(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+            .Returns(() => files.File.Open(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+            .Verifiable(Times.Once());
+    }
+
+    [Test]
+    public async Task ShouldLeaveDatabaseUntouched_WhenAnotherStartupOwnsTheLock()
+    {
+        // Arrange
+        var path = DatabasePath + ".migration.lock";
+        var failure = new IOException("Database setup already in progress");
+        var file = Mock.Mock<IFile>();
+        var database = Mock.Mock<IReaparrDbContextDatabase>();
+        file.Setup(x => x.Open(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+            .Throws(failure)
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await Sut.SetupAsync(CancellationToken);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(2);
+        result.Errors.OfType<ExceptionalError>().Single().Exception.ShouldBeSameAs(failure);
+        file.Verify();
+        database.Verify(x => x.CanConnect(), Times.Never());
+        database.Verify(x => x.ClearAbandonedMigrationLock(), Times.Never());
+        database.Verify(x => x.EnsureDeleted(), Times.Never());
+        database.Verify(x => x.Migrate(), Times.Never());
+        Mock.Mock<IAuthDbContextDatabase>().Verify(x => x.Migrate(), Times.Never());
+    }
+
+    [Test]
+    public async Task ShouldNotResetDatabase_WhenMigrationLockCleanupFails()
+    {
+        // Arrange
+        SetupDatabaseLock();
+        var file = Mock.Mock<IFile>();
+        var database = Mock.Mock<IReaparrDbContextDatabase>();
+        file.Setup(x => x.Exists(DatabasePath)).Returns(true).Verifiable(Times.Once());
+        database.Setup(x => x.CanConnect()).Returns(true).Verifiable(Times.Once());
+        database.Setup(x => x.IsInMemory()).Returns(false).Verifiable(Times.Once());
+        database
+            .Setup(x => x.ClearAbandonedMigrationLock())
+            .Returns(Result.Fail<int>("Locked"))
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await Sut.SetupAsync(CancellationToken);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(1);
+        file.Verify();
+        database.Verify();
+        database.Verify(x => x.EnsureDeleted(), Times.Never());
+        database.Verify(x => x.Migrate(), Times.Never());
+        Mock.Mock<IAuthDbContextDatabase>().Verify(x => x.Migrate(), Times.Never());
+    }
+
     [Test]
     public async Task ShouldConnectToDatabaseAndCheckToMigrate_WhenDatabaseAlreadyExists()
     {
         // Arrange
-
+        SetupDatabaseLock();
+        Mock.Mock<IReaparrDbContextDatabase>()
+            .Setup(x => x.ClearAbandonedMigrationLock())
+            .Returns(Result.Ok(0))
+            .Verifiable(Times.Once());
         Mock.Mock<IFile>().Setup(x => x.Exists(It.IsAny<string>())).Returns(true);
         Mock.Mock<IReaparrDbContextDatabase>().Setup(x => x.CanConnect()).Returns(true);
         Mock.Mock<IReaparrDbContextDatabase>().Setup(x => x.IsInMemory()).Returns(false);
@@ -42,6 +113,7 @@ public class ReaparrDbContextManagerUnitTests : BaseUnitTest<ReaparrDbContextMan
     public async Task ShouldCreateDatabase_WhenDatabaseDoesNotExist()
     {
         // Arrange
+        SetupDatabaseLock();
         Mock.Mock<IFile>().Setup(x => x.Exists(It.IsAny<string>())).Returns(false).Verifiable(Times.Once);
         Mock.Mock<IReaparrDbContextDatabase>()
             .Setup(x => x.GetPendingMigrations())
@@ -71,6 +143,7 @@ public class ReaparrDbContextManagerUnitTests : BaseUnitTest<ReaparrDbContextMan
     public async Task ShouldFailToCreateDatabase_WhenExceptionIsThrown()
     {
         // Arrange
+        SetupDatabaseLock();
         Mock.Mock<IFile>().Setup(x => x.Exists(It.IsAny<string>())).Returns(false);
         Mock.Mock<IReaparrDbContextDatabase>()
             .Setup(x => x.GetPendingMigrations())
@@ -95,6 +168,7 @@ public class ReaparrDbContextManagerUnitTests : BaseUnitTest<ReaparrDbContextMan
     public async Task ShouldBackUpAndResetDatabase_WhenDatabaseCannotConnect()
     {
         // Arrange
+        SetupDatabaseLock();
         Mock.Mock<IFile>().Setup(x => x.Exists(It.IsAny<string>())).Returns(true);
         Mock.Mock<IFile>().Setup(x => x.Copy(It.IsAny<string>(), It.IsAny<string>())).Verifiable(Times.Exactly(3));
         Mock.Mock<IDirectory>()
@@ -135,6 +209,11 @@ public class ReaparrDbContextManagerUnitTests : BaseUnitTest<ReaparrDbContextMan
     public async Task ShouldMigrateReaparrDatabase_WhenPendingMigrationsExist()
     {
         // Arrange
+        SetupDatabaseLock();
+        Mock.Mock<IReaparrDbContextDatabase>()
+            .Setup(x => x.ClearAbandonedMigrationLock())
+            .Returns(Result.Ok(0))
+            .Verifiable(Times.Once());
         Mock.Mock<IFile>().Setup(x => x.Exists(It.IsAny<string>())).Returns(true);
         Mock.Mock<IReaparrDbContextDatabase>().Setup(x => x.CanConnect()).Returns(true);
         Mock.Mock<IReaparrDbContextDatabase>().Setup(x => x.IsInMemory()).Returns(false);
@@ -161,6 +240,11 @@ public class ReaparrDbContextManagerUnitTests : BaseUnitTest<ReaparrDbContextMan
     public async Task ShouldMigrateAuthDatabase_WhenPendingMigrationsExist()
     {
         // Arrange
+        SetupDatabaseLock();
+        Mock.Mock<IReaparrDbContextDatabase>()
+            .Setup(x => x.ClearAbandonedMigrationLock())
+            .Returns(Result.Ok(1))
+            .Verifiable(Times.Once());
         Mock.Mock<IFile>().Setup(x => x.Exists(It.IsAny<string>())).Returns(true);
         Mock.Mock<IReaparrDbContextDatabase>().Setup(x => x.CanConnect()).Returns(true);
         Mock.Mock<IReaparrDbContextDatabase>().Setup(x => x.IsInMemory()).Returns(false);
@@ -182,6 +266,7 @@ public class ReaparrDbContextManagerUnitTests : BaseUnitTest<ReaparrDbContextMan
     public async Task ShouldSkipMigration_WhenDatabaseIsInMemory()
     {
         // Arrange
+        SetupDatabaseLock();
         Mock.Mock<IFile>().Setup(x => x.Exists(It.IsAny<string>())).Returns(true);
         Mock.Mock<IReaparrDbContextDatabase>().Setup(x => x.CanConnect()).Returns(true);
         Mock.Mock<IReaparrDbContextDatabase>().Setup(x => x.IsInMemory()).Returns(true);
@@ -205,6 +290,7 @@ public class ReaparrDbContextManagerUnitTests : BaseUnitTest<ReaparrDbContextMan
     public async Task ShouldBackUpAndResetDatabase_WhenMigrationFails(bool authFails, bool throws)
     {
         // Arrange
+        SetupDatabaseLock();
         var reaparr = Mock.Mock<IReaparrDbContextDatabase>();
         var auth = Mock.Mock<IAuthDbContextDatabase>();
         var file = Mock.Mock<IFile>();
@@ -215,6 +301,7 @@ public class ReaparrDbContextManagerUnitTests : BaseUnitTest<ReaparrDbContextMan
         Mock.Mock<IGeneralSettings>().SetupSet(x => x.FirstTimeSetup = true).Verifiable(Times.Once);
         reaparr.Setup(x => x.CanConnect()).Returns(true);
         reaparr.Setup(x => x.IsInMemory()).Returns(false);
+        reaparr.Setup(x => x.ClearAbandonedMigrationLock()).Returns(Result.Ok(0)).Verifiable(Times.Once());
         auth.Setup(x => x.IsInMemory()).Returns(!authFails);
         reaparr.Setup(x => x.GetPendingMigrations()).Returns(authFails ? [] : ["Migration1"]);
         if (authFails)
@@ -256,6 +343,7 @@ public class ReaparrDbContextManagerUnitTests : BaseUnitTest<ReaparrDbContextMan
     public async Task ShouldPreserveOriginalDatabaseAndReportPermissions_WhenBackupDirectoryAccessIsDenied()
     {
         // Arrange
+        SetupDatabaseLock();
         var database = Mock.Mock<IReaparrDbContextDatabase>();
         var file = Mock.Mock<IFile>();
         var directory = Mock.Mock<IDirectory>();
@@ -321,6 +409,7 @@ public class ReaparrDbContextManagerUnitTests : BaseUnitTest<ReaparrDbContextMan
     public async Task ShouldPreserveOriginalDatabaseAndReportPermissions_WhenBackupDirectoryIsOnReadOnlyFileSystem()
     {
         // Arrange
+        SetupDatabaseLock();
         var database = Mock.Mock<IReaparrDbContextDatabase>();
         var file = Mock.Mock<IFile>();
         var directory = Mock.Mock<IDirectory>();
@@ -362,6 +451,7 @@ public class ReaparrDbContextManagerUnitTests : BaseUnitTest<ReaparrDbContextMan
     public async Task ShouldPreserveOriginalDatabaseWithoutPermissionsGuidance_WhenBackupDirectoryCreationFailsWithUnexpectedException()
     {
         // Arrange
+        SetupDatabaseLock();
         var database = Mock.Mock<IReaparrDbContextDatabase>();
         var file = Mock.Mock<IFile>();
         var directory = Mock.Mock<IDirectory>();
@@ -397,6 +487,11 @@ public class ReaparrDbContextManagerUnitTests : BaseUnitTest<ReaparrDbContextMan
     public async Task ShouldPreserveOriginalDatabase_WhenAccessIsDeniedDuringRecoveryAfterMigrationFailure()
     {
         // Arrange
+        SetupDatabaseLock();
+        Mock.Mock<IReaparrDbContextDatabase>()
+            .Setup(x => x.ClearAbandonedMigrationLock())
+            .Returns(Result.Ok(0))
+            .Verifiable(Times.Once());
         var paths = Mock.Container.Resolve<IPathProvider>();
         var database = Mock.Mock<IReaparrDbContextDatabase>();
         var file = Mock.Mock<IFile>();
@@ -428,6 +523,7 @@ public class ReaparrDbContextManagerUnitTests : BaseUnitTest<ReaparrDbContextMan
     public async Task ShouldHandlePartialBackup_WhenSomeDatabaseFilesAreMissing()
     {
         // Arrange
+        SetupDatabaseLock();
         List<string> dbFiles = [DatabasePath, DatabasePath + "-shm", DatabasePath + "-wal"];
         Mock.Mock<IFile>().Setup(x => x.Exists(dbFiles[0])).Returns(true);
         Mock.Mock<IFile>().Setup(x => x.Exists(dbFiles[1])).Returns(false);
@@ -471,6 +567,7 @@ public class ReaparrDbContextManagerUnitTests : BaseUnitTest<ReaparrDbContextMan
     public async Task ShouldFailReset_WhenDatabaseDeletionFails()
     {
         // Arrange
+        SetupDatabaseLock();
         Mock.Mock<IFile>().Setup(x => x.Exists(It.IsAny<string>())).Returns(true);
         Mock.Mock<IFile>().Setup(x => x.Copy(It.IsAny<string>(), It.IsAny<string>()));
         Mock.Mock<IDirectory>()
@@ -496,6 +593,7 @@ public class ReaparrDbContextManagerUnitTests : BaseUnitTest<ReaparrDbContextMan
     public async Task ShouldFailReset_WhenDatabaseCreationFailsAfterReset()
     {
         // Arrange
+        SetupDatabaseLock();
         Mock.Mock<IFile>().Setup(x => x.Exists(It.IsAny<string>())).Returns(true);
         Mock.Mock<IFile>().Setup(x => x.Copy(It.IsAny<string>(), It.IsAny<string>()));
         Mock.Mock<IDirectory>()
@@ -527,6 +625,7 @@ public class ReaparrDbContextManagerUnitTests : BaseUnitTest<ReaparrDbContextMan
     public async Task ShouldHandleExceptionInResetDatabase_AndReturnFailure()
     {
         // Arrange
+        SetupDatabaseLock();
         Mock.Mock<IReaparrDbContextDatabase>().Setup(x => x.CanConnect()).Returns(false);
         Mock.Mock<IReaparrDbContextDatabase>()
             .Setup(x => x.CloseConnection())
@@ -544,6 +643,7 @@ public class ReaparrDbContextManagerUnitTests : BaseUnitTest<ReaparrDbContextMan
     public async Task ShouldSetFirstTimeSetupToTrue_WhenDatabaseIsReset()
     {
         // Arrange
+        SetupDatabaseLock();
         Mock.Mock<IFile>().Setup(x => x.Exists(It.IsAny<string>())).Returns(true);
         Mock.Mock<IFile>().Setup(x => x.Copy(It.IsAny<string>(), It.IsAny<string>()));
         Mock.Mock<IDirectory>()
@@ -584,6 +684,7 @@ public class ReaparrDbContextManagerUnitTests : BaseUnitTest<ReaparrDbContextMan
     public async Task ShouldSkipBackup_WhenDatabaseDoesNotExistDuringReset()
     {
         // Arrange
+        SetupDatabaseLock();
         Mock.Mock<IFile>().Setup(x => x.Exists(DatabasePath)).Returns(false); // Database doesn't exist for backup
         Mock.Mock<IReaparrDbContextDatabase>()
             .Setup(x => x.GetPendingMigrations())
@@ -617,6 +718,7 @@ public class ReaparrDbContextManagerUnitTests : BaseUnitTest<ReaparrDbContextMan
     public async Task ShouldFailAuthDatabaseCreation_WhenExceptionIsThrown()
     {
         // Arrange
+        SetupDatabaseLock();
         Mock.Mock<IFile>().Setup(x => x.Exists(It.IsAny<string>())).Returns(false);
         Mock.Mock<IReaparrDbContextDatabase>()
             .Setup(x => x.GetPendingMigrations())

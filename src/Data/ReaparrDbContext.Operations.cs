@@ -203,6 +203,26 @@ public sealed partial class ReaparrDbContext
     }
 
     /// <inheritdoc/>
+    public Result<int> ClearAbandonedMigrationLock() =>
+        Result.Try(() =>
+        {
+            // EF owns this table outside the model and creates it only on the first migration.
+            if (
+                !Database
+                    .SqlQuery<int>(
+                        $"SELECT 1 AS Value FROM sqlite_schema WHERE type = 'table' AND name = '__EFMigrationsLock'"
+                    )
+                    .Any()
+            )
+                return 0;
+
+            if (!Database.SqlQuery<int>($"SELECT Id AS Value FROM \"__EFMigrationsLock\" WHERE Id = 1").Any())
+                return 0;
+
+            return Database.ExecuteSqlRaw("DELETE FROM \"__EFMigrationsLock\" WHERE Id = 1");
+        });
+
+    /// <inheritdoc/>
     public Result Migrate() =>
         Result.Try(() =>
         {
