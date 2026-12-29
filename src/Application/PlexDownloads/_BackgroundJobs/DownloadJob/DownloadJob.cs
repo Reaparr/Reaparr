@@ -70,6 +70,17 @@ public class DownloadJob : IJob
         }
 
         var downloadTaskKey = payloadResult.Value.DownloadTaskKey;
+        DownloadStatus? originalStatus = null;
+        Task NotifyFailure(Result failure, DownloadStatus status) =>
+            _eventPublisher.PublishAsync(
+                new SendNotificationResult(failure)
+                {
+                    DownloadTask = downloadTaskKey,
+                    FailureStatus = status,
+                    IsRetry = originalStatus == status,
+                },
+                cancellationToken
+            );
 
         // Preserve handled outcomes for Quartz listeners while containing unexpected exceptions.
         // https://www.quartz-scheduler.net/documentation/best-practices.html#throwing-exceptions
@@ -91,6 +102,7 @@ public class DownloadJob : IJob
                 return ResultExtensions.EntityNotFound(nameof(DownloadTaskFileBase), downloadTaskKey.Id).LogError();
             }
 
+            originalStatus = downloadTask.DownloadStatus;
             if (await _calendar.IsHeldAsync(downloadTaskKey.PlexServerId))
                 return ResultExtensions.TaskIsCancelled(nameof(DownloadJob));
 
@@ -281,7 +293,7 @@ public class DownloadJob : IJob
                     )
                 )
             )
-                await _eventPublisher.PublishAsync(new SendNotificationResult(result), cancellationToken);
+                await NotifyFailure(result, status);
         }
 
         async Task<Result> RunClientAsync(
@@ -393,30 +405,41 @@ public class DownloadJob : IJob
                 )
                 {
                     // The client may have classified its output more precisely than the worker can.
-                    await _eventPublisher.PublishAsync(new SendNotificationResult(startResult), cancellationToken);
+                    await NotifyFailure(startResult, persistedStatus ?? failedStatus);
                 }
             }
-            else if (
-                _log.IsEnabled(Serilog.Events.LogEventLevel.Information)
-                && startResult.Reasons.OfType<VerifiedDownload>().FirstOrDefault() is { } file
-            )
+            else
             {
-                var elapsed = Stopwatch.GetElapsedTime(started);
-                var bytes =
-                    file.SizeBytes - (clientType == PlexDownloadClientType.Direct ? downloadTask.DataReceived : 0);
-                double? speed = elapsed > TimeSpan.Zero && bytes >= 0 ? bytes / elapsed.TotalSeconds : null;
-                _log.ForContext("EventName", "DownloadFinished")
-                    .Here()
-                    .Information(
-                        "{ClientType} download {DownloadTaskId} ({MediaFileName}) ended with {Outcome}: file size {FileSizeBytes} bytes, duration {DurationMilliseconds} ms, average speed {AverageSpeedBytesPerSecond} bytes per second",
-                        clientType,
-                        downloadTaskKey.Id,
-                        file.FileName,
-                        TelemetryOutcome.Succeeded,
-                        file.SizeBytes,
-                        elapsed.TotalMilliseconds,
-                        speed
-                    );
+                if (
+                    _log.IsEnabled(Serilog.Events.LogEventLevel.Information)
+                    && startResult.Reasons.OfType<VerifiedDownload>().FirstOrDefault() is { } file
+                )
+                {
+                    var elapsed = Stopwatch.GetElapsedTime(started);
+                    var bytes =
+                        file.SizeBytes - (clientType == PlexDownloadClientType.Direct ? downloadTask.DataReceived : 0);
+                    double? speed = elapsed > TimeSpan.Zero && bytes >= 0 ? bytes / elapsed.TotalSeconds : null;
+                    _log.ForContext("EventName", "DownloadFinished")
+                        .Here()
+                        .Information(
+                            "{ClientType} download {DownloadTaskId} ({MediaFileName}) ended with {Outcome}: file size {FileSizeBytes} bytes, duration {DurationMilliseconds} ms, average speed {AverageSpeedBytesPerSecond} bytes per second",
+                            clientType,
+                            downloadTaskKey.Id,
+                            file.FileName,
+                            TelemetryOutcome.Succeeded,
+                            file.SizeBytes,
+                            elapsed.TotalMilliseconds,
+                            speed
+                        );
+                }
+
+                var recovery = await Result.Try(() =>
+                    _eventPublisher.PublishAsync(
+                        new SendNotificationResult(startResult) { DownloadTask = downloadTaskKey },
+                        CancellationToken.None
+                    )
+                );
+                recovery.LogIfFailed();
             }
 
             return startResult;

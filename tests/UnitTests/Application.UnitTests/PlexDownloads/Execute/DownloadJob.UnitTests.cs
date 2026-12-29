@@ -216,7 +216,12 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
         Mock.Mock<IEventPublisher>()
             .Setup(x =>
                 x.PublishAsync(
-                    It.Is<SendNotificationResult>(n => n.Result.Errors.SequenceEqual(errors)),
+                    It.Is<SendNotificationResult>(n =>
+                        n.Result.Errors.SequenceEqual(errors)
+                        && n.DownloadTask == key
+                        && n.FailureStatus == expectedStatus
+                        && !n.IsRetry
+                    ),
                     CancellationToken.None
                 )
             )
@@ -296,8 +301,19 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
             .ReturnsAsync((true, Result.Ok()))
             .Verifiable(Times.Once());
         Mock.Mock<IEventPublisher>()
-            .Setup(x => x.PublishAsync(It.IsAny<SendNotificationResult>(), It.IsAny<CancellationToken>()))
-            .Returns(Task.CompletedTask);
+            .Setup(x =>
+                x.PublishAsync(
+                    It.Is<SendNotificationResult>(n =>
+                        n.Result.Errors.SequenceEqual(startResult.Errors)
+                        && n.DownloadTask == downloadTask.ToKey()
+                        && n.FailureStatus == DownloadStatus.ServerUnreachable
+                        && !n.IsRetry
+                    ),
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
         var downloadClientMock = Mock.Mock<IPlexDownloadClient>();
         downloadClientMock
             .Setup(x => x.Start(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()))
@@ -317,6 +333,8 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
         jobResult.Status.ShouldBe(JobStatus.Failed);
         jobResult.ErrorSummary.ShouldBe(startResult.Errors[0].Message);
         Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
+        Mock.Mock<IEventPublisher>().Verify();
+        Mock.Mock<IEventPublisher>().VerifyNoOtherCalls();
     }
 
     [Test]
@@ -1020,6 +1038,7 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
         await SetupDatabase(39389, config => config.MovieDownloadTasksCount = 1);
         var downloadTask = IDbContext.DownloadTaskMovieFile.First();
         var context = SetupJobContext(downloadTask.ToKey());
+        ExpectRecovery(downloadTask.ToKey());
         var disposeException = new InvalidOperationException("download client disposal failed unexpectedly");
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<DeterminePlexDownloadClientCommand>(), It.IsAny<CancellationToken>()))
@@ -1116,6 +1135,7 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
         var db = IDbContext;
         var key = (await db.DownloadTaskMovieFile.SingleAsync(CancellationToken)).ToKey();
         var context = SetupJobContext(key);
+        (await db.SetDownloadStatus(key, persistedStatus, DownloadStatus.Queued)).ShouldBe(1);
         var startResult =
             clientType == PlexDownloadClientType.Dash
                 ? Result.Fail(
@@ -1127,7 +1147,17 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
             .ReturnsAsync(Result.Ok(clientType));
         var publisher = Mock.Mock<IEventPublisher>();
         publisher
-            .Setup(x => x.PublishAsync(new SendNotificationResult(startResult), CancellationToken.None))
+            .Setup(x =>
+                x.PublishAsync(
+                    It.Is<SendNotificationResult>(n =>
+                        n.Result.Errors.SequenceEqual(startResult.Errors)
+                        && n.DownloadTask == key
+                        && n.FailureStatus == persistedStatus
+                        && n.IsRetry
+                    ),
+                    CancellationToken.None
+                )
+            )
             .Returns(Task.CompletedTask)
             .Verifiable(Times.Once());
         var downloadClientMock = Mock.Mock<IPlexDownloadClient>();
@@ -1135,7 +1165,7 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
             .Setup(x => x.Start(key, CancellationToken.None))
             .Returns(async () =>
             {
-                (await db.SetDownloadStatus(key, DownloadStatus.Downloading, DownloadStatus.Queued)).ShouldBe(1);
+                (await db.SetDownloadStatus(key, DownloadStatus.Downloading, persistedStatus)).ShouldBe(1);
                 (await db.SetDownloadStatus(key, persistedStatus, DownloadStatus.Downloading)).ShouldBe(1);
                 return startResult;
             })
@@ -1252,6 +1282,7 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
         var dbContext = IDbContext;
         var testDownloadTask = dbContext.DownloadTaskMovieFile.First();
         var expectedDestinationRootPath = testDownloadTask.DirectoryMeta.DestinationRootPath;
+        ExpectRecovery(testDownloadTask.ToKey());
         await dbContext
             .DownloadTaskMovieFile.Where(x => x.Id == testDownloadTask.Id)
             .ExecuteUpdateAsync(
@@ -1348,9 +1379,17 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
             .ReturnsAsync((true, Result.Ok()))
             .Verifiable(Times.Once());
         Mock.Mock<IEventPublisher>()
-            .Setup(x => x.PublishAsync(It.IsAny<SendNotificationResult>(), CancellationToken.None))
+            .Setup(x =>
+                x.PublishAsync(
+                    It.Is<SendNotificationResult>(n =>
+                        n.FailureStatus == DownloadStatus.Paused && n.DownloadTask == key
+                    ),
+                    CancellationToken.None
+                )
+            )
             .Returns(Task.CompletedTask)
             .Verifiable(Times.Once());
+        ExpectRecovery(key, 2);
         var executor = Mock.Mock<ICommandExecutor>();
         executor
             .Setup(x => x.Send(It.IsAny<DeterminePlexDownloadClientCommand>(), CancellationToken.None))
@@ -1462,6 +1501,19 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
             );
     }
 
+    private void ExpectRecovery(DownloadTaskKey key, int count = 1) =>
+        Mock.Mock<IEventPublisher>()
+            .Setup(x =>
+                x.PublishAsync(
+                    It.Is<SendNotificationResult>(n =>
+                        n.DownloadTask == key && n.Result.IsSuccess && n.FailureStatus == null
+                    ),
+                    CancellationToken.None
+                )
+            )
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Exactly(count));
+
     [Test]
     public async Task ShouldDisposeDownloadClient_WhenJobExecutionCompletes()
     {
@@ -1472,6 +1524,7 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
         });
 
         var testDownloadTask = IDbContext.DownloadTaskMovieFile.First();
+        ExpectRecovery(testDownloadTask.ToKey());
         using var capture = TestCorrelator.CreateContext();
         await IDbContext
             .DownloadTaskMovieFile.Where(x => x.Id == testDownloadTask.Id)
