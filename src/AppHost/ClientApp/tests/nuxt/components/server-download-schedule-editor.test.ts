@@ -41,7 +41,7 @@ describe('ServerDownloadScheduleEditor', () => {
 		vi.restoreAllMocks();
 	});
 
-	async function mountEditor(server: PlexServerDTO, schedule: ServerDownloadSchedule | null, onSaved = vi.fn()) {
+	async function mountEditor(server: PlexServerDTO, schedule: ServerDownloadSchedule | null, onSaved = vi.fn(), dialogOnly = false) {
 		servers.servers = [server];
 		store.serverSettings.data.push({
 			machineIdentifier: server.machineIdentifier,
@@ -51,7 +51,7 @@ describe('ServerDownloadScheduleEditor', () => {
 		});
 		container = document.createElement('div');
 		document.body.append(container);
-		const vnode = h(ServerDownloadScheduleEditor, { plexServer: server, onSaved });
+		const vnode = h(ServerDownloadScheduleEditor, { plexServer: server, onSaved, dialogOnly });
 		vnode.appContext = useNuxtApp().vueApp._context;
 		render(vnode, container);
 		await nextTick();
@@ -86,6 +86,17 @@ describe('ServerDownloadScheduleEditor', () => {
 	function saveStatus() {
 		return bodyControl('[data-cy="schedule-save-status"]').textContent?.trim();
 	}
+
+	test('Opens the selected server schedule directly without changing its settings', async () => {
+		const server = generatePlexServers({ config: { seed: 77911, plexServerCount: 1 } })[0]!;
+		await mountEditor(server, { enabled: true, useReaparrTime: true, days: {} }, vi.fn(), true);
+		await waitForBodyControl('[data-cy="download-schedule-editor"]');
+		expect(bodyControl('#server-schedule-editor-title').textContent).toContain(servers.getServerName(server.id));
+		expect(container.querySelector('[data-cy="server-download-schedule-enabled"]')).toBeNull();
+		fireEvent.click(bodyControl('[data-cy="server-download-schedule-dialog-close"]'));
+		await waitFor(() => expect(document.querySelector('[data-cy="server-download-schedule-dialog"]')).toBeNull());
+		expect(mock.history.put).toEqual([]);
+	});
 
 	test('Should open the editor, detect server time and apply a disabled schedule once while saving', async () => {
 		// Arrange

@@ -33,6 +33,7 @@ describe('ServerDownloadStatus', () => {
 		}
 		useNuxtApp().vueApp.runWithContext(() => useServerStore()).$reset();
 		mock.restore();
+		vi.useRealTimers();
 		vi.restoreAllMocks();
 	});
 
@@ -94,8 +95,48 @@ describe('ServerDownloadStatus', () => {
 		vnode.appContext = useNuxtApp().vueApp._context;
 		render(vnode, container);
 		await nextTick();
-		expect(getControl('[data-cy="server-download-status-next-change"]').textContent).toContain('No scheduled start');
-		expect(getControl('[data-cy="server-download-status-toggle"]').textContent).toContain('Pause');
+		expect(container.textContent).not.toContain('No upcoming start');
+		expect(getControl('[data-cy="server-download-status-outside-window"]').getAttribute('aria-description')).toContain('No upcoming start');
+		expect(getControl('[data-cy="server-download-status-toggle"]').textContent).toContain('Pause manually');
+	});
+
+	test.each([true, false])('Shows the scheduled rate and distinguishes a shared budget (custom: %s)', async (isCustom) => {
+		container = document.createElement('div');
+		document.body.append(container);
+		const onEditSchedule = vi.fn();
+		const onHeaderClick = vi.fn();
+		container.addEventListener('click', onHeaderClick);
+		const update = async (limitKb: number | null, paused = false, nextChangeAt: string | null = '2026-12-30T01:00:00Z') => {
+			const vnode = h(ServerDownloadStatus, {
+				plexServerId: 1, isDownloadsPausedByUser: paused, onEditSchedule,
+				downloadScheduleStatus: { isAllowed: true, isCustom, usesFallbackTimeZone: false, timeZone: 'UTC', limitKb, nextChangeAt },
+			});
+			vnode.appContext = useNuxtApp().vueApp._context;
+			render(vnode, container!);
+			await nextTick();
+		};
+		await update(2048);
+		const chip = getControl('[data-cy="server-download-status-speed-limited"]');
+		expect(chip.textContent?.trim()).toBe(isCustom ? 'Speed limited: 2 MB/s' : 'Speed limited: 2 MB/s shared');
+		expect(chip.getAttribute('aria-description')).toContain(isCustom ? 'Server schedule' : 'Global download schedule');
+		expect(chip.getAttribute('aria-description')).toContain('Configured limit: 2,048 kB/s');
+		expect(chip.getAttribute('aria-description')).toContain('Next change:');
+		expect(container.textContent).not.toContain('Until');
+		fireEvent.click(chip);
+		expect(onEditSchedule).toHaveBeenCalledExactlyOnceWith(isCustom);
+		expect(onHeaderClick).not.toHaveBeenCalled();
+		await update(1536, false, '2026-12-29T23:00:00Z');
+		expect(chip.textContent).toContain('1.5 MB/s');
+		expect(chip.getAttribute('aria-description')).toContain('11:00 PM');
+		await update(566, false, null);
+		expect(chip.textContent).toContain('566 kB/s');
+		expect(chip.getAttribute('aria-description')).not.toContain('Next change:');
+		await update(2048, true);
+		expect(container.textContent).toContain('Paused manually');
+		expect(container.textContent).not.toContain('Speed limited');
+		await update(null);
+		expect(container.textContent).not.toContain('Speed limited');
+		expect(container.textContent).not.toContain('kB/s');
 	});
 
 	test('Should show mixed pause reasons and server-local next start, then resume with busy protection', async () => {
@@ -127,10 +168,10 @@ describe('ServerDownloadStatus', () => {
 		expect(getControl('[data-cy="server-download-status-outside-window"]').textContent).toContain(
 			'Paused by schedule',
 		);
-		const nextChange = getControl('[data-cy="server-download-status-next-change"]').textContent ?? '';
-		expect(nextChange).toContain('2:30');
-		expect(nextChange).toContain('America/New_York');
-		expect(nextChange).not.toContain('7:30');
+		const details = getControl('[data-cy="server-download-status-outside-window"]').getAttribute('aria-description');
+		expect(details).toContain('America/New_York');
+		expect(details).toContain('2:30');
+		expect(container.textContent).not.toContain('2:30');
 		const button = getControl<HTMLButtonElement>(`[data-cy="resume-server-${server.id}"]`);
 		expect(button.textContent).toContain('Resume');
 

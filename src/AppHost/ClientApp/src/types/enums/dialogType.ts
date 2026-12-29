@@ -17,6 +17,7 @@ export enum DialogType {
 	DownloadDetailsDialog = 'download-details-dialog',
 	DownloadDetailsDeleteLogsConfirmationDialog = 'download-details-delete-logs-confirmation-dialog',
 	FolderPathDeleteConfirmationDialog = 'folder-path-delete-confirmation-dialog',
+	GlobalDownloadScheduleDialog = 'global-download-schedule-dialog',
 	HelpInfoDialog = 'help-info-dialog',
 	MediaDownloadConfirmationDialog = 'media-download-confirmation-dialog',
 	MediaComparisonDetailsDialog = 'media-comparison-details-dialog',

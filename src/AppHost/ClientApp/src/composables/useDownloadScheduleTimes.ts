@@ -2,6 +2,9 @@ import { format } from 'date-fns';
 import { enUS, fr } from 'date-fns/locale';
 import { TZDate } from '@date-fns/tz';
 import type { MaybeRefOrGetter } from 'vue';
+import { createSharedComposable, useNow } from '@vueuse/core';
+
+export const useDownloadScheduleClock = createSharedComposable(() => useNow({ interval: 60_000 }));
 
 export function formatDownloadScheduleTimeZone(timeZone: string, now: Date): string {
 	const date = new TZDate(now.getTime(), timeZone);

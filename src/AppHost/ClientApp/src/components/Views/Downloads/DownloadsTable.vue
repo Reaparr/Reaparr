@@ -7,11 +7,7 @@
 		<template #header>
 			<QRow
 				align="center"
-				class="download-server-header full-width"
-				:class="{
-					'download-server-header--selected': selectedIds.length,
-					'download-server-header--waiting': plexServer.downloadScheduleStatus?.isAllowed === false,
-				}">
+				class="download-server-header full-width">
 				<div
 					v-if="selectedIds.length"
 					class="download-server-header__selection">
@@ -20,8 +16,13 @@
 						:label="t('pages.downloads.delete-selected')"
 						@click.stop="$emit('delete-selected', plexServer.id, selectedIds)" />
 				</div>
-				<!-- Download Server Title -->
-				<div class="download-server-header__title">
+				<ServerDownloadStatus
+					:disabled="!plexServer.isEnabled"
+					:plex-server-id="plexServer.id"
+					:is-downloads-paused-by-user="plexServer.isDownloadsPausedByUser"
+					:download-schedule-status="plexServer.downloadScheduleStatus"
+					@edit-schedule="custom => $emit('edit-schedule', custom ? plexServer.id : null)">
+					<template #title>
 					<div class="download-server-header__name row items-center no-wrap">
 						<QStatus :value="serverConnectionStore.isServerConnected(plexServer.id)" />
 						<span
@@ -30,25 +31,13 @@
 							{{ serverStore.getServerName(plexServer.id) }}
 						</span>
 					</div>
-					<ServerQueueSummary
-						:server-id="plexServer.id"
-						:compact="!$q.screen.lt.md" />
-				</div>
-				<QCol
-					cols="auto"
-					class="download-server-header__actions q-py-none q-ml-auto">
-					<QRow
-						align="center"
-						justify="end"
-						class="download-server-header__buttons">
-						<!-- Pause / Resume Downloads -->
-						<QCol cols="auto">
-							<ServerDownloadStatus
-								:disabled="!plexServer.isEnabled"
-								:plex-server-id="plexServer.id"
-								:is-downloads-paused-by-user="plexServer.isDownloadsPausedByUser"
-								:download-schedule-status="plexServer.downloadScheduleStatus" />
-						</QCol>
+					</template>
+					<template #summary>
+						<ServerQueueSummary
+							:server-id="plexServer.id"
+							:compact="!$q.screen.lt.md" />
+					</template>
+					<template #actions>
 						<!-- Clean Download Tasks -->
 						<QCol cols="auto">
 							<IconButton
@@ -67,8 +56,8 @@
 								:aria-label="getToggleServerLabel(serverStore.getServerName(plexServer.id))"
 								@click.stop="toggleExpanded" />
 						</QCol>
-					</QRow>
-				</QCol>
+					</template>
+				</ServerDownloadStatus>
 			</QRow>
 		</template>
 		<template #default>
@@ -660,6 +649,7 @@ function collectNodeIds(node: IDownloadTableNode, target: string[]): void {
 defineEmits<{
 	(e: 'selected', payload: ISelection): void;
 	(e: 'delete-selected', serverId: number, ids: string[]): void;
+	(e: 'edit-schedule', serverId: number | null): void;
 }>();
 </script>
 
@@ -667,6 +657,7 @@ defineEmits<{
 .downloads-table {
   // Let the wide tree table scroll without pushing the server controls off screen.
   contain: inline-size layout style;
+  container-type: inline-size;
 }
 
 .download-server-header {
@@ -676,78 +667,13 @@ defineEmits<{
 }
 
 .download-server-header__selection {
-  align-self: flex-start;
+  width: 100%;
 }
 
-.download-server-header__title {
-  display: flex;
-  min-width: 0;
-  flex: 1 1 24rem;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.25rem 1rem;
-
-  > .row {
-    min-width: 0;
-    max-width: 100%;
-  }
-}
-
-.download-server-header__actions {
+.download-server-header__name {
   min-width: 0;
   max-width: 100%;
-}
-
-.download-server-header__buttons {
-  gap: 0.5rem;
-
-  > .col-auto {
-    max-width: 100%;
-  }
-}
-
-.download-server-header--waiting .download-server-header__actions {
-  flex-basis: 100%;
-}
-
-@media (min-width: $breakpoint-md-min) {
-  .download-server-header.row {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) fit-content(28%) minmax(0, 1fr);
-    gap: 0.125rem 0.75rem;
-  }
-
-  .download-server-header__title {
-    display: contents;
-  }
-
-  .download-server-header__name {
-    grid-area: 1 / 2;
-    justify-self: center;
-  }
-
-  .download-server-header__selection,
-  .download-server-header .server-queue-summary {
-    grid-column: 1;
-    min-width: 0;
-  }
-
-  .download-server-header__actions {
-    grid-area: 1 / 3;
-  }
-
-  .download-server-header--selected {
-    .download-server-header__name,
-    .download-server-header__actions {
-      grid-row: 1 / 3;
-    }
-  }
-
-  .download-server-header--waiting .download-server-header__actions {
-    grid-column: 1 / -1;
-    grid-row: auto;
-    order: 1;
-  }
+  justify-self: center;
 }
 
 .inaccessible-item-text {
@@ -756,16 +682,6 @@ defineEmits<{
 }
 
 @media (max-width: $breakpoint-sm-max) {
-  .download-server-header__title,
-  .download-server-header__selection {
-    flex-basis: 100%;
-  }
-
-  .download-server-header__title {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-
   .download-server-header .q-btn {
     min-width: 44px;
     min-height: 44px;

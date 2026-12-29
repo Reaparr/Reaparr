@@ -2,12 +2,15 @@
 	<q-chip
 		:clickable="clickable"
 		:color="color"
-		:size="size"
-		:style="styles"
-		:class="{ 'q-chip-background': hasBackground }"
+		:size="size ?? 'md'"
+		:icon="icon"
+		:dense="dense"
+		class="q-glow-chip"
+		:class="{ 'q-glow-chip--background': hasBackground, 'q-glow-chip--default': !size && !dense }"
 		:data-cy="cy"
 		outline>
 		<QText
+			bold="medium"
 			:text-color="textColor"
 			:value="value" />
 		<q-tooltip
@@ -21,42 +24,41 @@
 
 <script lang="ts" setup>
 import type { NamedColor } from 'quasar';
-import { getCssVar } from 'quasar';
 
-const props = withDefaults(defineProps<{
+withDefaults(defineProps<{
 	value: string | number;
 	color?: NamedColor;
 	textColor?: NamedColor;
 	size?: string;
+	icon?: string;
+	dense?: boolean;
 	clickable?: boolean;
 	hasBackground?: boolean;
 	cy?: string;
 	tooltip?: string;
 }>(), {
 	color: 'primary',
-	size: 'md',
+	dense: false,
 	clickable: false,
 	hasBackground: false,
 	cy: undefined,
-});
-
-const styles = computed(() => {
-	return {
-		'box-shadow': getCssVar(props.color),
-	};
 });
 </script>
 
 <style lang="scss">
 @use '@/assets/scss/variables' as *;
 
-.q-chip {
+.q-chip.q-glow-chip {
   border-width: 2px;
-  box-shadow: 0 0 10px 2px;
-  transition: all 0.25s ease;
-}
+  box-shadow: 0 0 10px 2px currentColor;
 
-.q-chip-background {
-  background-color: $dark-xl-background-color !important;
+  &--default {
+    min-height: 32px;
+    padding-inline: 14px;
+  }
+
+  &--background {
+    background-color: $dark-xl-background-color !important;
+  }
 }
 </style>

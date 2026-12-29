@@ -49,7 +49,7 @@
 </template>
 
 <script setup lang="ts">
-import { get, set, useNow } from '@vueuse/core';
+import { get, set } from '@vueuse/core';
 import { useSubscription } from '@vueuse/rxjs';
 import { Subject } from 'rxjs';
 import { exhaustMap, tap } from 'rxjs/operators';
@@ -88,7 +88,7 @@ useSubscription(saveRequests.pipe(
 
 const policy = computed(() => settingsStore.confirmedDownloadSchedule);
 const isSaving = computed(() => get(saveState) !== 'idle' && get(saveState) !== 'saved');
-const now = useNow({ interval: 60_000 });
+const now = useDownloadScheduleClock();
 const timeZone = computed(() => formatDownloadScheduleTimeZone(settingsStore.dateTimeSettings.timeZone || 'UTC', get(now)));
 const helpText = computed(() => [
 	t('components.download-schedule.description'),
@@ -97,6 +97,8 @@ const helpText = computed(() => [
 	t('components.download-schedule.fairness-help'),
 	t('components.download-schedule.timezone-help', { timezone: get(timeZone) }),
 ].join('\n\n'));
+
+defineExpose({ isSaving });
 
 function onScheduleEnabledChanged(enabled: boolean): void {
 	telemetry.downloadManagerSettingsChanged();

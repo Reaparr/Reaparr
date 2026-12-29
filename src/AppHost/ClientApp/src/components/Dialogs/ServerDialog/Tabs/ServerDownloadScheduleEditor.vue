@@ -1,5 +1,6 @@
 <template>
 	<div
+		v-if="!dialogOnly"
 		class="row items-center q-gutter-sm"
 		data-cy="server-download-schedule">
 		<QToggle
@@ -50,11 +51,13 @@
 
 	<QCardDialog
 		:name="DialogType.ServerDownloadScheduleDialog"
+		:id="plexServer.id"
 		persistent
 		full-height
 		width="1400px"
 		aria-labelledby="server-schedule-editor-title"
-		cy="server-download-schedule-dialog">
+		cy="server-download-schedule-dialog"
+		@closed="emit('closed')">
 		<template #title>
 			<div class="row items-center no-wrap full-width">
 				<h2
@@ -70,7 +73,7 @@
 					:aria-label="t('general.commands.close')"
 					:disable="saving"
 					data-cy="server-download-schedule-dialog-close"
-					@click="dialogStore.closeDialog(DialogType.ServerDownloadScheduleDialog)" />
+					@click="dialogStore.closeDialog(DialogType.ServerDownloadScheduleDialog, plexServer.id)" />
 			</div>
 		</template>
 		<template #default>
@@ -140,7 +143,7 @@
 </template>
 
 <script setup lang="ts">
-import { get, set, useNow } from '@vueuse/core';
+import { get, set } from '@vueuse/core';
 import { useSubscription } from '@vueuse/rxjs';
 import { catchError, finalize, of } from 'rxjs';
 import type { DownloadScheduleDays } from '@composables/download-schedule';
@@ -150,10 +153,12 @@ import { useDialogStore, useServerStore, useSettingsStore } from '@store';
 
 const props = defineProps<{
 	plexServer: PlexServerDTO;
+	dialogOnly?: boolean;
 }>();
 
 const emit = defineEmits<{
 	saved: [];
+	closed: [];
 }>();
 
 const dialogStore = useDialogStore();
@@ -185,7 +190,7 @@ const locationRequested = ref(false);
 const locationLoading = ref(false);
 const detectedTimeZone = ref<string | null>(null);
 
-const now = useNow({ interval: 60_000 });
+const now = useDownloadScheduleClock();
 const reaparrTimeZone = computed(() => formatDownloadScheduleTimeZone(settingsStore.dateTimeSettings.timeZone || 'UTC', get(now)));
 const locationMasked = computed(() => settingsStore.shouldMaskServerNames);
 const maskedServerClock = computed(() => {
@@ -208,7 +213,8 @@ const reaparrToggleLabel = computed(() => t('components.server-download-schedule
 }));
 
 onMounted(() => {
-	if (get(draft).enabled && !get(draft).useReaparrTime) ensureLocationDetected();
+	if (props.dialogOnly) openEditor();
+	else if (get(draft).enabled && !get(draft).useReaparrTime) ensureLocationDetected();
 });
 
 function ensureLocationDetected(): void {
@@ -254,7 +260,7 @@ function retryFailedSave(): void {
 function openEditor(): void {
 	set(saved, false);
 	if (!get(draft).useReaparrTime) ensureLocationDetected();
-	dialogStore.openDialog(DialogType.ServerDownloadScheduleDialog);
+	dialogStore.openDialog(DialogType.ServerDownloadScheduleDialog, props.plexServer.id);
 }
 
 function onUseCustomChanged(enabled: boolean): void {
