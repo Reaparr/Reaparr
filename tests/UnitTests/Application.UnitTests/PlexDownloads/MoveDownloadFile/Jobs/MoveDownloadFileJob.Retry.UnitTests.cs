@@ -5,13 +5,11 @@ namespace Reaparr.Application.UnitTests;
 
 public class MoveDownloadFileJobRetryUnitTests : BaseUnitTest<MoveDownloadFileJob>
 {
-    private void ExpectTerminalAlert(DownloadTaskKey key) =>
+    private void ExpectTerminalAlert() =>
         Mock.Mock<IEventPublisher>()
             .Setup(x =>
                 x.PublishAsync(
-                    It.Is<SendNotificationResult>(n =>
-                        n.DownloadTask == key && n.FailureStatus == DownloadStatus.MoveError && n.Result.IsFailed
-                    ),
+                    It.Is<SendNotificationResult>(n => n.Result.IsFailed && n.Result.Errors.Count == 1),
                     CancellationToken.None
                 )
             )
@@ -60,7 +58,7 @@ public class MoveDownloadFileJobRetryUnitTests : BaseUnitTest<MoveDownloadFileJo
         var scheduler = Mock.Mock<IScheduler>();
         var moveException = new IOException("retryable move failure");
         var moveFailure = Result.Fail<MovedDownloadFile>(new ExceptionalError(moveException));
-        ExpectTerminalAlert(key);
+        ExpectTerminalAlert();
         var pending = new List<ITrigger>();
         Mock.Mock<ITelemetry>()
             .Setup(x => x.CaptureErrors(It.Is<ResultBase>(r => r.IsFailed), TelemetryActivity.MoveDownloadJob))
@@ -169,7 +167,7 @@ public class MoveDownloadFileJobRetryUnitTests : BaseUnitTest<MoveDownloadFileJo
         var scheduler = Mock.Mock<IScheduler>();
         var moveException = new IOException("retryable move failure");
         var schedulingException = new InvalidOperationException("retry scheduling failed");
-        ExpectTerminalAlert(key);
+        ExpectTerminalAlert();
         ResultBase? captured = null;
         var context = CreateContext(key, scheduler.Object, CancellationToken, "move-job-schedule-failure");
         var jobKey = MoveDownloadFileJob.GetJobKey(key.Id);
@@ -237,7 +235,7 @@ public class MoveDownloadFileJobRetryUnitTests : BaseUnitTest<MoveDownloadFileJo
         await dbContext.SetDownloadStatus(key, DownloadStatus.MoveError);
         var scheduler = Mock.Mock<IScheduler>();
         var context = CreateContext(key, scheduler.Object, CancellationToken, "move-denied");
-        ExpectTerminalAlert(key);
+        ExpectTerminalAlert();
         Exception failure = new UnauthorizedAccessException("Destination is not writable");
         if (wrapped)
             failure = new IOException("Could not create directory", failure);
@@ -278,7 +276,7 @@ public class MoveDownloadFileJobRetryUnitTests : BaseUnitTest<MoveDownloadFileJo
         var episode = await dbContext.DownloadTaskTvShowEpisodeFile.SingleAsync(CancellationToken);
         var key = target.ToKey();
         var next = episode.ToKey();
-        ExpectTerminalAlert(key);
+        ExpectTerminalAlert();
         await dbContext.SetDownloadStatus(key, DownloadStatus.MoveError);
         await dbContext
             .DownloadTaskTvShowEpisodeFile.Where(x => x.Id == next.Id)
@@ -368,7 +366,7 @@ public class MoveDownloadFileJobRetryUnitTests : BaseUnitTest<MoveDownloadFileJo
             .Returns(new ValueTask<DateTimeOffset>(DateTimeOffset.UtcNow))
             .Verifiable(Times.Once());
 
-        ExpectTerminalAlert(key);
+        ExpectTerminalAlert();
         var exhaustedContext = CreateContext(
             key,
             scheduler.Object,

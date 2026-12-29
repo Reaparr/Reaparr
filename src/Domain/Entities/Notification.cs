@@ -21,9 +21,5 @@ public class Notification : BaseEntity
     public string Message { get; init; } = string.Empty;
 
     [Column(Order = 4)]
-    public bool Hidden { get; set; }
-
-    public int? PlexServerId { get; set; }
-
-    public DownloadStatus? FailureStatus { get; set; }
+    public bool Hidden { get; init; }
 }

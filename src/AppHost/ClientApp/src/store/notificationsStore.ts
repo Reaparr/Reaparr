@@ -22,7 +22,7 @@ export const useNotificationsStore = defineStore(StoreNames.NotificationsStore, 
 	const telemetry = useTelemetry();
 	const actions = {
 		setup(): Observable<ISetupResult> {
-			return actions.fetchNotifications(true).pipe(
+			return actions.fetchNotifications().pipe(
 				switchMap(() =>
 					of({
 						name: StoreNames.NotificationsStore,
@@ -32,32 +32,27 @@ export const useNotificationsStore = defineStore(StoreNames.NotificationsStore, 
 			);
 		},
 		fetchNotifications(preserveLive = false) {
-			const initialNotifications = preserveLive ? new Map(state.notifications.map((item) => [item.id, item])) : null;
+			const initialNotificationIds = preserveLive
+				? new Set(state.notifications.map(({ id }) => id))
+				: null;
 			return notificationApi.getAllNotificationsEndpoint().pipe(
 				tap((result) => {
 					if (!result.isSuccess) return;
 					const notifications = result.value ?? [];
-					if (!initialNotifications) {
+					if (!initialNotificationIds) {
 						state.notifications = notifications;
 						return;
 					}
-					const byId = new Map(notifications.map((item) => [item.id, item]));
-					for (const item of state.notifications) {
-						if (initialNotifications.get(item.id) !== item && !byId.get(item.id)?.hidden) {
-							byId.set(item.id, item);
-						}
-					}
-					state.notifications = [...byId.values()];
+					const snapshotIds = new Set(notifications.map(({ id }) => id));
+					const liveNotifications = state.notifications.filter(
+						({ id }) => !initialNotificationIds.has(id) && !snapshotIds.has(id),
+					);
+					state.notifications = [...notifications, ...liveNotifications];
 				}),
 			);
 		},
 		setNotification(notification: NotificationDTO) {
-			const index = state.notifications.findIndex((item) => item.id === notification.id);
-			if (index >= 0) {
-				if (!state.notifications[index]!.hidden) state.notifications.splice(index, 1, notification);
-			} else {
-				state.notifications.push(notification);
-			}
+			state.notifications.push(notification);
 		},
 		hideNotification(id: number) {
 			telemetry.notificationDismissed(id);

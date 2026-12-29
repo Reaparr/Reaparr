@@ -79,14 +79,7 @@ public class MoveDownloadFileJob : IJob
         async Task NotifyMoveAsync(Result result)
         {
             var delivery = await Result.Try(() =>
-                _eventPublisher.PublishAsync(
-                    new SendNotificationResult(result)
-                    {
-                        DownloadTask = downloadTaskKey,
-                        FailureStatus = result.IsFailed ? DownloadStatus.MoveError : null,
-                    },
-                    CancellationToken.None
-                )
+                _eventPublisher.PublishAsync(new SendNotificationResult(result), CancellationToken.None)
             );
             delivery.LogIfFailed();
         }
@@ -221,16 +214,6 @@ public class MoveDownloadFileJob : IJob
                 );
                 if (!committed)
                     return completionResult;
-
-                if (
-                    await _dbContext.Notifications.AnyAsync(
-                        x =>
-                            x.PlexServerId == downloadTaskKey.PlexServerId
-                            && x.FailureStatus == DownloadStatus.MoveError,
-                        CancellationToken.None
-                    )
-                )
-                    await NotifyMoveAsync(Result.Ok());
 
                 // Clean up the Download task folders
                 var cleanupResult = await _commandExecutor.Send(
