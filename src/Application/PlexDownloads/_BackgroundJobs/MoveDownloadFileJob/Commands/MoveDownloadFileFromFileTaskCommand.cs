@@ -96,26 +96,6 @@ public class MoveDownloadFileFromFileTaskCommandHandler
         var key = command.Key;
         var moveDownloadFileProgress = command.MoveDownloadFileProgress;
 
-        async Task<Result> ErrorDownloadTask(DownloadTaskKey task, Result result)
-        {
-            await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
-                task,
-                DownloadStatus.MoveError,
-                result,
-                CancellationToken.None
-            );
-            if (!command.DeferFailureNotification)
-                await _eventPublisher.PublishAsync(
-                    new SendNotificationResult(result)
-                    {
-                        DownloadTask = task,
-                        FailureStatus = DownloadStatus.MoveError,
-                    },
-                    CancellationToken.None
-                );
-            return result.LogError();
-        }
-
         var downloadTask = await _dbContext.GetDownloadTaskFileAsync(command.Key, cancellationToken);
         if (downloadTask == null)
             return ResultExtensions.EntityNotFound(nameof(DownloadTaskGeneric), command.Key.Id).LogError();
@@ -572,7 +552,8 @@ public class MoveDownloadFileFromFileTaskCommandHandler
             if (!committed && outcome.IsSuccess && !await IsCurrentAsync())
                 return Superseded();
 
-            await _eventPublisher.PublishAsync(new SendNotificationResult(result), CancellationToken.None);
+            if (!command.DeferFailureNotification)
+                await _eventPublisher.PublishAsync(new SendNotificationResult(result), CancellationToken.None);
             return result.LogError();
         }
 
