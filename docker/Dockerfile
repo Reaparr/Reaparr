@@ -182,4 +182,4 @@ COPY --from=frontend-public / /app/wwwroot
 RUN chmod -R u=rwX,go=rX /app/wwwroot
 
 EXPOSE ${PORT}
-VOLUME /Config /Downloads /Movies /TvShows
+VOLUME /Config
