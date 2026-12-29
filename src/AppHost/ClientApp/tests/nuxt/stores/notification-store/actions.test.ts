@@ -53,6 +53,45 @@ describe('Notification action recovery', () => {
 		]);
 	});
 
+	test('Should replace an existing live notification by id when it recovers', () => {
+		// Arrange
+		const store = useNotificationsStore();
+		const active = notification(1);
+		const recovered = { ...active, hidden: true };
+		store.setNotification(active);
+
+		// Act
+		store.setNotification(recovered);
+		store.setNotification(active);
+
+		// Assert
+		expect(store.notifications).toEqual([recovered]);
+		expect(store.getVisibleNotifications).toEqual([]);
+	});
+
+	test('Should not resurrect a resolved notification from a stale reconnect snapshot', async () => {
+		// Arrange
+		const store = useNotificationsStore();
+		const active = notification(1);
+		const recovered = { ...active, hidden: true };
+		const arrival = notification(2);
+		store.notifications = [active];
+		const pending = new Subject<ResultDTO<NotificationDTO[]>>();
+		vi.spyOn(notificationApi, 'getAllNotificationsEndpoint').mockReturnValue(pending);
+		const result = subscribeSpyTo(store.fetchNotifications(true));
+		store.setNotification(recovered);
+		store.setNotification(arrival);
+
+		// Act
+		pending.next(generateResultDTO([active]));
+		pending.complete();
+		await result.onComplete();
+
+		// Assert
+		expect(store.notifications).toEqual([recovered, arrival]);
+		expect(store.getVisibleNotifications).toEqual([arrival]);
+	});
+
 	test('Should retain all rows after failed clear and clear them on retry', async () => {
 		// Arrange
 		const store = useNotificationsStore();
