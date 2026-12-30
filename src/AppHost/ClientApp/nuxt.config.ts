@@ -84,7 +84,6 @@ export default defineNuxtConfig({
 		'@const': fileURLToPath(new URL('./src/types/const/', import.meta.url)),
 		'@composables': fileURLToPath(new URL('./src/composables/', import.meta.url)),
 		'@props': fileURLToPath(new URL('./src/types/props/', import.meta.url)),
-		'@fixtures': fileURLToPath(new URL('./cypress/fixtures/', import.meta.url)),
 		'@services-test-base': fileURLToPath(new URL('./tests/_base/base.ts', import.meta.url)),
 		'@store': fileURLToPath(new URL('./src/store/', import.meta.url)),
 		'@enums': fileURLToPath(new URL('./src/types/enums/', import.meta.url)),

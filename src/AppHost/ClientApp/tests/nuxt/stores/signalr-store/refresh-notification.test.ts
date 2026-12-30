@@ -1,6 +1,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { HubConnectionState } from '@microsoft/signalr';
+import { testHubs } from '~~/tests/_base/global-auth-setup';
 import { flushPromises } from '@vue/test-utils';
 import { baseSetup, baseVars, getAxiosMock, subscribeSpyTo } from '@services-test-base';
 import { generateResultDTO } from '@mock';
@@ -16,13 +17,7 @@ interface MockHub {
 	start: ReturnType<typeof vi.fn>;
 }
 
-const { hubConnections } = vi.hoisted(() => ({
-	hubConnections: new Map<HubName, MockHub>(),
-}));
-
-vi.mock('cypress-signalr-mock', () => ({
-	useCypressSignalRMock: (hubName: string) => hubConnections.get(hubName as HubName),
-}));
+const hubConnections = testHubs as Map<HubName, MockHub>;
 
 describe('SignalrStore refresh notifications', () => {
 	let { mock } = baseVars();

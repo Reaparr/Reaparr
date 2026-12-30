@@ -158,7 +158,7 @@ const rowVirtualizer = useVirtualizer(
 // useElementBounding must be called at setup level so its ResizeObserver is wired correctly.
 // Calling it inside watchEffect/watch creates a new instance each time with width=0, which
 // causes rowCount = ceil(N/1) = N rows and getTotalSize() to exceed browser CSS height limits.
-const { width: containerWidth } = useElementBounding(scrollContainerRef);
+const { width: containerWidth } = useElementBounding(scrollContainerRef, { updateTiming: 'next-frame' });
 
 const safeTotalSize = computed(() => Math.min(rowVirtualizer.value.getTotalSize(), BROWSER_MAX_CSS_HEIGHT));
 

@@ -6,7 +6,6 @@ import { catchError, debounceTime, distinctUntilChanged, filter, map, switchMap,
 import Log from 'consola';
 import type { HubConnection, IHttpConnectionOptions } from '@microsoft/signalr';
 import { HttpTransportType, HubConnectionBuilder, HubConnectionState, LogLevel } from '@microsoft/signalr';
-import { useCypressSignalRMock } from 'cypress-signalr-mock';
 import { isEqual, cloneDeep, isArray } from 'lodash-es';
 import {
 	StoreNames,
@@ -111,32 +110,26 @@ export const useSignalrStore = defineStore(StoreNames.SignalrStore, () => {
 					};
 
 					const baseApiUrl = Axios.defaults.baseURL;
-					// Setup Connections
-					progressHubConnection = useCypressSignalRMock(HubName.Progress, { enableForVitest: true }) ?? new HubConnectionBuilder()
+					progressHubConnection = new HubConnectionBuilder()
 						.configureLogging(LogLevel.None)
 						.withUrl(`${baseApiUrl}/progress`, options)
 						.withAutomaticReconnect(retryPolicy)
 						.build();
 
-					const mock = useCypressSignalRMock(HubName.Download, { enableForVitest: true });
-					if (mock) {
-						downloadHubConnection = mock; // mock uses JSON internally
-					} else {
-						downloadHubConnection = new HubConnectionBuilder()
-							.withHubProtocol(new MessagePackHubProtocol())
-							.configureLogging(LogLevel.None)
-							.withUrl(`${baseApiUrl}/download`, options)
-							.withAutomaticReconnect(retryPolicy)
-							.build();
-					}
+					downloadHubConnection = new HubConnectionBuilder()
+						.withHubProtocol(new MessagePackHubProtocol())
+						.configureLogging(LogLevel.None)
+						.withUrl(`${baseApiUrl}/download`, options)
+						.withAutomaticReconnect(retryPolicy)
+						.build();
 
-					notificationHubConnection = useCypressSignalRMock(HubName.Notifications, { enableForVitest: true }) ?? new HubConnectionBuilder()
+					notificationHubConnection = new HubConnectionBuilder()
 						.configureLogging(LogLevel.None)
 						.withUrl(`${baseApiUrl}/notifications`, options)
 						.withAutomaticReconnect(retryPolicy)
 						.build();
 
-					logHubConnection = useCypressSignalRMock(HubName.Logs, { enableForVitest: true }) ?? new HubConnectionBuilder()
+					logHubConnection = new HubConnectionBuilder()
 						.configureLogging(LogLevel.None)
 						.withUrl(`${baseApiUrl}/logs`, options)
 						.withAutomaticReconnect(retryPolicy)
