@@ -9,6 +9,7 @@ import {
 	NotificationLevel,
 	PlexMediaType,
 } from '@dto';
+import { testHubs } from '~~/tests/_base/global-auth-setup';
 import {
 	generateJobStatusUpdate,
 	generateLibrarySyncProgress,
@@ -30,13 +31,7 @@ interface MockHub {
 	start: ReturnType<typeof vi.fn>;
 }
 
-const { hubConnections } = vi.hoisted(() => ({
-	hubConnections: new Map<HubName, MockHub>(),
-}));
-
-vi.mock('cypress-signalr-mock', () => ({
-	useCypressSignalRMock: (hubName: string) => hubConnections.get(hubName as HubName),
-}));
+const hubConnections = testHubs as Map<HubName, MockHub>;
 
 describe('SignalrStore message routing', () => {
 	let { mock } = baseVars();

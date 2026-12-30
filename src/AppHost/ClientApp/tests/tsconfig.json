@@ -39,8 +39,7 @@
 			"@interfaces": ["src/types/interfaces/index.ts"],
 			"@interfaces/*": ["src/types/interfaces/*"],
 			"@components": ["src/components"],
-			"@components/*": ["src/components/*"],
-			"@fixtures/*": ["cypress/fixtures/*"]
+			"@components/*": ["src/components/*"]
 		}
 	},
 	"include": [

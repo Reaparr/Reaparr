@@ -89,8 +89,10 @@ var selected = command.Qualities.Count == 0 ? 82 : command.Qualities[0].DataId;
             await page.GetByTestId("media-overview-bar-download-button").ClickAsync();
             await Expect(page.GetByTestId("column-title-82")).ToBeVisibleAsync();
             await page.GetByTestId("download-confirmation-cancel").ClickAsync();
-            var row = movie ? page.GetByTestId("media-table-row-0") : page.Locator("tr").Filter(new() { HasText = "Two versions" }).Locator("td:last-child");
-            await row.Locator("button").ClickAsync();
+            var download = movie
+                ? page.GetByTestId("media-table-row-0").GetByRole(AriaRole.Button)
+                : page.GetByRole(AriaRole.Row, new() { Name = "Two versions" }).GetByRole(AriaRole.Button, new() { Name = "Download", Exact = true });
+            await download.ClickAsync();
             await Expect(page.GetByTestId("column-title-82")).ToBeVisibleAsync();
             created.ShouldBe(0);
             var queue = await page.RunAndWaitForResponseAsync(() => page.GetByTestId("download-confirmation-submit").Locator("button").First.ClickAsync(), app.Url("/api/Download"));

@@ -1,6 +1,39 @@
 import MockAdapter from 'axios-mock-adapter';
 import axios from 'axios';
 import { ViewMode } from '@dto';
+import { vi } from 'vitest';
+
+import type * as SignalR from '@microsoft/signalr';
+
+const testHubs = vi.hoisted(() => new Map<string, unknown>());
+export { testHubs };
+
+vi.mock('@microsoft/signalr', async (importOriginal) => {
+	const signalr = await importOriginal<typeof SignalR>();
+	return {
+		...signalr,
+		HubConnectionBuilder: class {
+			private hub = '';
+			withUrl(url: string) {
+				this.hub = url.slice(url.lastIndexOf('/') + 1);
+				return this;
+			}
+			configureLogging() { return this; }
+			withHubProtocol() { return this; }
+			withAutomaticReconnect() { return this; }
+			build() {
+				if (testHubs.size) {
+					if (!testHubs.has(this.hub)) throw new Error(`Unexpected hub: ${this.hub}`);
+					return testHubs.get(this.hub);
+				}
+				return {
+					state: signalr.HubConnectionState.Disconnected,
+					on: vi.fn(), off: vi.fn(), start: vi.fn().mockResolvedValue(undefined), stop: vi.fn().mockResolvedValue(undefined),
+				};
+			}
+		},
+	};
+});
 
 // Install a global axios mock before any tests run
 const mock = new MockAdapter(axios, { onNoMatch: 'throwException' });
@@ -116,4 +149,3 @@ mock.onGet(settingsMatcher).reply(200, ok({
 	},
 }));
 
-export {}; // ensure this file is treated as a module

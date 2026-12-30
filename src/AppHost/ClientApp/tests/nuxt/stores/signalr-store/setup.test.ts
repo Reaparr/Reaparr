@@ -1,6 +1,7 @@
 import { beforeAll, beforeEach, describe, expect, test, vi, type Mock } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { HubConnectionState } from '@microsoft/signalr';
+import { testHubs } from '~~/tests/_base/global-auth-setup';
 import { baseSetup, subscribeSpyTo } from '@services-test-base';
 import { HubName, useSignalrStore } from '@store';
 import { type ISetupResult, StoreNames } from '@interfaces';
@@ -14,13 +15,7 @@ interface MockHub {
 	stop: Mock<() => Promise<void>>;
 }
 
-const { hubConnections } = vi.hoisted(() => ({
-	hubConnections: new Map<HubName, MockHub>(),
-}));
-
-vi.mock('cypress-signalr-mock', () => ({
-	useCypressSignalRMock: (hubName: string) => hubConnections.get(hubName as HubName),
-}));
+const hubConnections = testHubs as Map<HubName, MockHub>;
 
 describe('SignalrStore.setup() failure handling', () => {
 	beforeAll(() => {

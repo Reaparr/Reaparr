@@ -27,8 +27,6 @@ dist
 # Vitest Coverage
 coverage
 
-# Cypress
-/cypress/videos/
 
 # MacOs
 .DS_Store
