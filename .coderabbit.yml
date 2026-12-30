@@ -52,7 +52,6 @@ reviews:
         - "!**/*.DotSettings.*"
 
         # Temporary PR-size reduction rules; remove after this PR is reviewed
-        - "!src/AppHost/ClientApp/cypress/e2e/pages/general/telemetry-diagnostics.cy.ts"
         - "!src/AppHost/ClientApp/src/components/General/Background.vue"
         - "!src/AppHost/ClientApp/tests/nuxt/components/folder-paths-overview.test.ts"
         - "!src/AppHost/ClientApp/tests/nuxt/plugins/posthog.test.ts"
@@ -94,9 +93,9 @@ reviews:
         - "!**/*.json"
 
     path_instructions:
-        - path: "src/AppHost/ClientApp/cypress/**/*.ts"
+        - path: "tests/EndToEndTests/**/*.cs"
           instructions: |
-            Prefer deterministic, condition-based waits and aliased network intercepts over fixed delays.
+            Prefer Playwright assertions and request or response waits armed before the action over fixed delays.
             Require meaningful assertions and do not broadly suppress uncaught application exceptions.
 
         - path: "**/*.cs"
@@ -132,7 +131,7 @@ reviews:
         - path: "src/AppHost/ClientApp/src/**/*.vue"
           instructions: |
             Follow the existing Nuxt 4/Vue 3 Composition API and SFC block-order conventions.
-            Check accessibility, stable Cypress selectors, reactivity, async state, and component boundaries.
+            Check accessibility, stable data-cy selectors, reactivity, async state, and component boundaries.
             Keep orchestration in stores/composables and components focused on presentation.
 
         - path: ".github/workflows/**"

@@ -336,51 +336,41 @@ jobs:
                 working-directory: src/AppHost/ClientApp/
 
     Front-End-Integration-Tests:
-        name: Front-End-Integration-Tests (shard ${{ matrix.shard }})
-        needs: [ Check-Frontend-Changes, Check-PR-Status ]
-        if: needs.Check-Frontend-Changes.outputs.should_run == 'true' && (needs.Check-PR-Status.result == 'success' || github.event_name == 'workflow_dispatch')
+        needs: [ Check-PR-Status, Check-Frontend-Changes, Check-Backend-Changes ]
+        if: >-
+            !cancelled() &&
+            (github.event_name == 'workflow_dispatch' || needs.Check-PR-Status.result == 'success') &&
+            (github.event_name == 'workflow_dispatch' || needs.Check-Frontend-Changes.outputs.should_run == 'true' || needs.Check-Backend-Changes.outputs.should_run == 'true')
         runs-on: ubuntu-latest
         timeout-minutes: 15
-        strategy:
-            # cypress-split discovers the same specs on each runner and assigns disjoint shards.
-            fail-fast: false
-            matrix:
-                shard: [1, 2, 3, 4]
         steps:
             -   uses: actions/checkout@v7
                 with:
                     persist-credentials: false
-            -   name: Client App Install
-                uses: ./.github/actions/client-app-install/
-            -   name: Cache Cypress binary
-                uses: actions/cache@v6
-                with:
-                    path: ~/.cache/Cypress
-                    key: ${{ runner.os }}-cypress-${{ hashFiles('**/package.json') }}
-                    restore-keys: ${{ runner.os }}-cypress-
-            -   name: Setup pinned Chrome
-                id: chrome
-                uses: browser-actions/setup-chrome@v2
-                with:
-                    chrome-version: '155.0.8059.39'
-            -   name: Run Cypress tests
-                uses: cypress-io/github-action@v7.4.4
-                with:
-                    install: false
-                    record: false
-                    browser: ${{ steps.chrome.outputs.chrome-path }}
-                    start: bun run static-server
-                    working-directory: ./src/AppHost/ClientApp/
-                    wait-on: 'http://localhost:${{ env.PORT }}'
+            -   uses: ./.github/actions/client-app-install/
+            -   name: Generate same-origin browser client
+                working-directory: src/AppHost/ClientApp
                 env:
-                    SPLIT: ${{ strategy.job-total }}
-                    SPLIT_INDEX: ${{ strategy.job-index }}
-                    CYPRESS_NODE_ENV: development
-                    PORT: 3035
-                    CYPRESS_WEB_PORT: 3035
-                    CYPRESS_API_PORT: 3035
-                    CYPRESS_RETRIES: 2
-
+                    PLATFORM: docker
+                    NUXT_PUBLIC_RP_KEY: phc_playwright
+                run: bun run generate
+            -   uses: ./.github/actions/dotnet-setup/
+                with:
+                    project-path: tests/EndToEndTests/EndToEndTests.csproj
+            -   name: Install matching Chromium
+                shell: pwsh
+                run: ./tests/EndToEndTests/bin/Debug/${{ needs.Check-Backend-Changes.outputs.target_framework }}/playwright.ps1 install --with-deps --only-shell chromium
+            -   name: Run Playwright journeys
+                run: dotnet test --project tests/EndToEndTests/EndToEndTests.csproj --no-build --report-trx --maximum-parallel-tests 4
+            -   name: Upload browser results and failure traces
+                if: always()
+                uses: actions/upload-artifact@v7
+                with:
+                    name: playwright-results
+                    path: |
+                        TestResults/
+                        tests/EndToEndTests/bin/Debug/*/TestResults/
+                    retention-days: 3
     # Back-End Unit Tests
     Back-End-Build:
         needs: [ Check-Backend-Changes, Check-PR-Status ]
