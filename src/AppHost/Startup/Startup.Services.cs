@@ -132,15 +132,7 @@ public static partial class Startup
             if (env.IsDevelopment())
                 services.AddSpaStaticFiles(configuration => configuration.RootPath = "ClientApp");
 
-            // Setup SignalR
-            services
-                .AddSignalR()
-                .AddJsonProtocol(options =>
-                    options.PayloadSerializerOptions = DefaultJsonSerializerOptions.ConfigStandard
-                )
-                .AddMessagePackProtocol(options => options.SerializerOptions = MessagePackSerializerOptions.Default);
-
-            services.AddSerilogHub<LogHub>();
+            services.AddReaparrSignalR();
 
             services.OpenApiDocument(o =>
             {
@@ -225,6 +217,18 @@ public static partial class Startup
 
         // Removing all registered IHttpMessageHandlerBuilderFilter instances to disable built-in HttpClient logging
         services.RemoveAll<IHttpMessageHandlerBuilderFilter>();
+    }
+
+    /// <summary>
+    /// Registers the JSON and MessagePack protocols used by Reaparr's browser clients.
+    /// </summary>
+    public static void AddReaparrSignalR(this IServiceCollection services)
+    {
+        services
+            .AddSignalR()
+            .AddJsonProtocol(options => options.PayloadSerializerOptions = DefaultJsonSerializerOptions.ConfigStandard)
+            .AddMessagePackProtocol(options => options.SerializerOptions = MessagePackSerializerOptions.Default);
+        services.AddSerilogHub<LogHub>();
     }
 
     private static void ConfigureAuthenticationServices(
