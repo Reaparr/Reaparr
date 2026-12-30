@@ -92,7 +92,7 @@ Use Quasar's built-in approach — `QForm` with `:rules` on inputs:
 
 ---
 
-## Cypress selectors
+## Browser test selectors
 
 Expose an optional `cy` prop on reusable controls that need targeting and bind `:data-cy="cy"` to the intended root or interactive element. Use stable static `data-cy` for a single target. Keep selectors distinct across repeated rows and responsive layouts.
 
