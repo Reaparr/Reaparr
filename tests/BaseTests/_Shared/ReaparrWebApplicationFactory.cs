@@ -37,12 +37,22 @@ public class ReaparrWebApplicationFactory : WebApplicationFactory<Program>
         _buildInfo = buildInfo;
         _runtimeInfo = runtimeInfo;
         _useTestAuthentication = useTestAuthentication;
+        if (config.BrowserClientRoot is not null)
+            UseKestrel(options => options.Listen(config.BrowserListenAddress, 0));
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         // Disable caching by using custom configurations
         builder.UseSetting("cacheEnabled", "false");
+        if (_config.BrowserClientRoot is { } clientRoot)
+        {
+            builder.ConfigureTestServices(services =>
+            {
+                services.AddReaparrSignalR();
+                services.AddSpaStaticFiles(options => options.RootPath = clientRoot);
+            });
+        }
 
         builder.ConfigureTestServices(services =>
         {

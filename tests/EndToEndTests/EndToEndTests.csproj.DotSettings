@@ -1,0 +1,4 @@
+<w:ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:s="clr-namespace:System;assembly=mscorlib" xmlns:w="http://schemas.microsoft.com/winfx/2006/xaml">
+  <s:Boolean x:Key="/Default/CodeInspection/NamespaceProvider/NamespaceFoldersToSkip/=browseronly/@EntryIndexedValue">True</s:Boolean>
+  <s:Boolean x:Key="/Default/CodeInspection/NamespaceProvider/NamespaceFoldersToSkip/=fullstack/@EntryIndexedValue">True</s:Boolean>
+</w:ResourceDictionary>

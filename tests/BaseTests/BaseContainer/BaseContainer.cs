@@ -18,6 +18,8 @@ public class BaseContainer : IDisposable
 
     public string DatabaseName => _factory.MemoryDbName;
 
+    public Uri BaseAddress => _factory.ClientOptions.BaseAddress;
+
     public string TestFileSystemRootPath { get; }
 
     /// <summary>

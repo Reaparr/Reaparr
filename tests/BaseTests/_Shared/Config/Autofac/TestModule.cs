@@ -84,9 +84,12 @@ public class TestModule : Module
             .As<IAuthDbContextDatabase>()
             .InstancePerDependency();
 
-        builder.RegisterType<MockProgressHubService>().As<IProgressHubService>().SingleInstance();
-        builder.RegisterType<MockDownloadHubService>().As<IDownloadHubService>().SingleInstance();
-        builder.RegisterType<MockNotificationHubService>().As<INotificationHubService>().SingleInstance();
+        if (Config.BrowserClientRoot is null)
+        {
+            builder.RegisterType<MockProgressHubService>().As<IProgressHubService>().SingleInstance();
+            builder.RegisterType<MockDownloadHubService>().As<IDownloadHubService>().SingleInstance();
+            builder.RegisterType<MockNotificationHubService>().As<INotificationHubService>().SingleInstance();
+        }
         builder.RegisterType<MockPlexApiServer>().As<IMockPlexApiServer>().SingleInstance();
 
         builder

@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <RootNamespace>Reaparr.EndToEndTests</RootNamespace>
+        <AssemblyName>Reaparr.EndToEndTests</AssemblyName>
+    </PropertyGroup>
+    <ItemGroup>
+        <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="11.0.1" />
+        <PackageReference Include="Microsoft.Playwright" Version="1.66.1" />
+        <PackageReference Include="TUnit" Version="1.91.1" />
+        <ProjectReference Include="..\..\src\AppHost\AppHost.csproj" />
+        <ProjectReference Include="..\BaseTests\BaseTests.csproj" />
+    </ItemGroup>
+    <ItemGroup>
+        <Compile Include="..\BaseTests\BaseContainer\BaseContainer.cs" Link="BaseContainer.cs" />
+        <Compile Include="..\BaseTests\_Shared\Config\Autofac\TestModule.cs" Link="TestModule.cs" />
+        <Compile Include="..\BaseTests\_Shared\ReaparrWebApplicationFactory.cs" Link="ReaparrWebApplicationFactory.cs" />
+    </ItemGroup>
+    <ItemGroup>
+        <Using Include="Autofac" />
+        <Using Include="Microsoft.EntityFrameworkCore" />
+        <Using Include="Microsoft.Playwright.Assertions" Static="true" />
+        <Using Include="Quartz" />
+        <Using Include="Reaparr.Application" />
+        <Using Include="Reaparr.Application.Contracts" />
+        <Using Include="Reaparr.Data" />
+        <Using Include="Reaparr.Data.Contracts" />
+        <Using Include="Reaparr.Domain" />
+        <Using Include="Reaparr.Environment" />
+        <Using Include="Reaparr.FluentResults" />
+        <Using Include="Reaparr.FluentResultExtensions" />
+        <Using Include="Reaparr.Identity" />
+        <Using Include="Reaparr.Identity.Contracts" />
+        <Using Include="Reaparr.Logging" />
+        <Using Include="Reaparr.SignalR.Contracts" />
+        <Using Include="Serilog" />
+        <Using Include="System.IO.Abstractions" />
+        <Using Include="System.Net" />
+    </ItemGroup>
+</Project>
