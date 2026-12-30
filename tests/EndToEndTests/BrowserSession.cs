@@ -9,8 +9,6 @@ public sealed class BrowserSession : IAsyncInitializer, IAsyncDisposable
     private IPlaywright? _playwright;
     private IBrowser? _browser;
 
-    public BrowserSession() { }
-
     public IPAddress ListenAddress { get; private set; } = IPAddress.Loopback;
 
     public string ClientRoot { get; } = Path.GetFullPath(

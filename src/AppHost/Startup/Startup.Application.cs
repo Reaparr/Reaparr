@@ -1,5 +1,6 @@
 using System.Reflection;
 using Microsoft.AspNetCore.Http.Extensions;
+using Microsoft.AspNetCore.SpaServices.StaticFiles;
 using Reaparr.Settings.Contracts;
 
 namespace Reaparr.AppHost;
@@ -50,14 +51,18 @@ public static partial class Startup
         app.UseRouting();
         app.UseMiddleware<TelemetryContextMiddleware>();
 
-        if (!appRuntimeInfo.IsIntegrationTestMode)
+        var browserTest =
+            appRuntimeInfo.IsIntegrationTestMode && app.Services.GetService<ISpaStaticFileProvider>() is not null;
+        if (!appRuntimeInfo.IsIntegrationTestMode || browserTest)
         {
-            // SignalR configuration
             app.MapHub<LogHub>("/logs");
             app.MapHub<ProgressHub>("/progress");
             app.MapHub<DownloadHub>("/download");
             app.MapHub<NotificationHub>("/notifications");
+        }
 
+        if (!appRuntimeInfo.IsIntegrationTestMode)
+        {
             app.MapOpenApi().AllowAnonymous();
             app.UseSwaggerUI(options =>
             {
@@ -67,7 +72,7 @@ public static partial class Startup
         }
 
         // Setup production SPA
-        if (!appRuntimeInfo.IsIntegrationTestMode && env.IsProduction())
+        if (browserTest || (!appRuntimeInfo.IsIntegrationTestMode && env.IsProduction()))
             app.UseProductionSpa();
 
         // Use custom header authentication middleware
