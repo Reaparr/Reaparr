@@ -40,8 +40,6 @@ exclude:
             - "**/coverage/**"
             - "**/.cache/**"
             - "**/.eslintcache"
-            - "**/cypress/videos/**"
-            - "**/cypress/screenshots/**"
             - "**/tsconfig.tsbuildinfo"
             - "**/TestResults/**"
             - "**/test-results/**"
