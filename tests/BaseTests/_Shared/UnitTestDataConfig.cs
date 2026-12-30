@@ -9,6 +9,10 @@ public class UnitTestDataConfig : BaseConfig<UnitTestDataConfig>
 
     public IConfigManager? MockConfigManager { get; set; }
 
+    public string? BrowserClientRoot { get; set; }
+
+    public IPAddress BrowserListenAddress { get; set; } = IPAddress.Loopback;
+
     public int PlexServerSettingsCount { get; set; } = 5;
 
     public Action<Mock<HttpMessageHandler>, IReaparrDbContext>? HttpClientOptions { get; set; }
