@@ -40,7 +40,7 @@ Use this sequence: **bind current SHA → read failed CI evidence → trace sour
 - **Evidence first:** the failed CI run is the reproduction. When its logs/artifacts and source establish the cause, proceed directly to the fix. A local pre-fix reproduction is not a prerequisite.
 - **Failure ledger:** keep a concise entry for each failed job: run/SHA, first causal error, supporting source/artifact, repair paths, and verification outcome. Every repair and diagnostic command must answer a question in that ledger.
 - **Bounded verification:** apply root **Verification scope**. Only run local checks when explicitly requested, once after related edits. Reuse completed results until a relevant change invalidates them.
-- **CI owns full gates:** full test projects, solution-wide builds, frontend suites, Cypress matrices, coverage, Docker, and desktop builds run in the replacement workflow. Run a full gate locally only when the user explicitly requests it. Mere local availability, shared-file changes, or a desire for extra confidence is not justification.
+- **CI owns full gates:** full test projects, solution-wide builds, frontend suites, Playwright journeys, coverage, Docker, and desktop builds run in the replacement workflow. Run a full gate locally only when the user explicitly requests it. Mere local availability, shared-file changes, or a desire for extra confidence is not justification.
 - **One timeout is enough:** before launching a local diagnostic or verification, set and record a finite execution timeout, or use tooling with a known finite limit. On expiry or runner unavailability, record incomplete verification and return to the repair/push/CI sequence. Do not extend the limit, switch runners, invoke direct executables, or add suites solely to obtain a local green result. Report the limitation; replacement CI must prove the gate.
 - **Local failures are not new scope:** inspect their evidence once to distinguish an introduced repair regression from an unrelated issue. Correct an introduced regression, then rerun only the invalidated check. An unrelated local failure does not authorize repository repairs or a new investigation; record it and let the replacement CI establish whether it is pipeline-relevant.
 - **Preserve the harness:** retain existing imports, test isolation attributes, cancellation behavior, and fixtures unless changing them is the evidenced repair. Review the complete repair diff before committing; accidental harness changes must be restored.
@@ -104,7 +104,7 @@ Load and follow the matching Reaparr skills before inspecting or changing an aff
 - Backend integration tests: then `reaparr-backend-integration-tests`.
 - Frontend: `reaparr-frontend` first.
 - Frontend Vitest: then `reaparr-frontend-unit-tests`.
-- Frontend Cypress: then `reaparr-frontend-integration-tests`.
+- Playwright browser journeys: then `reaparr-frontend-integration-tests`.
 - Commits: `reaparr-git-commit`.
 - Desktop builds: `reaparr-desktop-build`.
 
@@ -121,7 +121,7 @@ At the beginning of a repair session, reread:
 
 The checked-in workflow is canonical. Do not rely on a stale gate list in this skill if the workflow has changed.
 
-Derive the applicable gates from job conditions, path filters and matrices for this SHA. Check the composite setup actions and `global.json` for SDK selection. Distinguish ClientApp's local Firefox script from CI's pinned Chrome and `cypress-split` shards (see `reaparr-frontend-integration-tests`). InspectCode groups may continue past the test deadline; a green test matrix alone is not a green workflow.
+Derive the applicable gates from job conditions, path filters and matrices for this SHA. Check the composite setup actions and `global.json` for SDK selection. The Playwright job runs BrowserOnly and FullStack together with Chromium (see `reaparr-frontend-integration-tests`). InspectCode groups may continue past the test deadline; a green test matrix alone is not a green workflow.
 
 Trust the workflow conditions when deciding whether a skipped job is legitimately non-applicable. Include downstream gates even when path-filtered jobs are skipped, but do not wait for jobs the workflow does not define.
 
@@ -194,7 +194,7 @@ For each failing job, retrieve:
 - complete relevant stack traces and annotations;
 - uploaded TRX, screenshots, videos, reports, or diagnostic artifacts when logs omit the causal detail;
 - matrix project, platform, architecture, runtime, browser, and command;
-- artifacts such as TRX, coverage diagnostics, Cypress screenshots/videos, or build logs when useful;
+- artifacts such as TRX, coverage diagnostics, Playwright screenshots/traces, or build logs when useful;
 - whether other failures are downstream consequences of the same cause.
 
 Group failures only when logs prove a common root cause. Prioritize:
@@ -207,7 +207,7 @@ Group failures only when logs prove a common root cause. Prioritize:
 6. coverage/reporting failures;
 7. Docker and desktop platform-specific failures.
 
-For Cypress, fix the earliest uncaught application error before secondary connection or port errors. A test that passes only after CI retries remains suspect and should be investigated when it caused the failed run.
+For Playwright, match the failing TUnit case to its trace and screenshot. Check the first unexpected request or uncaught application error before secondary timeouts.
 
 When a failure log is incomplete:
 
@@ -253,7 +253,7 @@ Automatic commit/push is part of this loop. Do not ask for confirmation for each
 
 Only for explicitly requested local checks. Read the affected package scripts/project configuration and choose only the command needed for the requested evidence.
 
-- **Test failure:** run the exact failing method, parameterized cases, class, or frontend test file that covers the repair. Use the repository-approved TUnit test tooling or Bun/Vitest/Cypress route. CI already supplies pre-fix failure evidence.
+- **Test failure:** run the exact failing method, parameterized cases, class, or frontend test file that covers the repair. Use the repository-approved TUnit or Bun/Vitest route. For Playwright use the browser skill's host and Chromium setup. CI already supplies pre-fix failure evidence.
 - **Type/lint/build failure:** run the narrowest relevant compiler, typecheck, or lint check after editing. Run solution-wide compilation locally only when the demonstrated failure cannot be verified more narrowly.
 - **Workflow failure:** inspect the changed workflow/action references and use targeted workflow validation when available. Do not run unrelated application suites.
 - **Hosted-only failure:** make the source-evidenced repair and require replacement CI to verify the affected platform, architecture, credentials, or service.

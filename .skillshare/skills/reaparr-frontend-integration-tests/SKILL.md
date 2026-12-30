@@ -1,25 +1,27 @@
 ---
 name: reaparr-frontend-integration-tests
-description: Use when creating, debugging, or stabilizing Reaparr frontend Cypress integration tests under src/AppHost/ClientApp/cypress, especially when tests cover user workflows, API state transitions, SignalR progress, validation, or flaky CI behavior.
+description: Use for Reaparr Playwright C# journeys in tests/EndToEndTests, BrowserOnly and FullStack fixtures, SignalR ordering, focused TUnit browser runs and Playwright CI failures.
 ---
 
 # Reaparr Frontend Integration Tests
 
-Load `reaparr-frontend` first. Use this skill for Reaparr Cypress E2E/integration tests under:
+Load `reaparr-frontend` first. For C# fixtures also load `reaparr-backend`; for hosted Reaparr behavior use `reaparr-backend-integration-tests`.
 
-- `src/AppHost/ClientApp/cypress/**`
-- the `Front-End-Integration-Tests` job in `.github/workflows/dev-test.yml` and the local `cypress:ci` script
+Choose the category by what must fail when the product regresses:
+
+- **BrowserOnly:** use `BrowserApp` to serve the generated SPA, controlled HTTP responses and real SignalR hubs. This proves browser requests and rendering under controlled conditions, not backend persistence.
+- **FullStack:** use `BaseContainer` with `BrowserClientRoot`, `BrowserListenAddress` and real authentication as in `FullStack/AuthenticationTests.cs`. Keep Reaparr routes, SQLite, jobs and transfers real. Control only external services and assert the resulting durable state.
 
 ## Core test model
 
-Cypress tests are complete user workflows. Prefer a small number of meaningful journeys over a large matrix of tests that repeat the same setup and assert one implementation state each.
+Playwright tests are complete user workflows. Prefer a small number of meaningful journeys over a large matrix of tests that repeat the same setup and assert one implementation state each.
 
 A good workflow proves:
 
 1. The user starts from a deterministic page state.
 2. The user performs the real UI action.
 3. The browser sends the expected request.
-4. The mocked backend returns a contract-shaped response.
+4. The response matches the API contract.
 5. The UI renders the intermediate and final outcome.
 6. A refresh or subsequent read observes the changed state.
 
@@ -32,15 +34,15 @@ Keep the user actions visible in the test. Small assertion or fixture helpers ar
 - Do not create one test per enum value, progress stage, or identical error branch.
 - Put failure and recovery variants into the complete workflow when they are part of the feature contract.
 - Split files when independent domains or products have genuinely different journeys; do not duplicate a generic state matrix merely to increase test count.
-- Keep every workflow independently bootstrappable through `beforeEach` setup.
+- Share `BrowserSession` with `[ClassDataSource<BrowserSession>(Shared = SharedType.PerTestSession)]`. Each journey gets a fresh context and host. Keep fixture state local to the test.
 
 ## Arrange deterministic state
 
-1. Start with `cy.basePageSetup(...)`.
-2. Register spec-local intercepts only for the behavior under test.
-3. Use generated DTO/result factories such as `generateResultDTO(...)` so responses match the current contracts.
-4. Use typed/generated route helpers where available.
-5. Model writes and refreshes as stateful intercepts. A successful create, update, or setup request must change the data returned by the next list/detail request.
+1. In BrowserOnly, construct `BrowserApp` with the required accounts, servers, libraries and settings. Register scenario routes before `app.RunAsync(Browser, async page => ...)`.
+2. Override only the methods and paths the scenario needs. Unexpected API traffic fails the journey.
+3. Use C# DTOs and direct property access for fixture state and request assertions. Use a typed test model for synthetic fields and retain raw JSON for exact payload or privacy checks. `BrowserApp` wraps ordinary responses; use an `IResult` for an explicit HTTP status or raw response.
+4. Check meaningful query parameters and request fields. `GetByTestId` targets `data-cy`.
+5. Make successful writes change what the next list or detail request returns.
 6. Assert the initial state before changing it when that state is part of the workflow, such as an unconfigured item, an empty list, or disabled actions.
 
 A static GET response that always returns the original fixture is insufficient for a persistence workflow: it can let a test pass even when the application never updates or refreshes its state.
@@ -56,11 +58,11 @@ A static GET response that always returns the original fixture is insufficient f
 - For a connection check, assert the request and visible result before continuing to save.
 - For a mutation, assert the refreshed list/card/detail state rather than stopping at the network response.
 
-Avoid assuming that every `data-cy` target is a native `<input>` or that every control supports `.clear()`/`.focus()`. Use the control's real interaction path and assert observable validation state without depending on private component DOM structure.
+A `data-cy` target may wrap the interactive element. Locate the native input or button within the control and assert observable validation state.
 
 ## SignalR and backend progress
 
-When a workflow depends on backend SignalR updates, use the project's hub-publishing commands—especially `cy.hubPublish(...)`—to simulate those backend messages. Do not mutate the store, component state, or DOM directly.
+In BrowserOnly, use `BrowserApp.SendAsync` on the subscribed hub and `DisconnectAsync` for transport loss. The real client negotiates MessagePack for downloads and JSON for the other hubs. In FullStack, trigger the real publisher. Do not inject store state or invoke client callbacks.
 
 The workflow must start the real UI action that subscribes to the backend progress first. Then:
 
@@ -83,76 +85,19 @@ Keep progress coverage in one ordered flow when the stages form one user journey
 
 ## Async and synchronization
 
-Use Cypress retryability and named aliases:
-
-```ts
-cy.intercept('POST', endpoint, response).as('saveItem')
-cy.getCy('save-button').should('not.be.disabled').click()
-cy.wait('@saveItem')
-cy.getCy('item-card').should('contain.text', 'Saved')
-```
-
-Prefer:
-
-- network aliases for requests the UI must make;
-- visible state assertions after queued hub messages;
-- `should()` assertions for retryability;
-- explicit readiness assertions before clicks.
-
-Avoid fixed sleeps, promise/`async` control flow mixed into Cypress commands, and assertions that can pass before an asynchronous backend message is processed.
-
-## Reaparr runtime model
-
-The app under test is a generated static build served over HTTP:
-
-- `bun run static-server` runs `nuxi generate` and serves `.output/public` on `http://localhost:$PORT` (via `serve`, single-page mode).
-- Specs navigate through `route(...)` / `Cypress.env('WEB_PORT')`, not a hardcoded URL.
-- The frontend package manager is Bun.
-
-### Local run (`cypress:ci` script)
-
-From ClientApp, `bun run cypress:ci --spec <relative-spec-path>` loads `.env.cypress.ci`, starts the static server and runs headless Firefox. Keep `SPLIT` unset for a local single-spec run. Use the configured port, not a new server per scenario.
-
-### CI run (`Front-End-Integration-Tests` job)
-
-Read `.github/workflows/dev-test.yml` for the pinned Chrome build, action versions, port, retries and matrix. CI runs `cypress-io/github-action` with `bun run static-server`, **not** the local Firefox script. `cypress.config.ts` enables `cypress-split` when `SPLIT` is set. Use `strategy.job-total` for `SPLIT` and the zero-based `strategy.job-index` for `SPLIT_INDEX`, not the one-based matrix label. For sharding changes compare the union of actual shard specs with the discovered files and check for duplicates; one green shard does not establish coverage.
-
-## Failure diagnosis
-
-Apply root `AGENTS.md` **Verification scope** first. Diagnose only failures related to the requested work.
-
-### App-side crash
-
-For errors such as `can't convert undefined to object`:
-
-- inspect the first uncaught application error;
-- verify required `basePageSetup` data exists;
-- verify intercepted DTO shapes match generated contracts;
-- verify required translation keys still exist.
-
-Do not suppress application failures with broad `uncaught:exception` handlers.
-
-### Port or server cascade
-
-For `ECONNREFUSED` or changing-port failures:
-
-- check for stale static-server processes;
-- ensure one test server owns the configured port;
-- repair the earliest failing spec before chasing later failures.
-
-### Timing failure
-
-Replace sleeps with a request alias or visible UI condition. If a hub message is queued, publish it and wait for the UI state it must produce before asserting dependent state.
+Arm `RunAndWaitForResponseAsync` around the triggering action. Match method, route and significant query fields, then use retrying `Expect` assertions on the visible result. For a held response, signal arrival with a `TaskCompletionSource`, await release with bounded cancellation and release it in `finally`. Never use a fixed sleep to order events.
 
 ## Selecting a check
 
-Follow **Verification scope** in root `AGENTS.md`. Editing a scenario does not start Cypress or a browser check. For requested verification:
+Follow **Verification scope** in root `AGENTS.md`. For an authorized check:
 
-1. Check only the affected scenario. If the runner cannot isolate it and a browser check meets the request, use that instead. Otherwise report the gap. Never commit focused or skipped tests.
-2. Run an entire Cypress spec only when the user explicitly requests that scope. Editing a spec does not require running all its workflows. For an authorized spec run use `cypress:ci --spec <path>`, the equivalent against a valid existing build, or the matching CI job. Distinguish browser-specific results.
-3. Reuse `.output/public` when only Cypress files changed and the build matches the current app and environment. Serve it with the same settings as `static-server` without regenerating. Rebuild only if the authorized check needs it and app inputs changed or the build's origin is uncertain.
+1. Reuse `.output/public` if the client and build environment match. Otherwise generate the same-origin Docker client in ClientApp as described in `AGENTS.md`. The isolated key enables native telemetry tests. Keep captures on the test host and block direct analytics traffic.
+2. Use the approved remote Chromium endpoint in `PLAYWRIGHT_CDP_ENDPOINT` and the authorized private interface in `REAPARR_E2E_LISTEN_ADDRESS`. Keep the endpoint secret. Kestrel assigns a fresh port. CI installs Chromium matching the Playwright package.
+3. Select the affected TUnit journey in `tests/EndToEndTests/EndToEndTests.csproj`, for example `--treenode-filter '/*/*/AuthenticationTests/ShouldRetainLoginAcrossReloadAndRevokeAccessOnLogout'`. Use a category or the whole project only for that requested scope. The `Playwright` job in `.github/workflows/dev-test.yml` runs both categories.
 
-General diagnostics and lint are owned by the `reaparr-frontend` umbrella skill; do not duplicate them here.
+## Failure diagnosis
+
+Match the failing TUnit case to its `trace.zip` and `failure.png` in the test output's `TestResults` directory. CI uploads these with TRX in `playwright-results`. Inspect the first page error, unexpected request or stale response before downstream timeouts. For connection failures check the assigned address and browser reachability. Preserve unexpected application failures and avoid broad exception suppression.
 
 ## Completion criteria
 
@@ -161,6 +106,6 @@ For checks within the authorized scope, confirm the following and report what wa
 - the affected scenario passes in isolation;
 - the workflow count remains focused rather than one-test-per-state;
 - validation, request/response, refresh, and final visible state are asserted where relevant;
-- SignalR updates are simulated through hub-publishing commands;
+- SignalR updates reach the real client over the subscribed transport;
 - no arbitrary sleeps or broad exception suppression were added;
-- duplicate or obsolete specs are removed when the workflow has been consolidated.
+- consolidated journeys retain the original failure paths and parameterized cases.

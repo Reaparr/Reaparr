@@ -21,7 +21,7 @@ Use this skill when:
 - The test involves mocking HTTP endpoints with `axios-mock-adapter`.
 - You need to assert on RxJS observable emissions or completion.
 
-Do not use this skill for backend C# tests (`tests/UnitTests/`) or Cypress E2E tests.
+Do not use this skill for backend C# tests (`tests/UnitTests/`) or Playwright browser journeys (`tests/EndToEndTests/`).
 
 ## File Placement
 

@@ -1,6 +1,6 @@
 ---
 name: reaparr-frontend
-description: Use when doing any Reaparr frontend work under src/AppHost/ClientApp, including Vue, Nuxt, TypeScript, Pinia, RxJS, Quasar, PrimeVue, Cypress, Vitest, frontend config, frontend reviews, debugging, refactors, and frontend test work. This skill must always load before any narrower frontend skill.
+description: Use for Reaparr frontend work in src/AppHost/ClientApp or browser journeys in tests/EndToEndTests, including Vue, Nuxt, TypeScript, Pinia, RxJS, Quasar, PrimeVue, Playwright C#, Vitest, configuration, reviews, debugging and refactors. Load before narrower frontend skills.
 ---
 
 # Reaparr Frontend
@@ -16,7 +16,7 @@ Load this skill first, then load narrower skills when the task matches.
 | Vue SFCs, components, pages, composables, styling, UI behavior | `reaparr-frontend-components` |
 | Pinia stores, store setup, state, actions, getters, generated API endpoints, SignalR subscriptions, RxJS observable flows | `reaparr-pinia-store` |
 | Frontend Vitest unit tests under `src/AppHost/ClientApp/tests/` | `reaparr-frontend-unit-tests` |
-| Cypress workflows, intercepts, local runs and CI shards | `reaparr-frontend-integration-tests` |
+| Playwright C# journeys, browser fixtures, focused runs and CI | `reaparr-frontend-integration-tests` |
 | Regression, diff or simplicity review | `reaparr-code-review` |
 | Download snapshot, live patches, task actions and transfer | `reaparr-download-lifecycle` |
 | Comparison badges/details or overview snapshot behavior | `reaparr-media-comparison` or `media-overview-cache` |
@@ -54,10 +54,10 @@ Prefer VueUse for browser/reactive concerns (listeners, timers, visibility, brea
 Apply **Verification scope** in root `AGENTS.md` first. Do not start checks for a review handoff. For requested validation, choose by the evidence needed, not as a sequence:
 
 - **Static:** use scoped diagnostics, focused ESLint or `bun run typecheck` as appropriate. The ESLint config owns SFC block/declaration order, casing, translation keys and reactivity checks. Do not reorder executable statements across initialization dependencies to please a sorter.
-- **Behavior:** select affected Vitest files and callers through `reaparr-frontend-unit-tests`; for Cypress use `reaparr-frontend-integration-tests`. Mocked API success does not prove backend persistence. No package build for error discovery or runtime checks for skill-only edits.
+- **Behavior:** select affected Vitest files and callers through `reaparr-frontend-unit-tests`; for Playwright use `reaparr-frontend-integration-tests`. Mocked API success does not prove backend persistence. No package build for error discovery or runtime checks for skill-only edits.
 
 ## Browser Verification
 
-For requested browser verification, exercise the affected behavior on the actual surface. Use `agent-browser-chromium` with remote Chromium for unattended checks and the supervised browser route for authentication or an existing session. Follow root startup instructions for local runs; use the designated target for smoke tests. A focused browser check does not require a separate Cypress run.
+For requested browser verification, exercise the affected behavior on the actual surface. Use `agent-browser-chromium` with remote Chromium for unattended checks and the supervised browser route for authentication or an existing session. Follow root startup instructions for local runs; use the designated target for smoke tests. A focused browser check does not require a separate Playwright run.
 
 Use the real control and check the visible result, relevant requests, console and persistence after refresh where applicable. For responsive changes check narrow and desktop widths, long labels, accessible actions and interaction cost, not just a wide screenshot. If visual styles disappear verify Quasar CSS loads before adding local overrides. Report the smallest useful evidence or the exact launch/authentication gap; never imply a browser pass from a unit test.

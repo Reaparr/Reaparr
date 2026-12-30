@@ -6,7 +6,7 @@ Reaparr is a cross-platform Plex media downloader hosted on GitHub: https://gith
 |----------|---------------------------------------------------------------------------------------------|
 |Backend|.NET (`global.json` selects the SDK, `Directory.Build.props` sets the framework and C# version), FastEndpoints, EF Core, Autofac, Quartz.NET, SignalR (MessagePack), Serilog, Polly|
 | Frontend | Nuxt 4 / Vue 3, Pinia, Quasar, PrimeVue                                                     |
-| Testing  | TUnit, Shouldly, Moq, Bogus; Vitest, Cypress                                                |
+|Testing|TUnit, Shouldly, Moq, Bogus; Vitest, Playwright C#|
 
 ---
 
@@ -48,7 +48,7 @@ Reaparr is a cross-platform Plex media downloader hosted on GitHub: https://gith
 
 **Default: implement for review, then stop.** Read source, callers, existing tests and supplied failures; update the implementation, affected consumers and tests together. A review alone is static and read-only. Do not add validation todos, launch checks in the background or ask to validate at every handoff. State what changed and whether it was validated.
 
-- Skills describe **how** to check, not permission to execute. Defer test discovery, diagnostics, InspectCode, builds, lint, typechecks, unit/integration tests, Cypress and browser checks until requested. Apply this to feedback rounds and delegated work too. Preserve required generation, permissions and operational safeguards.
+- Skills describe **how** to check, not permission to execute. Defer test discovery, diagnostics, InspectCode, builds, lint, typechecks, unit/integration tests and browser checks until requested. Apply this to feedback rounds and delegated work too. Preserve required generation, permissions and operational safeguards.
 - **Validate the changes:** after all edits, select the smallest non-overlapping checks for the accumulated changes and affected callers. Reuse passing results unless relevant inputs changed or the user requests a rerun. A named check authorizes only that scope. A full regression workflow requires an explicit request.
 - **Fix and deploy for smoke testing:** perform the required deployment, startup and identity checks and exercise the requested feature on `Reaparr-Dev-TEST`. Report and stop. No separate local validation, even for multiple servers or when implementation and deployment share a request.
 - A pause persists across turns until lifted. A specific request is a one-time exception, not permission for subsequent rounds. Report unrelated failures separately without investigating, rerunning or fixing them.
@@ -85,7 +85,7 @@ For authorized backend tests, follow **.NET test runner MCP** in `reaparr-backen
 
 Use the ClientApp `package.json` for scripts, `nuxt.config.ts` for runtime and import configuration, and `eslint.config.mjs`, local `.editorconfig` and TypeScript project references for static policy. Follow `reaparr-frontend` for browser and test verification.
 
-For Cypress scenario selection and build reuse, follow `reaparr-frontend-integration-tests` within the verification scope above.
+Browser journeys live in `tests/EndToEndTests/` (Playwright C# with TUnit). Use `BrowserOnly` for controlled HTTP responses and SignalR ordering, and `FullStack` for real Reaparr requests, persistence and transfers. The `Playwright` job in `.github/workflows/dev-test.yml` runs both groups against the same-origin client generated with `PLATFORM=docker NUXT_PUBLIC_RP_KEY=phc_playwright bun run generate` in ClientApp. Follow `reaparr-frontend-integration-tests` for selection, isolation and build reuse within the verification scope above.
 > **Package manager:** The frontend uses **Bun exclusively** — never use npm, yarn, or pnpm.
 
 > **API generation:** With the backend running through Rider, run `bun run generate-api-ts` from `src/AppHost/ClientApp`.

@@ -365,7 +365,7 @@ After changing comparison DTOs or enums, follow root `AGENTS.md` **API generatio
 - **Base test helpers** — `tests/BaseTests/_Shared/BaseUnitTest/BaseUnitTest.Comparison.cs`.
 - **Integration** — `tests/IntegrationTests/IntegrationTests/Application/PlexLibrary/RefreshLibraryMedia/MusicComparison.IntegrationTests.cs`.
 - **Frontend unit** — `src/AppHost/ClientApp/tests/nuxt/...`: `components/media-comparison-details-dialog.test.ts`, `components/media-overview/music-comparison-surfaces.test.ts`, `stores/media-overview-store/comparison-completion-refresh.test.ts`, `stores/media-overview-store/music-comparison-filters.test.ts`.
-- **E2E (Cypress)** — `src/AppHost/ClientApp/cypress/e2e/pages/library/`: `comparison-status-ux.cy.ts`, `music-comparison.cy.ts`, `tv-comparison-selection.cy.ts`.
+- **E2E (Playwright C#)** — `tests/EndToEndTests/BrowserOnly/`: `ComparisonTests.cs` (movie and TV), `MusicComparisonTests.cs` (music).
 
 ## Troubleshooting Comparison Badges
 
