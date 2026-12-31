@@ -54,9 +54,11 @@ public sealed class TelemetryTests
             await page.AddInitScriptAsync("""
                 Object.defineProperty(navigator, 'webdriver', { value: false });
                 Object.defineProperty(navigator, 'userAgent', { value: navigator.userAgent.replace('HeadlessChrome/', 'Chrome/') });
-                if (navigator.userAgentData) {
-                    const brands = navigator.userAgentData.brands.filter(({ brand }) => brand !== 'HeadlessChrome');
-                    Object.defineProperty(navigator.userAgentData, 'brands', { value: brands });
+                const userAgentData = navigator.userAgentData;
+                if (userAgentData) {
+                    const brands = userAgentData.brands.filter(({ brand }) => brand !== 'HeadlessChrome');
+                    Object.defineProperty(userAgentData, 'brands', { value: brands });
+                    Object.defineProperty(navigator, 'userAgentData', { value: userAgentData });
                 }
                 """);
             await page.Context.RouteAsync(url =>
