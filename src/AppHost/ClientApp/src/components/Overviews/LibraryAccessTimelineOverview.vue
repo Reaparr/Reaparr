@@ -21,7 +21,8 @@
 								dense
 								filled
 								:label="t('components.library-access-timeline.filters.server')"
-								:options="serverOptions" />
+								:options="serverOptions"
+								@virtual-scroll="positionFilterMenu" />
 						</QCol>
 						<QCol
 							cols="12"
@@ -36,7 +37,8 @@
 								filled
 								:disable="!hasSelectedServer"
 								:label="t('components.library-access-timeline.filters.library')"
-								:options="libraryOptions" />
+								:options="libraryOptions"
+								@virtual-scroll="positionFilterMenu" />
 						</QCol>
 						<QCol
 							cols="12"
@@ -85,6 +87,7 @@
 import { get } from '@vueuse/core';
 import { useSubscription } from '@vueuse/rxjs';
 import { orderBy } from 'lodash-es';
+import type { QSelectProps } from 'quasar';
 import { useLibraryAccessTimelineStore, useLibraryStore, useServerStore, useSettingsStore } from '@store';
 import type { LibraryAccessTimelineZoomPreset, NameCategory } from '@store';
 import { SortDirection } from '@dto';
@@ -166,6 +169,12 @@ const libraryOptions = computed(() => {
 	}
 	return sortedOptions(names, 'library');
 });
+
+const positionFilterMenu: QSelectProps['onVirtualScroll'] = ({ index, ref: select }) => {
+	if (index === 0) {
+		select.updateMenuPosition();
+	}
+};
 
 function selectRow(rowId: string): void {
 	telemetry.timelineRowSelected(rowId);

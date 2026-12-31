@@ -169,11 +169,16 @@ public sealed class AccessHistoryTests
         {
             await page.GotoAsync(ROUTE);
             await Select(page, "server", "Retired server");
-            await page.GetByTestId("library-access-timeline-library-filter").ClickAsync();
+            var library = page.GetByTestId("library-access-timeline-library-filter");
+            var combobox = library.GetByRole(AriaRole.Combobox);
+            await library.ClickAsync();
+            await Expect(combobox).ToBeFocusedAsync();
+            await Expect(combobox).ToHaveAttributeAsync("aria-expanded", "false");
             await Expect(page.GetByRole(AriaRole.Option).Filter(new() { HasText = "Archived movies" })).ToHaveCountAsync(0);
             await page.Keyboard.PressAsync("Escape");
             await Zoom(page, "30d");
             await Select(page, "library", "Archived movies");
+            await Expect(library).ToContainTextAsync("Archived movies");
             await Rows(page, "account-10-server-700-library-701");
         });
     }
