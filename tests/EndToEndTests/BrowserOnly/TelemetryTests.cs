@@ -38,9 +38,12 @@ public sealed class TelemetryTests
         // Unload beacons can outlive the page and its Playwright routes.
         app.Post("/e/{**capture}", async ctx =>
         {
-            using var body = new MemoryStream();
-            await ctx.Request.Body.CopyToAsync(body, ctx.RequestAborted);
-            try { receiver.Receive(body.ToArray(), ctx.Request.Path.Value!, TOKEN); }
+            try
+            {
+                using var body = new MemoryStream();
+                await ctx.Request.Body.CopyToAsync(body, ctx.RequestAborted);
+                receiver.Receive(body.ToArray(), ctx.Request.Path.Value!, TOKEN);
+            }
             catch (Exception ex) { receiver.Fail(ex); throw; }
             return Results.Json(new { status = 1 });
         });
@@ -84,8 +87,20 @@ public sealed class TelemetryTests
                     await route.AbortAsync();
                 }
             });
+            var sent = 0;
+            var port = new Uri(app.Url("/")).Port;
+            page.Context.Request += (_, request) =>
+            {
+                if (request.Method != "POST") return;
+                var url = new Uri(request.Url);
+                if (url.Port == port && url.AbsolutePath.StartsWith("/e/", StringComparison.Ordinal))
+                    Interlocked.Increment(ref sent);
+            };
             await journey(page, app, receiver);
+            var leaves = receiver.Events("$pageleave").Count();
             await page.GotoAsync("about:blank");
+            await receiver.WaitForAsync(() => receiver.Events("$pageleave").Count() > leaves
+                && receiver.ValidatedRequests == Volatile.Read(ref sent));
             receiver.Check();
             direct.ShouldBeEmpty();
         });

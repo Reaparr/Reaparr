@@ -13,6 +13,7 @@ internal sealed class TelemetryReceiver
     private readonly TaskCompletionSource _failure = NewSignal();
     private TaskCompletionSource _changed = NewSignal();
     private readonly ConcurrentQueue<Capture> _captures = new();
+    private int _validatedRequests;
 
     private sealed record BatchEnvelope(JsonElement[]? Batch);
     internal sealed record Capture(string Event, Properties Properties);
@@ -107,6 +108,7 @@ internal sealed class TelemetryReceiver
     }
 
     public IReadOnlyCollection<Capture> Captures => _captures.ToArray();
+    public int ValidatedRequests => Volatile.Read(ref _validatedRequests);
 
     public void Fail(Exception error) => _failure.TrySetException(error);
 
@@ -141,8 +143,16 @@ internal sealed class TelemetryReceiver
             capture.Properties.Token.ShouldBe(token);
             if (capture.Event == "$pageview") path.ShouldBeOneOf("/e/submit/", "/e/submit-batch/");
             foreach (var replay in capture.Properties.SnapshotData) replay.ReadData();
-            Add(capture);
+            _captures.Enqueue(capture);
         }
+        Interlocked.Increment(ref _validatedRequests);
+        TaskCompletionSource changed;
+        lock (_gate)
+        {
+            changed = _changed;
+            _changed = NewSignal();
+        }
+        changed.TrySetResult();
     }
 
     public IEnumerable<Properties> Events(string name) => _captures.Where(c => c.Event == name).Select(c => c.Properties);
@@ -153,18 +163,6 @@ internal sealed class TelemetryReceiver
         var ids = Replay.SelectMany(e => e.Nodes).Where(n => n.TagName == "input" && n.Attributes?.TestId == field).Select(n => n.Id).ToHashSet();
         var mask = new string('*', value.Length);
         return Replay.Any(e => e.Type == 3 && e.Details is { Source: 5, Id: { } id } data && ids.Contains(id) && data.Text == mask);
-    }
-
-    private void Add(Capture capture)
-    {
-        _captures.Enqueue(capture);
-        TaskCompletionSource changed;
-        lock (_gate)
-        {
-            changed = _changed;
-            _changed = NewSignal();
-        }
-        changed.TrySetResult();
     }
 
     public async Task WaitForAsync(Func<bool> predicate)
