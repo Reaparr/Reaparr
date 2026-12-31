@@ -68,11 +68,19 @@ test('efficiency uses first and last failed jobs, leaving absent and inverted me
     id: attempt * 10 + s, name: `job-${s}`, status: 'completed', conclusion: attempt === 1 ? 'failure' : 'success',
     completed_at: `2026-01-01T00:00:0${s}Z`,
   })) }]) : recorded({ attempt })(args);
-  const first = observe({ repo: 'owner/repo', pr: 1 }, read(1)).state;
-  const rerun = observe(first, read(2)).state;
+  const first = observe({ repo: 'owner/repo', pr: 1 }, read(1), path).state;
+  const rerun = observe(first, read(2), path).state;
   assert.deepEqual(rerun.jobs.map(job => job.conclusion), ['success', 'success']);
   assert.deepEqual(efficiency(path, rerun.jobs, rerun.failureTimes), { status: 'available', diagnosisMs: 2000, repairMs: null, pushMs: 4000, calls: 5,
     repeatedReads: 2, compactions: 1, repeatedApprovals: 0, pushesToGreen: 1, waitMs: 42, investigationMs: null, distinctFailures: 1 });
+  const nextPath = join(root, 'next.jsonl');
+  writeFileSync(nextPath, JSON.stringify({ firstDiagnosisAt: '2026-01-01T00:00:22Z', repairCompletedAt: '2026-01-01T00:00:30Z' }));
+  const next = observe(rerun, args => args[3].includes('/jobs?')
+    ? JSON.stringify([{ jobs: [{ id: 33, name: 'red', status: 'completed', conclusion: 'failure', completed_at: '2026-01-01T00:00:20Z' }] }])
+    : recorded({ attempt: 3 })(args), nextPath).state;
+  const metrics = efficiency(nextPath, next.jobs, next.failureTimes);
+  assert.equal(metrics.diagnosisMs, 2000);
+  assert.equal(metrics.repairMs, 10000);
 });
 
 test('monitor rejects checkout state before contacting GitHub', () => {

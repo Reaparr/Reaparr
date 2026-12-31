@@ -46,7 +46,7 @@ const query = `query($owner:String!,$name:String!,$pr:Int!,$endCursor:String){
       nodes{id isResolved isOutdated comments(first:1){nodes{databaseId author{login} body path line originalLine}}}}
   }}}`;
 
-export function observe(previous, read = gh) {
+export function observe(previous, read = gh, session = sessionsPath) {
   const { repo, pr } = previous;
   const [owner, name] = repo.split('/');
   const pages = (...args) => JSON.parse(read(['api', '--paginate', '--slurp', ...args]));
@@ -84,11 +84,14 @@ export function observe(previous, read = gh) {
   const bot = api(`commits/${sha}/check-runs?`, 'check_runs').find(c => c.name === 'CodeRabbit' && c.head_sha === sha);
   const check = bot ? { id: bot.id, status: bot.status, conclusion: bot.conclusion, title: bot.output?.title?.slice(0, 100) } : null;
   const state = { repo, pr, binding, run, jobs, check, threads };
-  const failureTimes = sameRun ? [...(previous.failureTimes ?? failedAt(previous.jobs))] : [];
-  failureTimes.push(...failedAt(jobs));
-  if (failureTimes.length) {
-    failureTimes.sort();
-    state.failureTimes = [failureTimes[0], failureTimes.at(-1)];
+  if (session) {
+    state.cycle = createHash('sha256').update(resolve(session)).digest('hex');
+    const times = failedAt(jobs);
+    if (sameRun && previous.cycle === state.cycle && previous.failureTimes) times.push(...previous.failureTimes);
+    if (times.length) {
+      times.sort();
+      state.failureTimes = [times[0], times.at(-1)];
+    }
   }
   const events = [];
   for (const type of ['binding', 'run', 'check']) {
