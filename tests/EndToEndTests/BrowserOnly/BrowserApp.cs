@@ -170,6 +170,21 @@ internal sealed class BrowserApp
     public void Patch(string path, Func<HttpContext, Task<object?>> action) => _routes[("PATCH", path)] = action;
     public string Url(string path) => new Uri(new Uri(_host.Urls.Single()), path).AbsoluteUri;
 
+    public static async Task WaitForRequestSettlementAsync(IPage page, IRequest request)
+    {
+        var timeout = TimeSpan.FromSeconds(10);
+        if (await request.ResponseAsync().WaitAsync(timeout) is { } response)
+        {
+            response.Status.ShouldBe(200);
+            await response.FinishedAsync().WaitAsync(timeout);
+        }
+        else
+        {
+            request.Failure.ShouldBe("net::ERR_ABORTED");
+        }
+        await page.EvaluateAsync("() => new Promise(resolve => requestAnimationFrame(resolve))");
+    }
+
     public async Task RunAsync(BrowserSession browser, Func<IPage, Task> journey)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { WebRootPath = browser.ClientRoot });
