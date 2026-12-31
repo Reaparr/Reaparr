@@ -2,6 +2,15 @@
 
 public record PlexMediaDTO : PlexMediaSlimDTO
 {
+    public required string? ImdbId { get; init; }
+    public required int? TmdbId { get; init; }
+    public required int? TvdbId { get; init; }
+    public required string? MusicBrainzArtistId { get; init; }
+    public required IReadOnlyList<string>? Cast { get; init; }
+    public required IReadOnlyList<string>? Countries { get; init; }
+    public required IReadOnlyList<PlexRoleDTO>? Roles { get; init; }
+    public required IReadOnlyList<PlexCountryDTO>? CountryFilters { get; init; }
+
     public required bool HasArt { get; set; }
 
     public required bool HasTheme { get; set; }
@@ -24,7 +33,7 @@ public record PlexMediaDTO : PlexMediaSlimDTO
 
     public required int? TrackNumber { get; set; }
 
-    public int? ParentId { get; init; }
+    public required int? ParentId { get; init; }
 
     public required int TvShowId { get; set; }
 

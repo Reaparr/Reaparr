@@ -13,6 +13,7 @@ public static partial class PlexMediaDTOMapper
         new()
         {
             Id = source.Id,
+            ParentId = null,
             TvShowId = source.Id,
             TvShowSeasonId = default,
             MediaData = [],
@@ -41,6 +42,14 @@ public static partial class PlexMediaDTOMapper
             OriginallyAvailableAt = source.OriginallyAvailableAt,
             RecordLabel = null,
             Genres = source.Genres.ToDTO(),
+            ImdbId = source.Guid_IMDB,
+            TmdbId = source.Guid_TMDB,
+            TvdbId = source.Guid_TVDB,
+            Cast = source.Actors.Select(x => x.Name).ToList(),
+            Roles = source.Actors.ToDTO(),
+            CountryFilters = source.Countries.ToDTO(),
+            Countries = source.Countries.Select(x => x.Name).ToList(),
+            MusicBrainzArtistId = null,
             Children = [],
             PlexApiMetaDataKey = source.PlexApiMetaDataKey,
             DiscNumber = null,

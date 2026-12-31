@@ -24,15 +24,68 @@ public class GetMediaDetailByIdEndpointUnitTests
         });
 
         var db = IDbContext;
-        var testMovie = await db.PlexMovies.OrderBy(x => x.Id).Skip(1).FirstAsync(CancellationToken);
+        var testMovie = await db
+            .PlexMovies.OrderBy(x => x.Id)
+            .Skip(1)
+            .FirstAsync(CancellationToken);
+        var fileId = await db
+            .PlexMovieData.Where(x => x.PlexMovieId == testMovie.Id)
+            .OrderBy(x => x.Id)
+            .Select(x => x.Id)
+            .FirstAsync(CancellationToken);
+        await db
+            .PlexMovieData.Where(x => x.Id == fileId)
+            .ExecuteUpdateAsync(
+                setters =>
+                    setters
+                        .SetProperty(x => x.OriginalFilename, "/library/real-original.mkv")
+                        .SetProperty(x => x.VideoQuality, VideoQuality.UHD_4K)
+                        .SetProperty(x => x.GeneratedFilename, "generated-download.mkv"),
+                CancellationToken
+            );
+        var language = await db.StreamLanguages.SingleOrDefaultAsync(
+            x => x.LanguageCode == "nld" && x.LanguageTag == "nl",
+            CancellationToken
+        );
+        if (language is null)
+        {
+            language = new StreamLanguage { LanguageCode = "nld", LanguageTag = "nl" };
+            db.StreamLanguages.Add(language);
+            await db.SaveChangesAsync(CancellationToken);
+        }
+        var regional = new StreamLanguage { LanguageCode = "por", LanguageTag = "pt-br" };
+        db.StreamLanguages.Add(regional);
+        await db.SaveChangesAsync(CancellationToken);
+        db.PlexMovieDataStreams.AddRange(
+            new PlexMovieDataStream
+            {
+                MediaDataId = fileId,
+                PlexApiStreamId = 987654,
+                LanguageId = language.Id,
+                StreamType = StreamType.Audio,
+            },
+            new PlexMovieDataStream
+            {
+                MediaDataId = fileId,
+                PlexApiStreamId = 987655,
+                LanguageId = regional.Id,
+                StreamType = StreamType.Subtitle,
+            }
+        );
         var genre = new PlexGenreVideo
         {
             Key = "movie-drama",
             Name = "Drama",
             Type = PlexGenreType.Drama,
         };
+        var actor = new PlexActor { Key = "detail-actor", Name = "Test Actor" };
+        var country = new PlexCountry { Key = "detail-country", Name = "Canada" };
+        db.PlexActors.Add(actor);
+        db.PlexCountries.Add(country);
         db.PlexGenresVideo.Add(genre);
         await db.SaveChangesAsync(CancellationToken);
+        db.PlexMovieActors.Add(new PlexMovieActors(actor.Id, testMovie.PlexLibraryId, testMovie.Id));
+        db.PlexMovieCountries.Add(new PlexMovieCountries(country.Id, testMovie.PlexLibraryId, testMovie.Id));
         db.PlexMovieGenres.Add(new PlexMovieGenres(genre.Id, testMovie.PlexLibraryId, testMovie.Id));
         await db.SaveChangesAsync(CancellationToken);
         (await db.PlexMovieGenres.SingleAsync(CancellationToken)).PlexMovieId.ShouldBe(testMovie.Id);
@@ -52,6 +105,25 @@ public class GetMediaDetailByIdEndpointUnitTests
         result.Errors.ShouldBeEmpty();
         result.Value.ShouldNotBeNull().Id.ShouldBe(testMovie.Id);
         result.Value.Genres.Select(x => (x.Id, x.Name)).ShouldBe([(genre.Id, "Drama")]);
+        result.Value.Roles.ShouldNotBeNull().Select(x => (x.Id, x.Name)).ShouldContain((actor.Id, actor.Name));
+        result
+            .Value.CountryFilters.ShouldNotBeNull()
+            .Select(x => (x.Id, x.Name))
+            .ShouldContain((country.Id, country.Name));
+        result.Value.PlexServerId.ShouldBe(testMovie.PlexServerId);
+        result.Value.PlexLibraryId.ShouldBe(testMovie.PlexLibraryId);
+        var file = result.Value.MediaData.Single(x => x.Id == fileId);
+        file.FileName.ShouldBe("real-original.mkv");
+        file.QualityId.ShouldBe(9);
+        result
+            .Value.MediaData.SelectMany(x =>
+                (x.Streams ?? []).Select(s => (x.Id, s.StreamType, s.Language, s.LanguageFilter))
+            )
+            .OrderBy(x => x.StreamType)
+            .ShouldBe([
+                (fileId, StreamType.Audio, "Dutch", "nld"),
+                (fileId, StreamType.Subtitle, "Portuguese", "pt-br"),
+            ]);
 
         var validationResult = await PlexMediaDtoValidator.ValidateAsync(result.Value, CancellationToken);
         validationResult.Errors.ShouldBeEmpty();

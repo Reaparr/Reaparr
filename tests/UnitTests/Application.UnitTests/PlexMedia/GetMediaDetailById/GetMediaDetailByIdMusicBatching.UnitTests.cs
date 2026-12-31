@@ -86,7 +86,7 @@ public class GetMediaDetailByIdMusicBatchingUnitTests
                                     x.Id,
                                     x.PlexApiMediaId,
                                     x.PlexApiPartId,
-                                    x.GetFileName,
+                                    x.OriginalFilename.GetFileName(),
                                     x.Size,
                                     x.AudioCodec,
                                     x.AudioQuality

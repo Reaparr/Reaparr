@@ -16,6 +16,15 @@ public static partial class PlexMediaDTOMapper
         new()
         {
             Id = source.Id,
+            ParentId = null,
+            ImdbId = null,
+            TmdbId = null,
+            TvdbId = null,
+            MusicBrainzArtistId = null,
+            Cast = null,
+            Countries = null,
+            Roles = null,
+            CountryFilters = null,
             TvShowId = source.TvShowId,
             TvShowSeasonId = source.Id,
             MediaData = [],

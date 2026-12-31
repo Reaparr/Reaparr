@@ -1,6 +1,11 @@
 <w:ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:s="clr-namespace:System;assembly=mscorlib" xmlns:w="http://schemas.microsoft.com/winfx/2006/xaml">
   <s:Boolean x:Key="/Default/CodeInspection/NamespaceProvider/NamespaceFoldersToSkip/=application_002EunitTests_005Cintegrations_005Capprise/@EntryIndexedValue">True</s:Boolean>
+  <s:Boolean x:Key="/Default/CodeInspection/NamespaceProvider/NamespaceFoldersToSkip/=application_002EunitTests_005Cintegrations_005Cradarr_005Cgetmediaenrichment/@EntryIndexedValue">True</s:Boolean>
+  <s:Boolean x:Key="/Default/CodeInspection/NamespaceProvider/NamespaceFoldersToSkip/=application_002EunitTests_005Cintegrations_005Csonarr_005Cgetmediaenrichment/@EntryIndexedValue">True</s:Boolean>
   <s:Boolean x:Key="/Default/CodeInspection/NamespaceProvider/NamespaceFoldersToSkip/=application_002EunitTests_005Cintegrations_005Cwebhooks/@EntryIndexedValue">True</s:Boolean>
   <s:Boolean x:Key="/Default/CodeInspection/NamespaceProvider/NamespaceFoldersToSkip/=application_002EunitTests_005Cplexaccounts_005Cget/@EntryIndexedValue">True</s:Boolean>
   <s:Boolean x:Key="/Default/CodeInspection/NamespaceProvider/NamespaceFoldersToSkip/=application_002EunitTests_005Cplexaccounts_005Cgetall/@EntryIndexedValue">True</s:Boolean>
+  <s:Boolean x:Key="/Default/CodeInspection/NamespaceProvider/NamespaceFoldersToSkip/=application_002EunitTests_005Cplexmedia_005Cgetmediafileinfobatch/@EntryIndexedValue">True</s:Boolean>
+  <s:Boolean x:Key="/Default/CodeInspection/NamespaceProvider/NamespaceFoldersToSkip/=application_002EunitTests_005Cplexmedia_005Cgetmediaenrichment/@EntryIndexedValue">True</s:Boolean>
+  <s:Boolean x:Key="/Default/CodeInspection/NamespaceProvider/NamespaceFoldersToSkip/=application_002EunitTests_005Cplexmedia_005Cgetmediafileinfo/@EntryIndexedValue">True</s:Boolean>
 </w:ResourceDictionary>

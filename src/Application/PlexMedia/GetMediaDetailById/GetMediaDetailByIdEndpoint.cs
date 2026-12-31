@@ -63,10 +63,7 @@ public class GetMediaDetailByIdEndpoint : Endpoint<GetMediaDetailByIdEndpointReq
         if (req.Type == PlexMediaType.Movie)
         {
             var plexMovie = await _dbContext
-                .PlexMovies.Include(x => x.PlexServer)
-                .IncludePlexLibrary()
-                .IncludeMediaData()
-                .Include(x => x.Genres)
+                .PlexMovies.IncludeMediaDetails()
                 .FirstOrDefaultAsync(x => x.Id == req.PlexMediaId, ct);
             if (plexMovie is null)
             {
@@ -118,8 +115,7 @@ public class GetMediaDetailByIdEndpoint : Endpoint<GetMediaDetailByIdEndpointReq
         else if (req.Type == PlexMediaType.OtherVideos)
         {
             var plexOtherVideo = await _dbContext
-                .PlexOtherVideos.Include(x => x.MediaDataList)
-                .Include(x => x.Genres)
+                .PlexOtherVideos.IncludeMediaDetails()
                 .FirstOrDefaultAsync(x => x.Id == req.PlexMediaId, ct);
             if (plexOtherVideo is null)
             {
@@ -134,13 +130,7 @@ public class GetMediaDetailByIdEndpoint : Endpoint<GetMediaDetailByIdEndpointReq
     private async Task<Result<PlexTvShow>> GetPlexTvShow(int plexTvShowId, CancellationToken ct)
     {
         var plexTvShow = await _dbContext
-            .PlexTvShows.Include(x => x.Genres)
-            .Include(x => x.Qualities)
-            .Include(x => x.Seasons.OrderBy(s => s.SortIndex).ThenBy(s => s.Id))
-                .ThenInclude(x => x.Qualities)
-            .Include(x => x.Seasons)
-                .ThenInclude(x => x.Episodes.OrderBy(e => e.SortIndex).ThenBy(e => e.Id))
-                    .ThenInclude(x => x.MediaDataList)
+            .PlexTvShows.IncludeMediaDetails()
             .FirstOrDefaultAsync(x => x.Id == plexTvShowId, ct);
 
         if (plexTvShow is null)
@@ -161,8 +151,7 @@ public class GetMediaDetailByIdEndpoint : Endpoint<GetMediaDetailByIdEndpointReq
     private async Task<Result<PlexMusicArtist>> GetPlexMusicArtist(int plexMusicArtistId)
     {
         var plexMusicArtist = await _dbContext
-            .PlexMusicArtists.Include(x => x.Qualities)
-            .Include(x => x.Genres)
+            .PlexMusicArtists.IncludeMediaDetails()
             .FirstOrDefaultAsync(x => x.Id == plexMusicArtistId, CancellationToken.None);
 
         if (plexMusicArtist is null)
@@ -170,7 +159,7 @@ public class GetMediaDetailByIdEndpoint : Endpoint<GetMediaDetailByIdEndpointReq
 
         // Preserve the existing limited selection before adding the artist's library scope.
         plexMusicArtist.Albums = await _dbContext
-            .PlexMusicAlbums.Include(x => x.Qualities)
+            .PlexMusicAlbums.IncludeMediaDetails()
             .Where(x => x.PlexArtistId == plexMusicArtistId)
             .Take(plexMusicArtist.ChildCount)
             .Where(x => x.PlexLibraryId == plexMusicArtist.PlexLibraryId)
@@ -182,7 +171,7 @@ public class GetMediaDetailByIdEndpoint : Endpoint<GetMediaDetailByIdEndpointReq
         {
             var albumIds = plexMusicArtist.Albums.Select(x => x.Id).ToList();
             var tracks = await _dbContext
-                .PlexMusicTracks.Include(x => x.MediaDataList)
+                .PlexMusicTracks.IncludeMediaDetails()
                 .Where(x => x.PlexLibraryId == plexMusicArtist.PlexLibraryId && albumIds.Contains(x.PlexAlbumId))
                 .ToListAsync(CancellationToken.None);
             var tracksByAlbum = tracks.ToLookup(x => x.PlexAlbumId);
@@ -196,8 +185,7 @@ public class GetMediaDetailByIdEndpoint : Endpoint<GetMediaDetailByIdEndpointReq
     private async Task<Result<PlexPhotoAlbum>> GetPlexPhotoAlbum(int plexPhotoAlbumId, CancellationToken ct)
     {
         var plexPhotoAlbum = await _dbContext
-            .PlexPhotoAlbums.Include(x => x.Memberships)
-                .ThenInclude(x => x.PlexPhotoMediaData)
+            .PlexPhotoAlbums.IncludeMediaDetails()
             .FirstOrDefaultAsync(x => x.Id == plexPhotoAlbumId, ct);
 
         if (plexPhotoAlbum is null)

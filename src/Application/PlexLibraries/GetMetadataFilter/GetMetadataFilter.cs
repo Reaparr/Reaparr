@@ -297,13 +297,9 @@ public class GetMetadataFilter : Endpoint<GetMetadataFilterRequest, ResultDTO<Pl
         var audio = new SortedSet<string>(StringComparer.Ordinal);
         var text = new SortedSet<string>(StringComparer.Ordinal);
 
-        var regionalIdentifiers = StreamLanguageMapper.GetRegionalIdentifiers();
         void AddLanguage(string code, string tag, StreamType type)
         {
-            var identifier =
-                regionalIdentifiers.Contains(tag, StringComparer.OrdinalIgnoreCase) ? tag
-                : code == "" || code == undetermined ? tag
-                : code;
+            var identifier = StreamLanguageMapper.GetFilterIdentifier(code, tag);
             if (identifier == "" || identifier == undetermined)
             {
                 if (type == StreamType.Lyrics)

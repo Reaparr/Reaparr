@@ -99,6 +99,14 @@ public static class StreamLanguageMapper
             ? language
             : null;
 
+    public static string? LanguageName(string? tag, string? code, string? name = null)
+    {
+        static string? KnownName(Definition? language) =>
+            language is { Language: not StreamLanguageCode.Undetermined } ? language.Name : null;
+
+        return KnownName(FindByIdentifier(tag)) ?? KnownName(FindByIdentifier(code)) ?? KnownName(FindByName(name));
+    }
+
     public static string? GetTorznabName(
         ReadOnlySpan<char> identifier,
         ReadOnlySpan<char> primary = default,
@@ -123,6 +131,13 @@ public static class StreamLanguageMapper
     }
 
     public static IReadOnlyList<string> GetRegionalIdentifiers() => _regionalIdentifiers;
+
+    public static string GetFilterIdentifier(string code, string tag) =>
+        _regionalIdentifiers.Contains(tag, StringComparer.OrdinalIgnoreCase)
+        || code == ""
+        || code == StreamLanguageCode.Undetermined.ToCode()
+            ? tag
+            : code;
 
     public static string CanonicalizeIdentifier(string identifier)
     {
