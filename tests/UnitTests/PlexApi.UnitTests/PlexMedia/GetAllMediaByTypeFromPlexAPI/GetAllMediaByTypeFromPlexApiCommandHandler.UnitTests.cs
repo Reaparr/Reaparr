@@ -980,7 +980,7 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
                         .MediaContainerWithMetadata.ToJsonHttpResponse(request, HttpStatusCode.OK);
                 }
             )
-            .Verifiable(Times.Exactly(recover ? 9 : 6));
+            .Verifiable(Times.Exactly(recover ? 8 : 6));
         using var fixture = new PlexApiHttpClientFixture(Log);
         var factory = fixture.CreateFactory(transport.Object);
         Mock.Mock<IPlexApiClientFactory>()
@@ -1019,17 +1019,7 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
             result.IsSuccess.ShouldBeTrue(result.ToString());
             result.Errors.Count.ShouldBe(0);
             result.Value.Select(item => item.RatingKey).ShouldBe(Enumerable.Range(1, 501));
-            requests.ShouldBe([
-                (0, 0),
-                (0, 250),
-                (250, 250),
-                (250, 125),
-                (250, 62),
-                (312, 62),
-                (374, 62),
-                (436, 62),
-                (498, 3),
-            ]);
+            requests.ShouldBe([(0, 0), (0, 250), (250, 250), (250, 62), (312, 62), (374, 62), (436, 62), (498, 3)]);
             received.ShouldBe([250, 312, 374, 436, 498, 501]);
         }
         else
@@ -1038,7 +1028,7 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
             result.IsCancelled.ShouldBeFalse();
             result.Has408RequestTimeout().ShouldBeTrue();
             result.Errors.Count.ShouldBe(2);
-            requests.ShouldBe([(0, 0), (0, 250), (250, 250), (250, 125), (250, 62), (250, 31)]);
+            requests.ShouldBe([(0, 0), (0, 250), (250, 250), (250, 62), (250, 15), (250, 3)]);
             received.ShouldBe([250]);
         }
         transport.Verify();
@@ -1198,7 +1188,7 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
         var library = await IDbContext.PlexLibraries.SingleAsync(CancellationToken);
         using var logs = TestCorrelator.CreateContext();
         using var fixture = new PlexApiHttpClientFixture(Log);
-        var total = exhaustRetries ? 15 : 17;
+        var total = exhaustRetries ? 63 : 41;
         var requests = new List<(int Start, int Size)>();
         var received = new List<int>();
         var factory = fixture.CreateFactory(
@@ -1214,11 +1204,11 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
                     query["includeOptionalElements"].ShouldBe("Stream");
                 if (size == 0 && requests.Count == 1)
                     return Task.FromResult(new HttpResponseMessage(HttpStatusCode.RequestTimeout));
-                if (start == 0 && size == 8 && requests.Count == 3)
+                if (start == 0 && size == 32 && requests.Count == 3)
                     return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
-                if (start == 8 && (exhaustRetries || size == 8))
+                if (start == 32 && (exhaustRetries || size == 9))
                     throw new Polly.Timeout.TimeoutRejectedException(TimeSpan.FromSeconds(30));
-                if (start == 8 && size == 4)
+                if (start == 32 && size == 2)
                     return Task.FromResult(new HttpResponseMessage(HttpStatusCode.GatewayTimeout));
 
                 var items = Enumerable.Range(start + 1, size).Select(id => CreateItem(id, "movie")).ToArray();
@@ -1250,11 +1240,11 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
             )
             .Callback<int, LibraryProgressItem>((_, item) => received.Add(item.Received))
             .Returns(Task.CompletedTask)
-            .Verifiable(Times.Exactly(exhaustRetries ? 1 : 6));
+            .Verifiable(Times.Exactly(exhaustRetries ? 1 : 10));
 
         // Act
         var result = await TestHandlerExecuteAsync<List<LibraryMediaItemDTO>>(
-            new GetAllMediaByTypeFromPlexApiCommand(library, PlexMediaType.Movie, 8)
+            new GetAllMediaByTypeFromPlexApiCommand(library, PlexMediaType.Movie, 32)
         );
 
         // Assert
@@ -1264,8 +1254,8 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
             result.IsCancelled.ShouldBeFalse();
             result.Has408RequestTimeout().ShouldBeTrue();
             result.Errors.Count.ShouldBe(1);
-            requests.ShouldBe([(0, 0), (0, 0), (0, 8), (0, 8), (8, 7), (8, 3), (8, 1), (8, 1)]);
-            received.ShouldBe([8]);
+            requests.ShouldBe([(0, 0), (0, 0), (0, 32), (0, 32), (32, 31), (32, 7), (32, 1), (32, 1)]);
+            received.ShouldBe([32]);
         }
         else
         {
@@ -1275,23 +1265,27 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
             requests.ShouldBe([
                 (0, 0),
                 (0, 0),
-                (0, 8),
-                (0, 8),
-                (8, 8),
-                (8, 4),
-                (8, 2),
-                (10, 2),
-                (12, 2),
-                (14, 2),
-                (16, 1),
+                (0, 32),
+                (0, 32),
+                (32, 9),
+                (32, 2),
+                (32, 1),
+                (33, 1),
+                (34, 1),
+                (35, 1),
+                (36, 1),
+                (37, 1),
+                (38, 1),
+                (39, 1),
+                (40, 1),
             ]);
-            received.ShouldBe([8, 10, 12, 14, 16, 17]);
+            received.ShouldBe(Enumerable.Range(32, 10));
         }
         TestCorrelator
             .GetLogEventsFromContextId(logs.Id)
-            .Where(entry => entry.Level == LogEventLevel.Warning && entry.GetIntProperty("Offset") == 8)
+            .Where(entry => entry.Level == LogEventLevel.Warning && entry.GetIntProperty("Offset") == 32)
             .Select(entry => entry.GetIntProperty("PageSize"))
-            .ShouldBe(exhaustRetries ? new int?[] { 3, 1, 1 } : [4, 2]);
+            .ShouldBe(exhaustRetries ? new int?[] { 7, 1, 1 } : [2, 1]);
         Mock.Mock<IPlexApiClientFactory>().Verify();
         Mock.Mock<ILibrarySyncProgressStore>().Verify();
     }
