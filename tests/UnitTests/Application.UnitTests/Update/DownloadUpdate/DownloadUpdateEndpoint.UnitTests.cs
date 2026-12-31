@@ -10,15 +10,15 @@ public class DownloadUpdateEndpointUnitTests : BaseEndpointWithoutRequestUnitTes
     [Test]
     public async Task ShouldReturnFailure_WhenDockerMode()
     {
-        var mockSource = new Mock<IUpdateSource>();
-        var mockLocator = new Mock<IVelopackLocator>();
-        var mockManager = new Mock<UpdateManager>(mockSource.Object, null!, mockLocator.Object);
+        // Arrange
         SetAppBuildInfo(x => x.RuntimeMode = "docker");
+        var manager = new Lazy<UpdateManager>(() => throw new InvalidOperationException("Velopack is not initialized"));
         Mock.Mock<ITelemetry>()
             .Setup(x => x.UpdateDownloadFinished(It.Is<ResultBase>(r => r.IsFailed), null, null))
             .Verifiable(Times.Once());
+
         // Act
-        var endpointResult = await TestEndpointHandleAsync(extraServices: s => s.AddSingleton(_ => mockManager.Object));
+        var endpointResult = await TestEndpointHandleAsync(extraServices: s => s.AddSingleton(manager));
         var result = endpointResult.Response;
 
         // Assert
@@ -26,16 +26,10 @@ public class DownloadUpdateEndpointUnitTests : BaseEndpointWithoutRequestUnitTes
         result.IsSuccess.ShouldBeFalse();
         result.Errors.ShouldHaveSingleItem();
         result.Errors[0].Message.ShouldBe("Desktop updates are not supported in the current runtime mode");
-        mockManager.Verify(m => m.CheckForUpdatesAsync(), Times.Never);
-        mockManager.Verify(
-            m =>
-                m.DownloadUpdatesAsync(It.IsAny<UpdateInfo>(), It.IsAny<Action<int>?>(), It.IsAny<CancellationToken>()),
-            Times.Never
-        );
+        manager.IsValueCreated.ShouldBeFalse();
         Mock.Mock<IProgressHubService>()
             .Verify(x => x.SendAppUpdateDownloadProgressAsync(It.IsAny<AppUpdateDownloadProgressDTO>()), Times.Never);
         Mock.Mock<ITelemetry>().Verify();
-        mockSource.VerifyNoOtherCalls();
     }
 
     [Test]
@@ -61,7 +55,9 @@ public class DownloadUpdateEndpointUnitTests : BaseEndpointWithoutRequestUnitTes
             .Verifiable(Times.Once());
 
         // Act
-        var endpointResult = await TestEndpointHandleAsync(extraServices: s => s.AddSingleton(_ => mockManager.Object));
+        var endpointResult = await TestEndpointHandleAsync(extraServices: s =>
+            s.AddSingleton(new Lazy<UpdateManager>(() => mockManager.Object))
+        );
         var result = endpointResult.Response;
 
         // Assert
@@ -93,7 +89,9 @@ public class DownloadUpdateEndpointUnitTests : BaseEndpointWithoutRequestUnitTes
             .Verifiable(Times.Once());
 
         // Act
-        var endpointResult = await TestEndpointHandleAsync(extraServices: s => s.AddSingleton(_ => mockManager.Object));
+        var endpointResult = await TestEndpointHandleAsync(extraServices: s =>
+            s.AddSingleton(new Lazy<UpdateManager>(() => mockManager.Object))
+        );
 
         // Assert
         endpointResult.Response.ShouldNotBeNull().IsSuccess.ShouldBeTrue();
@@ -133,7 +131,9 @@ public class DownloadUpdateEndpointUnitTests : BaseEndpointWithoutRequestUnitTes
             .Verifiable(Times.Once());
 
         // Act
-        var outcome = await TestEndpointHandleAsync(extraServices: s => s.AddSingleton(_ => mockManager.Object));
+        var outcome = await TestEndpointHandleAsync(extraServices: s =>
+            s.AddSingleton(new Lazy<UpdateManager>(() => mockManager.Object))
+        );
 
         // Assert
         outcome.Response.ShouldNotBeNull().IsSuccess.ShouldBeFalse();
@@ -176,7 +176,9 @@ public class DownloadUpdateEndpointUnitTests : BaseEndpointWithoutRequestUnitTes
             .Verifiable(Times.Once());
 
         // Act
-        var outcome = await TestEndpointHandleAsync(extraServices: s => s.AddSingleton(_ => mockManager.Object));
+        var outcome = await TestEndpointHandleAsync(extraServices: s =>
+            s.AddSingleton(new Lazy<UpdateManager>(() => mockManager.Object))
+        );
 
         // Assert
         outcome.Response.ShouldNotBeNull().IsSuccess.ShouldBeFalse();
@@ -231,7 +233,9 @@ public class DownloadUpdateEndpointUnitTests : BaseEndpointWithoutRequestUnitTes
             .Verifiable(Times.Exactly(2));
 
         // Act
-        var endpointResult = await TestEndpointHandleAsync(extraServices: s => s.AddSingleton(_ => mockManager.Object));
+        var endpointResult = await TestEndpointHandleAsync(extraServices: s =>
+            s.AddSingleton(new Lazy<UpdateManager>(() => mockManager.Object))
+        );
         await progressSent.Task.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
 
         // Assert

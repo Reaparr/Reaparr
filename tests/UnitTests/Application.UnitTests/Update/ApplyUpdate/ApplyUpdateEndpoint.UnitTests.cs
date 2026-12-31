@@ -12,13 +12,10 @@ public class ApplyUpdateEndpointUnitTests : BaseEndpointWithoutRequestUnitTest<A
     {
         // Arrange
         SetAppBuildInfo(x => x.RuntimeMode = "docker");
-
-        var mockSource = new Mock<IUpdateSource>();
-        var mockLocator = new Mock<IVelopackLocator>();
-        var mockManager = new Mock<UpdateManager>(mockSource.Object, null!, mockLocator.Object);
+        var manager = new Lazy<UpdateManager>(() => throw new InvalidOperationException("Velopack is not initialized"));
 
         // Act
-        var endpointResult = await TestEndpointHandleAsync(extraServices: s => s.AddSingleton(_ => mockManager.Object));
+        var endpointResult = await TestEndpointHandleAsync(extraServices: s => s.AddSingleton(manager));
         var result = endpointResult.Response;
 
         // Assert
@@ -27,7 +24,7 @@ public class ApplyUpdateEndpointUnitTests : BaseEndpointWithoutRequestUnitTest<A
         result.Errors.ShouldHaveSingleItem();
         result.Errors[0].Message.ShouldBe("Desktop updates are not supported in the current runtime mode");
         Mock.Mock<ITelemetry>().Verify(x => x.UpdateApplyAccepted(It.IsAny<string>(), It.IsAny<string>()), Times.Never);
-        mockManager.Verify(m => m.UpdatePendingRestart, Times.Never);
+        manager.IsValueCreated.ShouldBeFalse();
     }
 
     [Test]
@@ -47,7 +44,7 @@ public class ApplyUpdateEndpointUnitTests : BaseEndpointWithoutRequestUnitTest<A
         // Act
         var endpointResult = await TestEndpointHandleAsync(extraServices: s =>
         {
-            s.AddSingleton(_ => mockManager.Object);
+            s.AddSingleton(new Lazy<UpdateManager>(() => mockManager.Object));
         });
         var result = endpointResult.Response;
 
@@ -72,7 +69,9 @@ public class ApplyUpdateEndpointUnitTests : BaseEndpointWithoutRequestUnitTest<A
         mockManager.Setup(m => m.UpdatePendingRestart).Returns((VelopackAsset?)null).Verifiable(Times.Once());
 
         // Act
-        var endpointResult = await TestEndpointHandleAsync(extraServices: s => s.AddSingleton(_ => mockManager.Object));
+        var endpointResult = await TestEndpointHandleAsync(extraServices: s =>
+            s.AddSingleton(new Lazy<UpdateManager>(() => mockManager.Object))
+        );
         var result = endpointResult.Response;
 
         // Assert

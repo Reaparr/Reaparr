@@ -8,7 +8,7 @@ namespace Reaparr.Application;
 public class ApplyUpdateEndpoint : EndpointWithoutRequest<BaseResultDTO>
 {
     private readonly IAppBuildInfo _appBuildInfo;
-    private readonly UpdateManager _velopackManager;
+    private readonly Lazy<UpdateManager> _velopackManager;
     private readonly IHostApplicationLifetime _appLifetime;
     private readonly ILogger _log;
     private readonly ITelemetry _telemetry;
@@ -16,7 +16,7 @@ public class ApplyUpdateEndpoint : EndpointWithoutRequest<BaseResultDTO>
     public ApplyUpdateEndpoint(
         ILogger log,
         IAppBuildInfo appBuildInfo,
-        UpdateManager velopackManager,
+        Lazy<UpdateManager> velopackManager,
         IHostApplicationLifetime appLifetime,
         ITelemetry telemetry
     )
@@ -48,7 +48,8 @@ public class ApplyUpdateEndpoint : EndpointWithoutRequest<BaseResultDTO>
             return;
         }
 
-        var asset = _velopackManager.UpdatePendingRestart;
+        var manager = _velopackManager.Value;
+        var asset = manager.UpdatePendingRestart;
         if (asset is null)
         {
             _log.Here().Warning("Skipping Velopack update apply because no update is staged");
@@ -59,8 +60,8 @@ public class ApplyUpdateEndpoint : EndpointWithoutRequest<BaseResultDTO>
         _log.Here()
             .Warning(
                 "Preparing to apply Velopack update and restart Reaparr; AppId: {AppId}; CurrentVersion: {CurrentVersion}; PackageId: {PackageId}; PackageVersion: {PackageVersion}",
-                _velopackManager.AppId,
-                _velopackManager.CurrentVersion,
+                manager.AppId,
+                manager.CurrentVersion,
                 asset.PackageId,
                 asset.Version
             );
@@ -79,18 +80,19 @@ public class ApplyUpdateEndpoint : EndpointWithoutRequest<BaseResultDTO>
     private async Task ApplyUpdateAfterResponseAsync(VelopackAsset asset, ActivityContext parentContext)
     {
         using var activity = _telemetry.StartUpdateLauncher(asset.PackageId, asset.Version.ToString(), parentContext);
+        var manager = _velopackManager.Value;
 
         _log.Here()
             .Warning(
                 "Launching Velopack updater to wait for Reaparr exit, apply update, and restart; AppId: {AppId}; CurrentVersion: {CurrentVersion}; PackageId: {PackageId}; PackageVersion: {PackageVersion}",
-                _velopackManager.AppId,
-                _velopackManager.CurrentVersion,
+                manager.AppId,
+                manager.CurrentVersion,
                 asset.PackageId,
                 asset.Version
             );
 
         var launchResult = Result.Try(() =>
-            _velopackManager.WaitExitThenApplyUpdates(asset, silent: false, restart: true, restartArgs: [])
+            manager.WaitExitThenApplyUpdates(asset, silent: false, restart: true, restartArgs: [])
         );
         _telemetry.UpdateLauncherFinished(launchResult, asset.PackageId, asset.Version.ToString());
 
@@ -106,8 +108,8 @@ public class ApplyUpdateEndpoint : EndpointWithoutRequest<BaseResultDTO>
             _log.Here()
                 .Warning(
                     "Velopack updater launched; stopping Reaparr host before exiting process; AppId: {AppId}; CurrentVersion: {CurrentVersion}; PackageId: {PackageId}; PackageVersion: {PackageVersion}",
-                    _velopackManager.AppId,
-                    _velopackManager.CurrentVersion,
+                    manager.AppId,
+                    manager.CurrentVersion,
                     asset.PackageId,
                     asset.Version
                 );
@@ -123,8 +125,8 @@ public class ApplyUpdateEndpoint : EndpointWithoutRequest<BaseResultDTO>
                 _log.Here()
                     .Warning(
                         "Timed out waiting for ApplicationStopped before update exit; forcing process exit to continue Velopack update; AppId: {AppId}; CurrentVersion: {CurrentVersion}; PackageId: {PackageId}; PackageVersion: {PackageVersion}",
-                        _velopackManager.AppId,
-                        _velopackManager.CurrentVersion,
+                        manager.AppId,
+                        manager.CurrentVersion,
                         asset.PackageId,
                         asset.Version
                     );
@@ -133,8 +135,8 @@ public class ApplyUpdateEndpoint : EndpointWithoutRequest<BaseResultDTO>
             _log.Here()
                 .Warning(
                     "Exiting Reaparr process so Velopack can apply update and restart; AppId: {AppId}; CurrentVersion: {CurrentVersion}; PackageId: {PackageId}; PackageVersion: {PackageVersion}",
-                    _velopackManager.AppId,
-                    _velopackManager.CurrentVersion,
+                    manager.AppId,
+                    manager.CurrentVersion,
                     asset.PackageId,
                     asset.Version
                 );
@@ -148,8 +150,8 @@ public class ApplyUpdateEndpoint : EndpointWithoutRequest<BaseResultDTO>
                 .Error(
                     ex,
                     "Velopack update shutdown failed; AppId: {AppId}; CurrentVersion: {CurrentVersion}; PackageId: {PackageId}; PackageVersion: {PackageVersion}",
-                    _velopackManager.AppId,
-                    _velopackManager.CurrentVersion,
+                    manager.AppId,
+                    manager.CurrentVersion,
                     asset.PackageId,
                     asset.Version
                 );

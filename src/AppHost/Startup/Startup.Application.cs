@@ -92,8 +92,12 @@ public static partial class Startup
         // Doc: https://fast-endpoints.com/docs/response-caching
         app.UseResponseCaching();
 
-        // Set up FastEndpoints
-        app.UseFastEndpoints(c =>
+        app.MapReaparrEndpoints();
+    }
+
+    internal static void MapReaparrEndpoints(this IEndpointRouteBuilder endpoints)
+    {
+        endpoints.MapFastEndpoints(c =>
         {
             c.Endpoints.Configurator = ep =>
             {
