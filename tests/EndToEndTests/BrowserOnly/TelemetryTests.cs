@@ -28,7 +28,8 @@ public sealed class TelemetryTests
 
     private static void ConfigureTelemetry(BrowserApp app) => app.Get("/api/Telemetry/bootstrap", _ => Task.FromResult<object?>(Results.Json(Bootstrap())));
 
-    private async Task StartAsync(Func<IPage, BrowserApp, TelemetryReceiver, Task> journey, Action<BrowserApp>? configure = null)
+    private async Task StartAsync(Func<IPage, BrowserApp, TelemetryReceiver, Task> journey, Action<BrowserApp>? configure = null,
+        Action<TelemetryReceiver>? assertCaptures = null)
     {
         var app = new BrowserApp(servers: 0);
         app.Settings.GeneralSettings.ShareUsageAndErrorReports = true;
@@ -103,6 +104,7 @@ public sealed class TelemetryTests
                 && receiver.ValidatedRequests == Volatile.Read(ref sent));
             receiver.Check();
             direct.ShouldBeEmpty();
+            assertCaptures?.Invoke(receiver);
         });
     }
 
@@ -146,6 +148,7 @@ public sealed class TelemetryTests
     [Test]
     public async Task ShouldRetainNetworkMetadataWithoutHeadersOrBodiesAndSanitizePageContext()
     {
+        static IEnumerable<(string? Name, JsonElement Raw)> Requests(TelemetryReceiver captures) => captures.Replay.SelectMany(e => e.Requests);
         await StartAsync(async (page, app, captures) =>
         {
             var url = new UriBuilder(app.Url("/?utm_source=private-campaign&search=private-query"));
@@ -160,10 +163,15 @@ public sealed class TelemetryTests
                     r.setRequestHeader('authorization','Bearer network-credential-sentinel');r.setRequestHeader('x-debug-request','safe-plex-header-marker');
                     r.send(JSON.stringify({search:'safe-plex-body-marker',manualAuthenticationToken:'network-credential-sentinel'})); }
                 """);
-            IEnumerable<(string? Name, JsonElement Raw)> Requests() => captures.Replay.SelectMany(e => e.Requests);
-            await captures.WaitForAsync(() => Requests().Any(r => r.Name?.Contains("/api/plex/debug-network") == true));
-            var serialized = string.Join("\n", Requests().Select(r => r.Raw.GetRawText()));
-            var probe = Requests().First(r => r.Name?.Contains("/api/plex/debug-network") == true);
+            await captures.WaitForAsync(() => Requests(captures).Any(r => r.Name?.Contains("/api/plex/debug-network") == true));
+        }, app => app.Post("/api/plex/debug-network", ctx =>
+        {
+            ctx.Response.Headers["x-debug-response"] = "safe-plex-header-marker";
+            return BrowserApp.Result(new { result = "safe-plex-response-marker", customAuthenticationToken = "network-credential-sentinel" });
+        }), assertCaptures: captures =>
+        {
+            var serialized = string.Join("\n", Requests(captures).Select(r => r.Raw.GetRawText()));
+            var probe = Requests(captures).First(r => r.Name?.Contains("/api/plex/debug-network") == true);
             var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(new Uri(probe.Name!).Query);
             query["sort"].ToString().ShouldBe("safe-plex-query-marker");
             query["search"].ToString().ShouldBe("[redacted]");
@@ -189,11 +197,7 @@ public sealed class TelemetryTests
             properties.Platform.ShouldBe("browser");
             properties.AppVersion.ShouldBe("0.41.0-dev.1");
             properties.BuildDate.ShouldBe("2026-11-29T12:34:56Z");
-        }, app => app.Post("/api/plex/debug-network", ctx =>
-        {
-            ctx.Response.Headers["x-debug-response"] = "safe-plex-header-marker";
-            return BrowserApp.Result(new { result = "safe-plex-response-marker", customAuthenticationToken = "network-credential-sentinel" });
-        }));
+        });
     }
 
     [Test]
