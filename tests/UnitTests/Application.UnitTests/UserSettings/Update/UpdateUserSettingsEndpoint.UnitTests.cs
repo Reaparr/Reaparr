@@ -230,13 +230,25 @@ public class UpdateUserSettingsEndpointUnitTests
             Days = new() { ["Monday"] = new() { ["09:00"] = DownloadSchedule.Pause } },
         };
         var row = PlexServerSettingItemModule.Create("Target", server.MachineIdentifier);
-        settings.ServerSettings.Data.Add(row with { DownloadSchedule = disabledFirst ? schedule with { Enabled = false } : null });
+        settings.ServerSettings.Data.Add(
+            row with
+            {
+                DownloadSchedule = disabledFirst ? schedule with { Enabled = false } : null,
+            }
+        );
         settings.ServerSettings.Data.Add(row with { DownloadSchedule = schedule });
         var scheduler = Mock.Mock<IScheduler>();
-        scheduler.Setup(x => x.TriggerJob(UpdateScheduledDownloadLimitsJob.GetJobKey(), null, CancellationToken.None))
+        scheduler
+            .Setup(x => x.TriggerJob(UpdateScheduledDownloadLimitsJob.GetJobKey(), null, CancellationToken.None))
             .Returns(ValueTask.CompletedTask);
         var queue = Mock.Mock<IDownloadQueue>();
-        queue.Setup(x => x.CheckDownloadQueue(It.Is<List<int>>(ids => ids.Count == 1 && ids[0] == server.Id), CancellationToken.None))
+        queue
+            .Setup(x =>
+                x.CheckDownloadQueue(
+                    It.Is<List<int>>(ids => ids.Count == 1 && ids[0] == server.Id),
+                    CancellationToken.None
+                )
+            )
             .ReturnOk();
 
         // Editing the shadowed row does not change the effective schedule.
@@ -248,7 +260,10 @@ public class UpdateUserSettingsEndpointUnitTests
         );
         unchanged.StatusCode.ShouldBe(200);
         queue.Verify(x => x.CheckDownloadQueue(It.IsAny<List<int>>(), CancellationToken.None), Times.Never());
-        scheduler.Verify(x => x.TriggerJob(UpdateScheduledDownloadLimitsJob.GetJobKey(), null, CancellationToken.None), Times.Never());
+        scheduler.Verify(
+            x => x.TriggerJob(UpdateScheduledDownloadLimitsJob.GetJobKey(), null, CancellationToken.None),
+            Times.Never()
+        );
 
         // Moving that same row to the front activates the restriction immediately.
         var reordered = UserSettingsSerializer.Deserialize(UserSettingsSerializer.Serialize(settings)).ToDTO();
@@ -260,7 +275,10 @@ public class UpdateUserSettingsEndpointUnitTests
         changed.StatusCode.ShouldBe(200);
         settings.ServerSettings.GetDownloadSchedule(server.MachineIdentifier).ShouldNotBeNull().Enabled.ShouldBeTrue();
         queue.Verify(x => x.CheckDownloadQueue(It.IsAny<List<int>>(), CancellationToken.None), Times.Once());
-        scheduler.Verify(x => x.TriggerJob(UpdateScheduledDownloadLimitsJob.GetJobKey(), null, CancellationToken.None), Times.Once());
+        scheduler.Verify(
+            x => x.TriggerJob(UpdateScheduledDownloadLimitsJob.GetJobKey(), null, CancellationToken.None),
+            Times.Once()
+        );
     }
 
     [Test]

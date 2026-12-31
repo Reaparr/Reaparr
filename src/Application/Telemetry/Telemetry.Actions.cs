@@ -44,10 +44,7 @@ public sealed partial class Telemetry
     /// <inheritdoc/>
     public void FolderDirectoryListed(Result<FileSystemResult> result)
     {
-        var properties = new Dictionary<string, object>
-        {
-            [TelemetryProperty.Outcome] = Outcome(result),
-        };
+        var properties = new Dictionary<string, object> { [TelemetryProperty.Outcome] = Outcome(result) };
         if (result.IsSuccess)
         {
             properties[TelemetryProperty.Actions.DirectoryCount] = result.Value.Directories.Count;

@@ -36,10 +36,12 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
     /// <inheritdoc/>
     public bool ShouldExportTrace(Activity activity) =>
         IsEnabled
-        || (activity.Status == ActivityStatusCode.Error
+        || (
+            activity.Status == ActivityStatusCode.Error
             && activity.OperationName == nameof(TelemetryActivity.Startup)
             && activity.GetCustomProperty(TelemetryProtocol.StartupSettingsLoaded) is true
-            && HasConsent);
+            && HasConsent
+        );
 
     /// <inheritdoc/>
     public bool IsDisabledByEnvironment => _appRuntimeInfo.IsTelemetryDisabled;
@@ -447,21 +449,26 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
             foreach (var module in settings.EnumerateObject())
             foreach (var property in module.Value.EnumerateObject())
             {
-                if (property.Name is "activeAccountId" or "reverseProxyUrl" or "basePath" or "allowedProxyIps" or "data")
+                if (
+                    property.Name is "activeAccountId" or "reverseProxyUrl" or "basePath" or "allowedProxyIps" or "data"
+                )
                     continue;
                 properties[$"{TelemetryProfileProperty.SettingsPrefix}{module.Name}.{property.Name}"] = property.Value;
             }
 
-            properties[$"{TelemetryProfileProperty.SettingsPrefix}serverSettings.data"] = JsonSerializer.SerializeToElement(
-                _settings.ServerSettings.Data.Select(x => new { x.AllowStreamDownloader, x.DownloadSchedule }),
-                _settingsJsonOptions
-            );
+            properties[$"{TelemetryProfileProperty.SettingsPrefix}serverSettings.data"] =
+                JsonSerializer.SerializeToElement(
+                    _settings.ServerSettings.Data.Select(x => new { x.AllowStreamDownloader, x.DownloadSchedule }),
+                    _settingsJsonOptions
+                );
             properties[$"{TelemetryProfileProperty.SettingsPrefix}networkSettings.hasReverseProxyUrl"] =
                 !string.IsNullOrWhiteSpace(_settings.NetworkSettings.ReverseProxyUrl);
             properties[$"{TelemetryProfileProperty.SettingsPrefix}networkSettings.hasBasePath"] =
                 !string.IsNullOrWhiteSpace(_settings.NetworkSettings.BasePath);
-            properties[$"{TelemetryProfileProperty.SettingsPrefix}networkSettings.allowedProxyIpCount"] =
-                _settings.NetworkSettings.AllowedProxyIps.Count;
+            properties[$"{TelemetryProfileProperty.SettingsPrefix}networkSettings.allowedProxyIpCount"] = _settings
+                .NetworkSettings
+                .AllowedProxyIps
+                .Count;
 
             var header = _settings.AuthenticationSettings.HeaderAuthentication;
             properties[TelemetryProfileProperty.HeaderAuthentication] = JsonSerializer.SerializeToElement(

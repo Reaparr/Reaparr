@@ -951,7 +951,9 @@ public class TelemetryUnitTests : BaseUnitTest
             .Verifiable(Times.Once());
         var client = new Mock<IPostHogClient>(MockBehavior.Strict);
         client
-            .Setup(x => x.Capture(IDENTITY, It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), null, null, null))
+            .Setup(x =>
+                x.Capture(IDENTITY, It.IsAny<string>(), It.IsAny<Dictionary<string, object>>(), null, null, null)
+            )
             .Returns(true);
         client.Setup(x => x.FlushAsync()).Returns(Task.CompletedTask);
         using var source = new ActivitySource(TelemetryProtocol.ActivitySourceName);
@@ -1620,8 +1622,10 @@ public class TelemetryUnitTests : BaseUnitTest
         // Assert
         var properties = captured.ShouldNotBeNull();
         properties[TelemetryProperty.Stage].ShouldBe(nameof(TelemetryActivity.Download));
-        var trace = JsonSerializer.SerializeToElement(properties[TelemetryProperty.ExceptionStackTraces])
-            .EnumerateArray().Single();
+        var trace = JsonSerializer
+            .SerializeToElement(properties[TelemetryProperty.ExceptionStackTraces])
+            .EnumerateArray()
+            .Single();
         trace.GetProperty("type").GetString().ShouldBe(typeof(OperationCanceledException).FullName);
         trace.GetProperty("stack_trace").GetString().ShouldBe("Reaparr.Download.Run\nPolly.Timeout.Execute");
         trace.GetRawText().ShouldNotContain("private");

@@ -43,7 +43,12 @@ public class DownloadQueue : IDownloadQueue
     private readonly ITelemetry _telemetry;
     private Task? _workerTask;
 
-    private readonly record struct ServerCheck(int ServerId, ActivityContext Parent, string? SessionId, bool Timed = false);
+    private readonly record struct ServerCheck(
+        int ServerId,
+        ActivityContext Parent,
+        string? SessionId,
+        bool Timed = false
+    );
 
     private readonly Channel<ServerCheck> _plexServersToCheckChannel = Channel.CreateUnbounded<ServerCheck>();
     private readonly ConcurrentDictionary<Guid, DateTimeOffset> _retryCooldownUntil = new();
@@ -256,7 +261,15 @@ public class DownloadQueue : IDownloadQueue
         }
 
         var activeDownloadTaskKeys = await _downloadTaskScheduler.GetCurrentlyDownloadingKeysByServer(plexServerId);
-        if (await DeferForActiveDownloadAsync(dbContext, plexServerId, activeDownloadTaskKeys, previousCheck, cancellationToken))
+        if (
+            await DeferForActiveDownloadAsync(
+                dbContext,
+                plexServerId,
+                activeDownloadTaskKeys,
+                previousCheck,
+                cancellationToken
+            )
+        )
         {
             return Result.Fail("Cannot select the next download task because server is already downloading one");
         }

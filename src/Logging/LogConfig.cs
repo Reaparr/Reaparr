@@ -100,41 +100,43 @@ public class LogConfig : SlimLogConfig
             // Apply exclusions before masking can hide account text in a structured property.
             var isProgress = Serilog.Filters.Matching.WithProperty("DownloadProgress", true);
             config.WriteTo.Conditional(
-                entry => IsTelemetryLogExportEnabled && !isProgress(entry) && !PostHogLogEnricher.HasAccountFreeText(entry),
-                sink => sink.Logger(telemetry =>
-                {
-                    telemetry.Enrich.With(PostHogLogEnricher.Instance);
-                    if (!_appRuntimeInfo.IsUnmasked)
-                        telemetry.Enrich.WithSensitiveDataMasking(PostHogLogEnricher.ConfigureMasking);
+                entry =>
+                    IsTelemetryLogExportEnabled && !isProgress(entry) && !PostHogLogEnricher.HasAccountFreeText(entry),
+                sink =>
+                    sink.Logger(telemetry =>
+                    {
+                        telemetry.Enrich.With(PostHogLogEnricher.Instance);
+                        if (!_appRuntimeInfo.IsUnmasked)
+                            telemetry.Enrich.WithSensitiveDataMasking(PostHogLogEnricher.ConfigureMasking);
 
-                    telemetry.WriteTo.OpenTelemetry(
-                        options =>
-                        {
-                            options.Endpoint = null;
-                            options.LogsEndpoint = $"{_appBuildInfo.TelemetryHost.TrimEnd('/')}/i/v1/logs";
-                            options.TracesEndpoint = null;
-                            options.Protocol = OtlpProtocol.HttpProtobuf;
-                            options.Headers["Authorization"] = $"Bearer {_appBuildInfo.TelemetryProjectToken}";
-                            options.IncludedData =
-                                IncludedData.MessageTemplateTextAttribute
-                                | IncludedData.TraceIdField
-                                | IncludedData.SpanIdField
-                                | IncludedData.SpecRequiredResourceAttributes;
-                            options.ResourceAttributes = new Dictionary<string, object>
+                        telemetry.WriteTo.OpenTelemetry(
+                            options =>
                             {
-                                ["service.name"] = "reaparr",
-                                ["service.version"] = _appBuildInfo.InformationalVersion,
-                                ["release_channel"] = _appBuildInfo.GetReleaseChannel(),
-                                ["operating_system"] = _appBuildInfo.CurrentOS.ToString(),
-                                ["runtime_platform"] = _appBuildInfo.RuntimeMode,
-                                ["runtime_environment"] = _appRuntimeInfo.DotnetEnvironment,
-                                ["runtime_identifier"] = _appBuildInfo.RuntimeIdentifier,
-                                ["application_id"] = _appRuntimeInfo.AppRunId,
-                            };
-                        },
-                        ignoreEnvironment: true
-                    );
-                })
+                                options.Endpoint = null;
+                                options.LogsEndpoint = $"{_appBuildInfo.TelemetryHost.TrimEnd('/')}/i/v1/logs";
+                                options.TracesEndpoint = null;
+                                options.Protocol = OtlpProtocol.HttpProtobuf;
+                                options.Headers["Authorization"] = $"Bearer {_appBuildInfo.TelemetryProjectToken}";
+                                options.IncludedData =
+                                    IncludedData.MessageTemplateTextAttribute
+                                    | IncludedData.TraceIdField
+                                    | IncludedData.SpanIdField
+                                    | IncludedData.SpecRequiredResourceAttributes;
+                                options.ResourceAttributes = new Dictionary<string, object>
+                                {
+                                    ["service.name"] = "reaparr",
+                                    ["service.version"] = _appBuildInfo.InformationalVersion,
+                                    ["release_channel"] = _appBuildInfo.GetReleaseChannel(),
+                                    ["operating_system"] = _appBuildInfo.CurrentOS.ToString(),
+                                    ["runtime_platform"] = _appBuildInfo.RuntimeMode,
+                                    ["runtime_environment"] = _appRuntimeInfo.DotnetEnvironment,
+                                    ["runtime_identifier"] = _appBuildInfo.RuntimeIdentifier,
+                                    ["application_id"] = _appRuntimeInfo.AppRunId,
+                                };
+                            },
+                            ignoreEnvironment: true
+                        );
+                    })
             );
         }
 

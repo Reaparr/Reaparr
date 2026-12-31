@@ -46,7 +46,8 @@ public static class PlexServerMapper
     public static List<PlexServerDTO> ToDTO(
         this List<PlexServer> source,
         IReadOnlyDictionary<string, ServerDownloadScheduleStatusDTO?> downloadScheduleStatuses
-    ) => source.ConvertAll(server => server.ToDTO(downloadScheduleStatuses.GetValueOrDefault(server.MachineIdentifier)));
+    ) =>
+        source.ConvertAll(server => server.ToDTO(downloadScheduleStatuses.GetValueOrDefault(server.MachineIdentifier)));
 
     #endregion
 

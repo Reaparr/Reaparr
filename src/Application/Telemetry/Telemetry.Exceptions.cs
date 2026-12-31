@@ -14,7 +14,10 @@ public sealed partial class Telemetry
             return capturedEvent;
 
         var properties = capturedEvent.Properties;
-        if (properties.GetValueOrDefault(TelemetryProtocol.ExceptionList) is not List<Dictionary<string, object>> { Count: > 0 } exceptions)
+        if (
+            properties.GetValueOrDefault(TelemetryProtocol.ExceptionList)
+            is not List<Dictionary<string, object>> { Count: > 0 } exceptions
+        )
             return null;
 
         // The facade owns application properties. Strip sensitive fields added by the native SDK.
@@ -29,8 +32,10 @@ public sealed partial class Telemetry
                 return null;
 
             exception["value"] = type;
-            if (exception.GetValueOrDefault("stacktrace") is Dictionary<string, object> stack
-                && stack.GetValueOrDefault("frames") is List<Dictionary<string, object>> frames)
+            if (
+                exception.GetValueOrDefault("stacktrace") is Dictionary<string, object> stack
+                && stack.GetValueOrDefault("frames") is List<Dictionary<string, object>> frames
+            )
                 frames.RemoveAll(frame => !SanitizeExceptionFrame(frame));
             else
                 exception.Remove("stacktrace");
@@ -40,7 +45,10 @@ public sealed partial class Telemetry
 
     private static bool SanitizeExceptionFrame(Dictionary<string, object> frame)
     {
-        if (frame.GetValueOrDefault("module") is not string module || frame.GetValueOrDefault("function") is not string { Length: > 0 })
+        if (
+            frame.GetValueOrDefault("module") is not string module
+            || frame.GetValueOrDefault("function") is not string { Length: > 0 }
+        )
             return false;
 
         frame.Remove("abs_path");
@@ -58,10 +66,15 @@ public sealed partial class Telemetry
     }
 
     // PDBs can come from a different OS than the running application.
-    private static string SourceBasename(string path) => path[(Math.Max(path.LastIndexOf('/'), path.LastIndexOf('\\')) + 1)..];
+    private static string SourceBasename(string path) =>
+        path[(Math.Max(path.LastIndexOf('/'), path.LastIndexOf('\\')) + 1)..];
 
     // Text-only stacks can contain arbitrary messages, arguments and absolute paths. Keep only frame names.
-    [GeneratedRegex(@"^[ \t]*at[ \t]+(?<method>[A-Za-z_][A-Za-z0-9_`+<>.]*\.[A-Za-z_<>][A-Za-z0-9_<>]*)\(", RegexOptions.Multiline, 100)]
+    [GeneratedRegex(
+        @"^[ \t]*at[ \t]+(?<method>[A-Za-z_][A-Za-z0-9_`+<>.]*\.[A-Za-z_<>][A-Za-z0-9_<>]*)\(",
+        RegexOptions.Multiline,
+        100
+    )]
     private static partial Regex StackFrameName();
 
     private static void AddExceptionDiagnostics(Exception exception, Dictionary<string, object> properties)
@@ -79,7 +92,10 @@ public sealed partial class Telemetry
             remaining--;
             if (current.TargetSite is null && current.StackTrace is { Length: > 0 } text)
             {
-                var stack = string.Join('\n', StackFrameName().Matches(text).Take(50).Select(match => match.Groups["method"].Value));
+                var stack = string.Join(
+                    '\n',
+                    StackFrameName().Matches(text).Take(50).Select(match => match.Groups["method"].Value)
+                );
                 if (stack.Length > 0)
                     (traces ??= []).Add(new { type = current.GetType().FullName, stack_trace = stack });
             }

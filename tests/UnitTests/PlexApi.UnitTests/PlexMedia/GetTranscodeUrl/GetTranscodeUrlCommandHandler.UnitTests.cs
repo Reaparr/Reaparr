@@ -199,16 +199,24 @@ public class GetTranscodeUrlCommandHandlerUnitTests : BaseUnitTest<GetTranscodeU
                     if (access == "revoked-during-metadata")
                         (await secondaryGrant.ExecuteDeleteAsync(ct)).ShouldBe(1);
                     if (access == "rotated-during-metadata")
-                        (await db.PlexAccountServers
-                            .Where(x => x.PlexAccountId == secondary.Id && x.PlexServerId == file.PlexServerId)
-                            .ExecuteUpdateAsync(update => update.SetProperty(x => x.AuthToken, "rotated"), ct)).ShouldBe(1);
+                        (
+                            await db
+                                .PlexAccountServers.Where(x =>
+                                    x.PlexAccountId == secondary.Id && x.PlexServerId == file.PlexServerId
+                                )
+                                .ExecuteUpdateAsync(update => update.SetProperty(x => x.AuthToken, "rotated"), ct)
+                        ).ShouldBe(1);
                     return new
                     {
                         MediaContainer = new
                         {
                             Metadata = new[]
                             {
-                                new { ratingKey = "56828", Media = new[] { new { id = 71, Part = new[] { new { id = 83 } } } } },
+                                new
+                                {
+                                    ratingKey = "56828",
+                                    Media = new[] { new { id = 71, Part = new[] { new { id = 83 } } } },
+                                },
                             },
                         },
                     }.ToJsonHttpResponse(request, HttpStatusCode.OK);
@@ -226,7 +234,9 @@ public class GetTranscodeUrlCommandHandlerUnitTests : BaseUnitTest<GetTranscodeU
         );
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<GetDashTranscodeDecisionCommand>(), It.IsAny<CancellationToken>()))
-            .Returns((GetDashTranscodeDecisionCommand request, CancellationToken ct) => decision.ExecuteAsync(request, ct));
+            .Returns(
+                (GetDashTranscodeDecisionCommand request, CancellationToken ct) => decision.ExecuteAsync(request, ct)
+            );
         Mock.Mock<IHttpClientFactory>()
             .Setup(x => x.CreateClient(It.IsAny<string>()))
             .Returns(() => new HttpClient(transport.Object, disposeHandler: false));
@@ -252,10 +262,9 @@ public class GetTranscodeUrlCommandHandlerUnitTests : BaseUnitTest<GetTranscodeU
         }
         else
         {
-            requests.Select(x => x.RequestUri!.AbsolutePath).ShouldBe([
-                "/library/metadata/56828",
-                "/video/:/transcode/universal/decision",
-            ]);
+            requests
+                .Select(x => x.RequestUri!.AbsolutePath)
+                .ShouldBe(["/library/metadata/56828", "/video/:/transcode/universal/decision"]);
             requests.Select(x => x.Headers.GetValues("X-Plex-Token").Single()).ShouldBe([initial, expected]);
         }
         if (access is "no-access" or "revoked-during-decision" or "revoked-during-metadata")
@@ -274,7 +283,8 @@ public class GetTranscodeUrlCommandHandlerUnitTests : BaseUnitTest<GetTranscodeU
         var query = System.Web.HttpUtility.ParseQueryString(manifest.Query);
         query["X-Plex-Token"].ShouldBe(expected);
         query["session"].ShouldNotBeNullOrEmpty();
-        query["session"].ShouldBe(System.Web.HttpUtility.ParseQueryString(sent.RequestUri!.Query)["transcodeSessionId"]);
+        query["session"]
+            .ShouldBe(System.Web.HttpUtility.ParseQueryString(sent.RequestUri!.Query)["transcodeSessionId"]);
     }
 
     [Test]

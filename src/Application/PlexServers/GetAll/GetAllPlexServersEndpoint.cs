@@ -10,11 +10,7 @@ public class GetAllPlexServersEndpoint : EndpointWithoutRequest<List<PlexServerD
 
     private readonly IServerDownloadCalendar _calendar;
 
-    public GetAllPlexServersEndpoint(
-        ILogger log,
-        IReaparrDbContext dbContext,
-        IServerDownloadCalendar calendar
-    )
+    public GetAllPlexServersEndpoint(ILogger log, IReaparrDbContext dbContext, IServerDownloadCalendar calendar)
     {
         _log = log.ForContext<GetAllPlexServersEndpoint>();
         _dbContext = dbContext;

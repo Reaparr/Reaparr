@@ -318,7 +318,10 @@ public class PauseDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<PauseD
         (await db.GetDownloadStatusAsync(queued)).ShouldBe(DownloadStatus.Paused);
         (await db.GetDownloadStatusAsync(moving)).ShouldBe(DownloadStatus.Moving);
         (await db.GetDownloadStatusAsync(waiting)).ShouldBe(DownloadStatus.MovePaused);
-        downloads.Verify(x => x.StopDownloadTaskJob(unknown, It.IsAny<CancellationToken>(), true, It.IsAny<bool>()), Times.Never());
+        downloads.Verify(
+            x => x.StopDownloadTaskJob(unknown, It.IsAny<CancellationToken>(), true, It.IsAny<bool>()),
+            Times.Never()
+        );
         Mock.Mock<IMoveDownloadFileQueue>().Verify();
     }
 

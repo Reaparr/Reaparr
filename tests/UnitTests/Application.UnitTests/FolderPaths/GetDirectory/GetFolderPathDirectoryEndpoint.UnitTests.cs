@@ -421,10 +421,7 @@ public class GetFolderPathDirectoryEndpointUnitTests
         outcome.Endpoint.HttpContext.Response.Body.Length.ShouldBe(0);
         disk.Verify();
         Mock.Mock<ITelemetry>()
-            .Verify(
-                x => x.FolderDirectoryListed(It.IsAny<Result<FileSystemResult>>()),
-                Times.Never()
-            );
+            .Verify(x => x.FolderDirectoryListed(It.IsAny<Result<FileSystemResult>>()), Times.Never());
     }
 
     private void RegisterDirectoryServices(IServiceCollection services)

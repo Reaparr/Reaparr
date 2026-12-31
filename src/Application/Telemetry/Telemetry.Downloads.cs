@@ -21,7 +21,9 @@ public sealed partial class Telemetry
                 .Distinct()
                 .Order()
                 .ToArray(),
-            [TelemetryProperty.Downloads.IsCustomDestination] = !string.IsNullOrEmpty(request.CustomDestinationFolderPath),
+            [TelemetryProperty.Downloads.IsCustomDestination] = !string.IsNullOrEmpty(
+                request.CustomDestinationFolderPath
+            ),
         };
 
         if (request.DestinationFolderPathId is { } destinationFolderPathId)
@@ -353,9 +355,10 @@ public sealed partial class Telemetry
         IReadOnlyCollection<DownloadTaskKey> taskKeys
     )
     {
-        var properties = requestedTaskIds.Count == 1 && taskKeys.Count == 1
-            ? ToTaskKeyProperties(taskKeys.Single())
-            : new Dictionary<string, object>();
+        var properties =
+            requestedTaskIds.Count == 1 && taskKeys.Count == 1
+                ? ToTaskKeyProperties(taskKeys.Single())
+                : new Dictionary<string, object>();
         if (requestedTaskIds.Count == 1 && taskKeys.Count == 0)
             properties[TelemetryProperty.TaskId] = requestedTaskIds.Single();
         properties[TelemetryProperty.Downloads.SelectionCount] = requestedTaskIds.Count;

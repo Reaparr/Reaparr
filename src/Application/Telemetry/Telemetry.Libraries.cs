@@ -3,10 +3,7 @@ namespace Reaparr.Application;
 public sealed partial class Telemetry
 {
     /// <inheritdoc/>
-    public void MediaQueryFinished(
-        MediaQueryTelemetryDTO request,
-        Result<PlexMediaStatisticsDTO> result
-    )
+    public void MediaQueryFinished(MediaQueryTelemetryDTO request, Result<PlexMediaStatisticsDTO> result)
     {
         CaptureErrors(result, TelemetryActivity.MediaQuery);
 

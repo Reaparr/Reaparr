@@ -617,10 +617,7 @@ public class StartDownloadTaskCommandHandoffUnitTests : BaseCommandUnitTest<Star
             else
                 stopSetup.ReturnsAsync(stopFails ? Result.Fail("Stop failed") : Result.Ok()).Verifiable(Times.Once());
         }
-        calendar
-            .Setup(x => x.IsHeldAsync(startedKey.PlexServerId))
-            .ReturnsAsync(false)
-            .Verifiable(Times.Once());
+        calendar.Setup(x => x.IsHeldAsync(startedKey.PlexServerId)).ReturnsAsync(false).Verifiable(Times.Once());
         if (startedStatusDuringHandoff == DownloadStatus.Downloading && !stopFails)
         {
             calendar

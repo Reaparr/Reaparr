@@ -465,7 +465,8 @@ public class ValidatePlexTokenEndpointUnitTests
 
         // Assert
         endpointResult.IsValid.ShouldBeTrue();
-        var expectedStatus = status == StatusCodes.Status408RequestTimeout ? StatusCodes.Status504GatewayTimeout : status;
+        var expectedStatus =
+            status == StatusCodes.Status408RequestTimeout ? StatusCodes.Status504GatewayTimeout : status;
         endpointResult.StatusCode.ShouldBe(expectedStatus);
         var result = endpointResult.Response.ShouldNotBeNull();
         (result.IsSuccess, result.StatusCode).ShouldBe((false, expectedStatus));

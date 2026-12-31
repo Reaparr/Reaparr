@@ -79,7 +79,11 @@ public class GetDashTranscodeDecisionCommandHandlerUnitTests : BaseUnitTest<GetD
                 {
                     Metadata = new[]
                     {
-                        new { ratingKey = "56829", Media = new[] { new { id = 71, Part = new[] { new { id = 83 } } } } },
+                        new
+                        {
+                            ratingKey = "56829",
+                            Media = new[] { new { id = 71, Part = new[] { new { id = 83 } } } },
+                        },
                     },
                 },
             },

@@ -200,10 +200,7 @@ public class GetAllMediaByTypeEndpointUnitTests
         Result<PlexMediaStatisticsDTO>? telemetryResult = null;
         Mock.Mock<ITelemetry>()
             .Setup(x =>
-                x.MediaQueryFinished(
-                    It.IsAny<MediaQueryTelemetryDTO>(),
-                    It.IsAny<Result<PlexMediaStatisticsDTO>>()
-                )
+                x.MediaQueryFinished(It.IsAny<MediaQueryTelemetryDTO>(), It.IsAny<Result<PlexMediaStatisticsDTO>>())
             )
             .Callback<MediaQueryTelemetryDTO, Result<PlexMediaStatisticsDTO>>(
                 (request, result) =>

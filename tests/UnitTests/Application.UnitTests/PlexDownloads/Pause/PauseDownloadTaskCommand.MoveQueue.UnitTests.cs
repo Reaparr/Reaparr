@@ -478,7 +478,10 @@ public class PauseDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Pa
         request.IsCancellationRequested.ShouldBeTrue();
         result.IsSuccess.ShouldBeTrue();
         result.Errors.ShouldBeEmpty();
-        var expected = moving ? DownloadStatus.MovePaused : autoPause ? DownloadStatus.AutoPaused : DownloadStatus.Paused;
+        var expected =
+            moving ? DownloadStatus.MovePaused
+            : autoPause ? DownloadStatus.AutoPaused
+            : DownloadStatus.Paused;
         var saved = (await db.GetDownloadTaskFileAsync(key, CancellationToken))!;
         (
             saved.DownloadStatus,
@@ -772,7 +775,12 @@ public class PauseDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Pa
         Mock.Mock<IDownloadTaskScheduler>()
             .Verify(
                 x =>
-                    x.StopDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<bool>()),
+                    x.StopDownloadTaskJob(
+                        It.IsAny<DownloadTaskKey>(),
+                        It.IsAny<CancellationToken>(),
+                        It.IsAny<bool>(),
+                        It.IsAny<bool>()
+                    ),
                 Times.Never()
             );
     }

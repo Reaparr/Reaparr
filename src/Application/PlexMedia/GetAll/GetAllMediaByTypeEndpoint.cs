@@ -221,8 +221,10 @@ public class GetAllMediaByTypeEndpoint : Endpoint<GetAllMediaByTypeRequest, Plex
     private static MediaQueryTelemetryDTO ToTelemetryDTO(GetAllMediaByTypeRequest request) =>
         new()
         {
-            HasQuery = request.Search?.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .Any(term => term.Length >= 2) == true,
+            HasQuery =
+                request
+                    .Search?.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Any(term => term.Length >= 2) == true,
             MediaType = request.MediaType,
             Page = request.Page,
             PageSize = request.PageSize,

@@ -160,7 +160,10 @@ public class PauseDownloadTaskCommandTvShowUnitTests : BaseCommandUnitTest<Pause
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
         Mock.Mock<IDownloadTaskScheduler>()
-            .Verify(x => x.StopDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>(), true, true), Times.Once);
+            .Verify(
+                x => x.StopDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>(), true, true),
+                Times.Once
+            );
         Mock.Mock<IMoveDownloadFileScheduler>()
             .Verify(
                 x => x.StopMoveDownloadFileJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()),
@@ -332,7 +335,10 @@ public class PauseDownloadTaskCommandTvShowUnitTests : BaseCommandUnitTest<Pause
         Mock.Mock<IDownloadTaskScheduler>()
             .Verify(x => x.IsDownloading(movingKey, It.IsAny<CancellationToken>()), Times.Never());
         Mock.Mock<IDownloadTaskScheduler>()
-            .Verify(x => x.StopDownloadTaskJob(movingKey, It.IsAny<CancellationToken>(), true, It.IsAny<bool>()), Times.Never());
+            .Verify(
+                x => x.StopDownloadTaskJob(movingKey, It.IsAny<CancellationToken>(), true, It.IsAny<bool>()),
+                Times.Never()
+            );
         Mock.Mock<IMoveDownloadFileScheduler>().Verify();
         Mock.Mock<IMoveDownloadFileScheduler>()
             .Verify(x => x.IsDownloadFileMoving(downloadingKey, It.IsAny<CancellationToken>()), Times.Never());
@@ -482,7 +488,13 @@ public class PauseDownloadTaskCommandTvShowUnitTests : BaseCommandUnitTest<Pause
             .Verify(x => x.IsDownloading(finishedKey, It.IsAny<CancellationToken>()), Times.Never());
         Mock.Mock<IDownloadTaskScheduler>()
             .Verify(
-                x => x.StopDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>(), true, It.IsAny<bool>()),
+                x =>
+                    x.StopDownloadTaskJob(
+                        It.IsAny<DownloadTaskKey>(),
+                        It.IsAny<CancellationToken>(),
+                        true,
+                        It.IsAny<bool>()
+                    ),
                 Times.Never()
             );
         Mock.Mock<IMoveDownloadFileScheduler>()

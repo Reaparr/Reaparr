@@ -17,11 +17,7 @@ public class GetPlexServerByIdEndpoint : Endpoint<GetPlexServerByIdEndpointReque
 
     private readonly IServerDownloadCalendar _calendar;
 
-    public GetPlexServerByIdEndpoint(
-        ILogger log,
-        IReaparrDbContext dbContext,
-        IServerDownloadCalendar calendar
-    )
+    public GetPlexServerByIdEndpoint(ILogger log, IReaparrDbContext dbContext, IServerDownloadCalendar calendar)
     {
         _log = log.ForContext<GetPlexServerByIdEndpoint>();
         _dbContext = dbContext;

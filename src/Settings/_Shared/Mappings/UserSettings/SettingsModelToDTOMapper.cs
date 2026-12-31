@@ -127,7 +127,10 @@ public static class SettingsModelToDTOMapper
             NetworkSettings = model.NetworkSettings.ToDTO(),
         };
 
-    public static GeneralSettingsDTO ToDTO(this GeneralSettingsModule module, bool telemetryDisabledByEnvironment = false) =>
+    public static GeneralSettingsDTO ToDTO(
+        this GeneralSettingsModule module,
+        bool telemetryDisabledByEnvironment = false
+    ) =>
         new()
         {
             FirstTimeSetup = module.FirstTimeSetup,

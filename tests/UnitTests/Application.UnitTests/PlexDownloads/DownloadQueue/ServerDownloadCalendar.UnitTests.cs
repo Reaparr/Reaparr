@@ -4,6 +4,7 @@ public class ServerDownloadCalendarUnitTests : BaseUnitTest
 {
     private ServerDownloadCalendar CreateCalendar(IUserSettings settings, TimeProvider clock) =>
         new(Log, settings, Mock.Container.Resolve<IReaparrDbContextFactory>(), clock);
+
     [Test]
     public void ShouldBeValid_WhenScheduleIsNull()
     {

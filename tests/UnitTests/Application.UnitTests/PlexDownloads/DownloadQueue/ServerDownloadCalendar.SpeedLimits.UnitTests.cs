@@ -74,10 +74,7 @@ public class ServerDownloadCalendarSpeedLimitsUnitTests : BaseUnitTest
     [Arguments(800, 800)]
     [Arguments(null, 0)]
     [Arguments(DownloadSchedule.Pause, 0)]
-    public async Task ShouldShareOnlyAmongInheritingServers_AndKeepCustomSchedulePriority(
-        int? point,
-        int expectedKb
-    )
+    public async Task ShouldShareOnlyAmongInheritingServers_AndKeepCustomSchedulePriority(int? point, int expectedKb)
     {
         await SetupDatabase(77921, config =>
         {
@@ -242,10 +239,7 @@ public class ServerDownloadCalendarSpeedLimitsUnitTests : BaseUnitTest
         (
             await dbContext
                 .DownloadTaskMovieFile.Where(x => x.PlexServerId == servers[1].Id)
-                .ExecuteUpdateAsync(
-                    x => x.SetProperty(p => p.DownloadStatus, DownloadStatus.Paused),
-                    CancellationToken
-                )
+                .ExecuteUpdateAsync(x => x.SetProperty(p => p.DownloadStatus, DownloadStatus.Paused), CancellationToken)
         ).ShouldBe(1);
         var third = await speedLimits.UpdateScheduledLimitsAsync(localTime, CancellationToken);
 

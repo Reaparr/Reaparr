@@ -160,14 +160,20 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
         Mock.Container.Resolve<IUserSettings>().DownloadManagerSettings.DownloadSchedule = new DownloadSchedule
         {
             Enabled = true,
-            Days = new() { ["Thursday"] = new() { ["00:30"] = DownloadSchedule.Pause, ["01:00"] = null } },
+            Days = new()
+            {
+                ["Thursday"] = new() { ["00:30"] = DownloadSchedule.Pause, ["01:00"] = null },
+            },
         };
         var factory = new Mock<IReaparrDbContextFactory>(MockBehavior.Strict);
-        factory.SetupSequence(x => x.CreateAsync())
+        factory
+            .SetupSequence(x => x.CreateAsync())
             .Returns(() => Task.FromResult(IDbContext))
             .ThrowsAsync(new InvalidOperationException("Database temporarily unavailable"))
             .Returns(() => Task.FromResult(IDbContext));
-        Mock.Mock<IDownloadTaskScheduler>().Setup(x => x.GetCurrentlyDownloadingKeysByServer(serverId)).ReturnsAsync([]);
+        Mock.Mock<IDownloadTaskScheduler>()
+            .Setup(x => x.GetCurrentlyDownloadingKeysByServer(serverId))
+            .ReturnsAsync([]);
         using var cancellation = new CancellationTokenSource();
         var token = cancellation.Token;
         var pause = new PausePlexServerDownloadsCommand(serverId) { Scheduled = true };
@@ -199,6 +205,7 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
             await StopQueueAsync(queue, cancellation);
         }
     }
+
     [Test]
     [Arguments(2)]
     [Arguments(30)]
@@ -224,7 +231,8 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
         var failure = new Error("Interrupt failed");
         var attempts = 0;
         var pauseToken = cancellation.Token;
-        commands.Setup(x => x.Send(pause, pauseToken))
+        commands
+            .Setup(x => x.Send(pause, pauseToken))
             .ReturnsAsync(() => ++attempts == 1 ? Result.Fail(failure) : Result.Ok())
             .Verifiable(Times.Exactly(secondsUntilOpen == 2 ? 1 : 2));
         var queue = Sut;
@@ -255,8 +263,11 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
         setup.IsSuccess.ShouldBeTrue();
         setup.Errors.Count.ShouldBe(0);
         commands.Verify();
-        Mock.Mock<IDownloadTaskScheduler>().Verify(
-            x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()), Times.Never());
+        Mock.Mock<IDownloadTaskScheduler>()
+            .Verify(
+                x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()),
+                Times.Never()
+            );
     }
 
     [Test]

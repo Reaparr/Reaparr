@@ -153,7 +153,10 @@ public class DownloadSpeedLimitProviderUnitTests : BaseUnitTest
     [Arguments(false, 0L)]
     [Arguments(false, 40960L)]
     [Arguments(true, 0L)]
-    public async Task ShouldReleaseRemovedServerLimitsForExistingSubscribers_WhenReplacingSettings(bool reset, long grant)
+    public async Task ShouldReleaseRemovedServerLimitsForExistingSubscribers_WhenReplacingSettings(
+        bool reset,
+        long grant
+    )
     {
         // Arrange
         await SetupDatabase(85337, config =>
@@ -166,24 +169,31 @@ public class DownloadSpeedLimitProviderUnitTests : BaseUnitTest
         var servers = await db.PlexServers.OrderBy(x => x.Id).ToListAsync(CancellationToken);
         foreach (var server in servers)
         {
-            var library = await db.PlexLibraries.FirstAsync(x => x.PlexServerId == server.Id && x.Type == PlexMediaType.Movie, CancellationToken);
+            var library = await db.PlexLibraries.FirstAsync(
+                x => x.PlexServerId == server.Id && x.Type == PlexMediaType.Movie,
+                CancellationToken
+            );
             var tasks = FakeData.GetMovieDownloadTask(new Seed(85337 + server.Id)).Generate(1);
             tasks.SetRelationshipIds(server.Id, library.Id);
             db.DownloadTaskMovie.AddRange(tasks);
         }
         await db.SaveChangesAsync(CancellationToken);
-        await db.DownloadTaskMovieFile.ExecuteUpdateAsync(x => x.SetProperty(f => f.DownloadStatus, DownloadStatus.Downloading), CancellationToken);
+        await db.DownloadTaskMovieFile.ExecuteUpdateAsync(
+            x => x.SetProperty(f => f.DownloadStatus, DownloadStatus.Downloading),
+            CancellationToken
+        );
         var firstId = servers[0].MachineIdentifier;
         var secondId = servers[1].MachineIdentifier;
-        static PlexServerSettingItemModule Limited(string id, int limit) => PlexServerSettingItemModule.Create("", id) with
-        {
-            DownloadSchedule = new ServerDownloadSchedule
+        static PlexServerSettingItemModule Limited(string id, int limit) =>
+            PlexServerSettingItemModule.Create("", id) with
             {
-                Enabled = true,
-                UseReaparrTime = true,
-                Days = new() { ["Monday"] = new() { ["00:00"] = limit } },
-            },
-        };
+                DownloadSchedule = new ServerDownloadSchedule
+                {
+                    Enabled = true,
+                    UseReaparrTime = true,
+                    Days = new() { ["Monday"] = new() { ["00:00"] = limit } },
+                },
+            };
         var settings = new UserSettings();
         settings.ServerSettings.Data.Add(Limited(firstId, 20));
         settings.ServerSettings.Data.Add(Limited(secondId, 10));

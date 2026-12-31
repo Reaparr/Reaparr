@@ -127,9 +127,20 @@ public static partial class Startup
             foreach (var (key, _) in data.EnumerateTagObjects())
             {
                 if (
-                    key is "url.full" or "url.path" or "url.query" or "http.request.method_original" or "user_agent.original"
-                        or "server.address" or "server.port" or "client.address" or "client.port"
-                        or "network.peer.address" or "network.peer.port" or "network.local.address" or "network.local.port"
+                    key
+                        is "url.full"
+                            or "url.path"
+                            or "url.query"
+                            or "http.request.method_original"
+                            or "user_agent.original"
+                            or "server.address"
+                            or "server.port"
+                            or "client.address"
+                            or "client.port"
+                            or "network.peer.address"
+                            or "network.peer.port"
+                            or "network.local.address"
+                            or "network.local.port"
                     || (key == "http.route" && route is null)
                     || key.StartsWith("http.request.header.", StringComparison.Ordinal)
                     || key.StartsWith("http.response.header.", StringComparison.Ordinal)
