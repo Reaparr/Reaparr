@@ -18,7 +18,6 @@ reviews:
         - "src/**/*.ts"
         - "src/**/*.vue"
         - "src/AppHost/ClientApp/eslint.config.mjs"
-        - "src/AppHost/ClientApp/cypress/**/*.ts"
         - "src/AppHost/ClientApp/tests/**/*.ts"
         - "tests/**/*.cs"
         - "tools/**/*.cs"
@@ -36,6 +35,10 @@ reviews:
         - ".github/actions/**/*.yml"
         - ".github/actions/**/*.yaml"
         - "docker/**"
+
+        # Cypress suite replaced by Playwright in PR #806
+        - "!src/AppHost/ClientApp/cypress/**"
+        - "!src/AppHost/ClientApp/cypress.config.ts"
 
         # Markdown files
         - "!**/*.md"
