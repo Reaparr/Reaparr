@@ -79,8 +79,11 @@ public sealed class GetMediaOverviewPhotoCommandHandler
         }
 
         if (
-            !await context.MediaOverviewPhotoAlbumSnapshots.AnyAsync(
-                x => allowedLibraryIds.Contains(x.PlexLibraryId),
+            await context.PlexLibraries.AnyAsync(
+                library =>
+                    allowedLibraryIds.Contains(library.Id)
+                    && !context.MediaOverviewPhotoAlbumSnapshots.Any(x => x.PlexLibraryId == library.Id)
+                    && context.PlexPhotoAlbums.Any(x => x.PlexLibraryId == library.Id),
                 cancellationToken
             )
         )

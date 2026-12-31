@@ -75,8 +75,11 @@ public sealed class GetMediaOverviewTvShowCommandHandler
         }
 
         if (
-            !await context.MediaOverviewTvShowSnapshots.AnyAsync(
-                x => allowedLibraryIds.Contains(x.PlexLibraryId),
+            await context.PlexLibraries.AnyAsync(
+                library =>
+                    allowedLibraryIds.Contains(library.Id)
+                    && !context.MediaOverviewTvShowSnapshots.Any(x => x.PlexLibraryId == library.Id)
+                    && context.PlexTvShows.Any(x => x.PlexLibraryId == library.Id),
                 cancellationToken
             )
         )
