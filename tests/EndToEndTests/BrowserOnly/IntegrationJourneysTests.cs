@@ -324,9 +324,11 @@ public sealed class IntegrationJourneysTests
                     await Expect(page.GetByTestId("integration-save")).ToBeDisabledAsync();
                 }
                 await Loading();
-                var late = page.WaitForResponseAsync(r => r.Url.EndsWith("/" + firstId, StringComparison.Ordinal));
+                var late = page.WaitForResponseAsync(r => r.Request.Method == "GET" && r.Url == app.Url($"/api/Integration/{provider}/{firstId}"));
                 releaseFirst.SetResult();
-                (await late).Status.ShouldBe(200);
+                var firstResponse = await late;
+                firstResponse.Status.ShouldBe(200);
+                await BrowserApp.WaitForRequestSettlementAsync(page, firstResponse.Request);
                 await Loading();
                 releaseSecond.SetResult();
                 await Expect(page.GetByTestId("integration-name")).ToHaveValueAsync(provider + " B");
