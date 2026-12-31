@@ -101,8 +101,11 @@ public sealed class SettingsAdvancedTests
                 await page.GetByTestId("schedule-cell-0-19").ClickAsync();
                 await Expect(page.GetByTestId("schedule-from")).ToContainTextAsync("09:30");
                 var speed = page.GetByTestId("schedule-limit-input").Locator("input");
-                await speed.FillAsync("6000");
-                var failed = await page.RunAndWaitForResponseAsync(() => speed.BlurAsync(), response => response.Url.Contains("/api/Settings") && response.Request.Method == "PUT");
+                var failed = await page.RunAndWaitForResponseAsync(async () =>
+                {
+                    await speed.FillAsync("6000");
+                    await speed.BlurAsync();
+                }, response => response.Url == app.Url("/api/Settings") && response.Request.Method == "PUT");
                 failed.Status.ShouldBe(503);
                 await Expect(page.GetByTestId("schedule-save-error")).ToBeVisibleAsync();
                 await Expect(page.GetByTestId("schedule-retry")).ToBeEnabledAsync();
