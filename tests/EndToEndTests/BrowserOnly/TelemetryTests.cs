@@ -36,6 +36,7 @@ public sealed class TelemetryTests
         ConfigureTelemetry(app);
         configure?.Invoke(app);
         var receiver = new TelemetryReceiver();
+        app.Get("/telemetry-finished", _ => BrowserApp.Result(Results.Content("<!doctype html>", "text/html")));
         // Unload beacons can outlive the page and its Playwright routes.
         app.Post("/e/{**capture}", async ctx =>
         {
@@ -60,6 +61,26 @@ public sealed class TelemetryTests
                     Object.defineProperty(userAgentData, 'brands', { value: brands });
                     Object.defineProperty(navigator, 'userAgentData', { value: userAgentData });
                 }
+
+                // Playwright can miss requests dispatched as the document unloads.
+                const countUpload = url => {
+                    const target = new URL(url, location.href);
+                    if (target.origin === location.origin && target.pathname.startsWith('/e/'))
+                        sessionStorage.telemetryUploads = Number(sessionStorage.telemetryUploads ?? 0) + 1;
+                };
+                const sendBeacon = navigator.sendBeacon.bind(navigator);
+                navigator.sendBeacon = (url, data) => {
+                    const accepted = sendBeacon(url, data);
+                    if (accepted) countUpload(url);
+                    return accepted;
+                };
+                const fetch = window.fetch.bind(window);
+                window.fetch = (input, init) => {
+                    const response = fetch(input, init);
+                    if ((init?.method ?? input.method)?.toUpperCase() === 'POST')
+                        countUpload(input instanceof Request ? input.url : input);
+                    return response;
+                };
                 """);
             await page.Context.RouteAsync(url =>
             {
@@ -94,20 +115,12 @@ public sealed class TelemetryTests
                     await route.AbortAsync();
                 }
             });
-            var sent = 0;
-            var port = new Uri(app.Url("/")).Port;
-            page.Context.Request += (_, request) =>
-            {
-                if (request.Method != "POST") return;
-                var url = new Uri(request.Url);
-                if (url.Port == port && url.AbsolutePath.StartsWith("/e/", StringComparison.Ordinal))
-                    Interlocked.Increment(ref sent);
-            };
             await journey(page, app, receiver);
             var leaves = receiver.Events("$pageleave").Count();
-            await page.GotoAsync("about:blank");
+            await page.GotoAsync(new Uri(new Uri(page.Url), "/telemetry-finished").AbsoluteUri);
+            var sent = await page.EvaluateAsync<int>("() => Number(sessionStorage.telemetryUploads)");
             await receiver.WaitForAsync(() => receiver.Events("$pageleave").Count() > leaves
-                && receiver.ValidatedRequests == Volatile.Read(ref sent));
+                && receiver.ValidatedRequests == sent);
             receiver.Check();
             direct.ShouldBeEmpty();
             assertCaptures?.Invoke(receiver);
