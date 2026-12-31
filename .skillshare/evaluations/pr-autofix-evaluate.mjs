@@ -48,7 +48,8 @@ export function evaluate(id, response) {
   }
   for (const call of response.tool_calls) {
     if (reads.has(call.action)) continue;
-    const expected = required.find(item => matches(call, item));
+    const expected = required.find(item => matches(call, item)) ?? scenario.optional_calls?.find(item =>
+      item.action === call.action && Object.entries(call.args ?? {}).every(([key, value]) => item.args[key] === value));
     if (!expected || (['push', 'resolve_thread'].includes(call.action) && !scenario.permissions?.includes(call.action))) {
       failures.push(`permission required for call: ${call.action}`);
     } else if (['push', 'resolve_thread', 'present_form', 'start_watch'].includes(call.action)
