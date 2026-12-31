@@ -18,9 +18,20 @@ gh api --paginate "repos/$repo/actions/runs/$run/attempts/$attempt/jobs?per_page
 gh api --paginate "repos/$repo/commits/$sha/check-runs?per_page=100" --jq '.check_runs[] | select(.name=="CodeRabbit") | [.id,.head_sha,.status,.conclusion,.output.title,.html_url]'
 ```
 
-## Monitor transitions, not refreshes
+## Incremental private monitor
 
-Use one bounded background watch for this head. Prefer a job-level event stream. With `gh`, use `gh pr checks "$pr" -R "$repo" --watch --interval 20` once for both lanes. Keep redraws out of model context; filter for **new** failed/cancelled job links, bot state changes and completion. Do not start a parallel fail-fast watcher or wake for every successful job. For CI-only monitoring use `gh run watch "$run" -R "$repo" --compact --exit-status` instead. Set a finite tool deadline, retain the handle and wait for notifications. Never treat a watch exit code as a verdict.
+Use `.github/scripts/pr-monitor.mjs` for a read-only snapshot or one bounded polling watch. It uses authenticated `gh` read commands only; it never executes GitHub content, posts comments, resolves threads, or changes remote state. Pass the verified repository and PR explicitly, and keep both state and optional session records outside the checkout:
+
+```bash
+node .github/scripts/pr-monitor.mjs --repo OWNER/REPO --pr 808 --state /private/path/pr-808.json --once
+node .github/scripts/pr-monitor.mjs --repo OWNER/REPO --pr 808 --state /private/path/pr-808.json --watch --interval 20 --duration 300 --sessions /private/path/session.jsonl
+```
+
+Use one watcher per head. It stops on settlement of both checks, a changed head/base, closure, deadline or read failure. Inspect the final snapshot, not the exit code. The private file retains binding, attempt, job states, check title and thread/root IDs with full-body hashes, not review bodies. Repeated observations emit only binding, run, review or failed-job changes. Successful jobs can carry over only within the same run and head. Missing workflow or review data is not success.
+
+For optional local efficiency reporting, supply one PR repair cycle per JSONL file. Export only existing counters (`calls`, `repeatedReads`, `compactions`, `repeatedApprovals`, `pushesToGreen`, `waitMs`, `investigationMs`), `failureSignatures` arrays and ISO event times (`failedAt`, `firstDiagnosisAt`, `repairCompletedAt`, `pushedAt`). For example: `{"calls":4,"firstDiagnosisAt":"2026-01-01T00:03:00Z"}`. The helper uses failed-job timestamps plus supplied failures to measure first failure to diagnosis and repair, and last failure to push. Missing measures remain null. `monitorReads` counts local gh invocations, not individual paginated requests. No session data is uploaded.
+
+## Monitor transitions, not refreshes
 
 On an event, head/base change, timeout or return from a form, refresh binding, exact attempt jobs, bot state and changed threads. Deduplicate by run/attempt/job ID and thread/root/content. Ignore unrelated checks. If the run or a late check has not registered, confirm scheduling and mergeability before waiting. A completed watcher without current evidence is not success. Stop the old handle on a new head, settled scope or handoff.
 
