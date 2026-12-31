@@ -26,6 +26,36 @@ const frontmatter = text => {
   return { name, header: match[1], description };
 };
 
+function workflowCommands(text) {
+  const commands = [];
+  let steps = -1, stepKey = -1, block = -1;
+  for (const line of text.split(/\r?\n/)) {
+    const content = line.trimStart();
+    if (!content || content.startsWith('#')) continue;
+    const indent = line.length - content.length;
+    if (block >= 0 && indent > block) {
+      commands.push(content.trimEnd());
+      continue;
+    }
+    block = -1;
+    if (/^steps:\s*(?:&[\w-]+\s*)?(?:#.*)?$/.test(content)) {
+      steps = indent;
+      stepKey = -1;
+      continue;
+    }
+    if (indent <= steps) steps = -1;
+    if (steps < 0) continue;
+    const prefix = content.match(/^-\s+/)?.[0] ?? '';
+    if (prefix && (stepKey < 0 || indent < stepKey)) stepKey = indent + prefix.length;
+    if (indent + prefix.length !== stepKey) continue;
+    const run = content.slice(prefix.length).match(/^run:\s+(.*)$/)?.[1];
+    if (!run) continue;
+    if (/^[|>]/.test(run)) block = stepKey;
+    else commands.push(scalar(run));
+  }
+  return commands;
+}
+
 export async function checkSkillIntegrity(root = defaultRoot) {
   const errors = [];
   const warnings = [];
@@ -118,8 +148,9 @@ export async function checkSkillIntegrity(root = defaultRoot) {
   }
   const workflows = await readdir(path.join(root, '.github/workflows'));
   const workflowText = await Promise.all(workflows.filter(file => file.endsWith('.yml') || file.endsWith('.yaml')).map(file => readFile(path.join(root, '.github/workflows', file), 'utf8')));
+  const commands = workflowText.flatMap(workflowCommands);
   for (const [, command] of evaluation.matchAll(/`(node --test \.skillshare\/evaluations\/[^`]+)`/g)) {
-    if (!workflowText.some(text => text.includes(command))) errors.push(`workflow command not found: ${command}`);
+    if (!commands.some(line => line === command || line.startsWith(`${command} `))) errors.push(`workflow command not found: ${command}`);
   }
   return { pass: errors.length === 0, errors, warnings };
 }

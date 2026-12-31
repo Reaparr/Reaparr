@@ -95,6 +95,15 @@ test('rejects skills without valid frontmatter names or descriptions', async t =
   assert.ok(result.errors.some(error => error.includes('missing valid frontmatter name')));
 });
 
+test('the harness must run in a step, not appear in comments, labels or echoed text', async t => {
+  const root = await fixture(t);
+  const command = 'node --test .skillshare/evaluations/*.test.mjs';
+  const workflow = path.join(root, '.github/workflows/check.yml');
+  await writeFile(workflow, `steps:\n  # - run: ${command}\n  - name: ${command}\n    run: |\n      # ${command}\n      echo ${command}\n`);
+  assert.deepEqual((await checkSkillIntegrity(root)).errors, [`workflow command not found: ${command}`]);
+  await writeFile(workflow, `steps:\n  -   name: Harness\n      run: |\n          ${command} other.test.mjs\n`);
+  assert.deepEqual((await checkSkillIntegrity(root)).errors, []);
+});
 test('rejects missing evaluation skills and absent workflow or harness commands', async t => {
   const root = await fixture(t, { docs: { evaluations: '## Decision key\n| P1 | `unknown-skill`: example |\n`node --test .skillshare/evaluations/*.test.mjs`\n`bun run removed`' }, workflow: 'echo not checked' });
   const result = await checkSkillIntegrity(root);
