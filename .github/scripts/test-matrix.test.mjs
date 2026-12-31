@@ -33,7 +33,10 @@ test('unit projects are built once each, with stable groups and dedicated long s
 
 test('a new integration project runs unfiltered and small matrices have no empty jobs', () => {
   const extra = 'tests/IntegrationTests/More/More.csproj';
-  const { backend_matrix: jobs } = matrix([unit('Only'), integration, extra]);
+  const { backend_matrix: jobs, independent_matrix, integration_matrix } = matrix([unit('Only'), integration, extra]);
+  assert.deepEqual(independent_matrix.flatMap(job => job.projects), [unit('Only'), extra]);
+  assert.deepEqual(integration_matrix.flatMap(job => job.projects), [integration, integration, integration]);
+  assert.deepEqual([...independent_matrix, ...integration_matrix].map(job => job.label).sort(), jobs.map(job => job.label).sort());
   assert.deepEqual(jobs.filter(job => job.projects.includes(extra)), [{ kind: 'Integration', label: 'More', projects: [extra] }]);
   assert.deepEqual(jobs.filter(job => job.kind === 'Unit').map(job => job.projects), [[unit('Only')]]);
   assert.equal(new Set(jobs.map(job => job.label)).size, jobs.length);
@@ -55,7 +58,7 @@ test('missing unit or integration projects stop discovery', () => {
   }
 });
 
-test('the class predicates are complementary and FullStack is excluded from both browser partitions', () => {
+test('the class predicates are complementary and FullStack is excluded from all browser partitions', () => {
   const { backend_matrix: jobs, browser_matrix: browser } = matrix([integration, unit('Only')]);
   assert.deepEqual(jobs.filter(job => job.projects.includes(integration)).map(job => job.filter), [
     '/*/*/(*Download*)/*',
@@ -64,8 +67,9 @@ test('the class predicates are complementary and FullStack is excluded from both
   ]);
   assert.deepEqual(browser.map(job => job.filter), [
     '/*/*/*/*[Category=FullStack]',
-    '/*/*/(A*)|(D*)|(M*)|(P*)/*[Category!=FullStack]',
-    '/*/*/(!A*)&(!D*)&(!M*)&(!P*)/*[Category!=FullStack]',
+    '/*/*/(A*)|(D*)|(R*)/*[Category!=FullStack]',
+    '/*/*/(M*)|(S*)/*[Category!=FullStack]',
+    '/*/*/(!A*)&(!D*)&(!R*)&(!M*)&(!S*)/*[Category!=FullStack]',
   ]);
   assert.equal(new Set(browser.map(job => job.shard)).size, browser.length);
 });

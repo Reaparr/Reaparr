@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -37,5 +37,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     return [dir, read(join(dir, reports[0])).groups.flatMap(group => group.tests.map(test => test.id))];
   });
   const total = verify(expected, shards);
+  if (process.env.GITHUB_ACTIONS) writeFileSync(`inventory-${suite}.json`, JSON.stringify({
+    suite, total, shards: shards.map(([, ids]) => ids.length), runId: process.env.GITHUB_RUN_ID,
+    attempt: Number(process.env.GITHUB_RUN_ATTEMPT), headSha: process.env.TEST_HEAD_SHA, checkoutSha: process.env.GITHUB_SHA,
+  }));
   console.log(`${suite}: ${total} ${suite === 'vitest' ? 'files' : 'cases'} exactly once across ${shards.length} shards (${shards.map(([, ids]) => ids.length).join(', ')})`);
 }

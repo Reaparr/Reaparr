@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
+import { fingerprints } from './test-fingerprint.mjs';
 import { fileURLToPath } from 'node:url';
 
 const script = fileURLToPath(new URL('./test-evidence.mjs', import.meta.url));
@@ -31,7 +32,7 @@ test('job report writes compact JSON and safe GitHub summary with failure locati
     assert.equal(result.status, 0, result.stderr);
     const json = JSON.parse(readFileSync(join(root, 'TestResults', 'test-evidence.json'), 'utf8'));
     assert.equal(json.failures[0].source, 'tests/WidgetTests.cs:42');
-    assert.match(json.failures[0].signature, /^[a-f0-9]{12}$/);
+    assert.match(json.failures[0].signature, /^[a-f0-9]{16}$/);
     const markdown = readFileSync(summary, 'utf8');
     assert.match(markdown, /bad thing/);
     assert.doesNotMatch(markdown, /https?:|ghp_|token=|\*\*/);
@@ -72,7 +73,22 @@ test('nested job metadata takes precedence over merge SHAs and stack frames poin
     assert.equal(row.failures[0].source, 'tests/WidgetTests.cs:55');
     assert.equal(row.sameShaRecovery, true);
     assert.equal(row.lastFailure, '2026-12-31T19:01:00.000Z');
+    assert.equal(row.sameCheckoutRecovery, false);
+    assert.equal(row.failures[0].checkoutSha, '0'.repeat(40));
+    assert.equal(row.failures[0].sha, 'b'.repeat(40));
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('causal keys group missing directories without conflating assertions or locations', () => {
+  const missing = (file, id, line = 115) => fingerprints('test', 'System.IO.DirectoryNotFoundException',
+    `Missing '/home/runner/work/repo/src/dist/${file}'.`, `tests/Receiver.cs:${line}`, id);
+  const a = missing('a.js', 'first'), b = missing('b.js', 'second');
+  assert.notEqual(a.signature, b.signature);
+  assert.equal(a.causalSignature, b.causalSignature);
+  assert.notEqual(a.causalSignature, missing('a.js', 'first', 42).causalSignature);
+  const assertion = message => fingerprints('test', 'Assertion', message, 'tests/X.cs:1', 'case').causalSignature;
+  assert.equal(assertion('localhost:8842 /tmp/abc/log pid=42'), assertion('localhost:2030 /tmp/xyz/log pid=90'));
+  assert.notEqual(assertion('Expected 2, got 3'), assertion('Expected 2, got 4'));
 });
 
 test('missing SHAs cannot establish recovery', () => {

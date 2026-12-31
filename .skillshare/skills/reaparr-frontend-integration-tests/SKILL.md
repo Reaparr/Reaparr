@@ -93,7 +93,7 @@ Follow **Verification scope** in root `AGENTS.md`. For an authorized check:
 
 1. Reuse `.output/public` if the client and build environment match. Otherwise generate the same-origin Docker client in ClientApp as described in `AGENTS.md`. The isolated key enables native telemetry tests. Keep captures on the test host and block direct analytics traffic.
 2. Use the approved remote Chromium endpoint in `PLAYWRIGHT_CDP_ENDPOINT` and the authorized private interface in `REAPARR_E2E_LISTEN_ADDRESS`. Keep the endpoint secret. Kestrel assigns a fresh port. CI installs Chromium matching the Playwright package.
-3. Select the affected TUnit journey in `tests/EndToEndTests/EndToEndTests.csproj`, for example `--treenode-filter '/*/*/AuthenticationTests/ShouldRetainLoginAcrossReloadAndRevokeAccessOnLogout'`. Use a category or the whole project only for that requested scope. CI runs FullStack separately from two complementary browser class partitions. Keep new journeys categorized.
+3. Select the affected TUnit journey in `tests/EndToEndTests/EndToEndTests.csproj`, for example `--treenode-filter '/*/*/AuthenticationTests/ShouldRetainLoginAcrossReloadAndRevokeAccessOnLogout'`. Use a category or the whole project only for that requested scope. CI runs FullStack separately from three complementary browser class partitions. Keep new journeys categorized.
 
 ## Failure diagnosis
 

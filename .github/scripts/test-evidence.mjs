@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { fingerprints } from './test-fingerprint.mjs';
 import { appendFileSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -18,12 +18,6 @@ function safe(value, limit = 220) {
   return text.replace(/[`*_{}[\]()#+!|<>\\&;@]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, limit);
 }
 
-function signature(test) {
-  const exception = test.exception ?? {};
-  const key = `${exception.type ?? 'unknown'}\n${String(exception.message ?? '').split(/\r?\n/)[0].slice(0, 400)}`;
-  return createHash('sha256').update(key).digest('hex').slice(0, 12);
-}
-
 function reportTests(report) {
   return (report.groups ?? []).flatMap(group => (group.tests ?? []).map(test => ({ ...test, className: test.className ?? group.className })));
 }
@@ -40,7 +34,7 @@ function vitestReport(data) {
       tests.push({ id: sourceRelativePath, displayName: basename(file.name), sourceRelativePath,
         status: 'failed', exception: { type: 'Vitest suite', message: file.message } });
     }
-    return { tests };
+    return { tests, className: sourceRelativePath, durationMs: file.endTime - file.startTime };
   });
   return { groups, summary: { total: data.numTotalTests, passed: data.numPassedTests, failed: data.numFailedTests, skipped: data.numPendingTests } };
 }
@@ -48,19 +42,21 @@ function vitestReport(data) {
 const failed = test => ['failed', 'error', 'timeout', 'timedout', 'cancelled'].includes(test.status.toLowerCase());
 
 function diagnostic(test, artifact, shard) {
-  const stack = String(test.exception?.stackTrace ?? '');
-  const match = stack.match(/\b(tests\/[\w./-]+\.cs):line (\d+)/);
+  const stack = String(test.exception?.stackTrace ?? test.exception?.message ?? '').replaceAll('\\', '/');
+  const match = stack.match(/\b(tests\/[\w./-]+\.cs):line (\d+)/) ?? stack.match(/\b(src\/[\w./-]+\.(?:cs|ts|vue)):(?:line )?(\d+)/);
   const source = match?.[1] ?? test.sourceRelativePath;
   const line = match ? Number(match[2]) : test.lineNumber ?? null;
+  const location = /^(?:tests|src)\/[\w./-]+$/.test(source) ? `${source}${Number.isInteger(line) ? `:${line}` : ''}` : null;
+  const identity = test.id ?? `${test.className}.${test.methodName ?? test.displayName}`;
   return {
-    identity: test.id ?? `${test.className}.${test.methodName ?? test.displayName}`,
+    identity,
     name: safe(test.displayName ?? test.methodName ?? test.id, 120),
     shard,
     status: test.status,
-    signature: signature(test),
+    ...fingerprints('test', test.exception?.type, test.exception?.message, location, identity),
     exception: safe(test.exception?.type),
     evidence: safe(test.exception?.message?.split(/\r?\n/)[0], 240),
-    source: /^(?:tests|src)\/[\w./-]+$/.test(source) ? `${source}${Number.isInteger(line) ? `:${line}` : ''}` : null,
+    source: location,
     artifact,
     durationMs: Number.isFinite(test.durationMs) ? Math.round(test.durationMs) : null,
   };
@@ -81,7 +77,8 @@ function readReports(roots) {
       const report = entry.name === 'vitest.json' ? vitestReport(data) : data;
       if (!report.groups?.some(group => group.tests?.length)) throw new Error(`Empty report: ${path}`);
       const timestamp = Date.parse(run.timestamp ?? report.timestamp);
-      reports.push({ report, artifact: run.artifact ?? basename(dir), sha: run.commitSha ?? report.commitSha ?? null,
+      reports.push({ report, artifact: run.artifact ?? basename(dir), sha: run.headSha ?? run.commitSha ?? report.commitSha ?? null,
+        checkoutSha: run.checkoutSha ?? report.commitSha ?? null,
         timestamp: Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : null });
     }
   }
@@ -109,9 +106,20 @@ function current(artifact, roots) {
     for (const [key, count] of Object.entries(report.summary ?? {})) if (Number.isFinite(count)) all[key] = (all[key] ?? 0) + count;
     return all;
   }, {});
-  const result = { artifact, commitSha: process.env.TEST_HEAD_SHA ?? process.env.GITHUB_SHA ?? null,
-    timestamp: new Date().toISOString(), reports: reports.length, summary: totals,
-    distinctFailures: new Set(failures.map(item => item.signature)).size, failures };
+  const fixtures = {};
+  for (const { report } of reports) for (const group of report.groups) {
+    if (!group.className) continue;
+    const duration = Number.isFinite(group.durationMs) ? group.durationMs : group.tests.reduce((sum, test) => sum + (test.durationMs ?? 0), 0);
+    fixtures[group.className] = (fixtures[group.className] ?? 0) + Math.round(duration);
+  }
+  const attachments = roots.filter(root => artifact.startsWith('playwright-results-')).flatMap(root =>
+    readdirSync(root, { recursive: true }).filter(file => /(?:^|\/)(?:failure\.png|trace\.zip)$/.test(file)));
+  const result = { artifact, headSha: process.env.TEST_HEAD_SHA ?? null, checkoutSha: process.env.GITHUB_SHA ?? reports[0].checkoutSha,
+    runId: process.env.GITHUB_RUN_ID, attempt: Number(process.env.GITHUB_RUN_ATTEMPT) || null,
+    timestamp: new Date().toISOString(), reports: reports.length, summary: totals, fixtures, attachments,
+    setup: process.env.CI_RESTORE_SECONDS ? { restore: Number(process.env.CI_RESTORE_SECONDS), build: Number(process.env.CI_BUILD_SECONDS),
+      cacheHit: process.env.CI_NUGET_HIT === 'true' } : null,
+    distinctFailures: new Set(failures.map(item => item.causalSignature)).size, failures };
   writeFileSync(join(roots[0], 'test-evidence.json'), `${JSON.stringify(result, null, 2)}\n`);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, markdown(artifact, failures, totals));
 }
@@ -120,17 +128,17 @@ function history(roots) {
   const reports = readReports(roots).sort((a, b) => (a.timestamp ?? '').localeCompare(b.timestamp ?? ''));
   const tests = new Map();
   const diffCache = new Map();
-  for (const { report, artifact, sha, timestamp } of reports) {
+  for (const { report, artifact, sha, checkoutSha, timestamp } of reports) {
     for (const test of reportTests(report)) {
       const identity = test.id ?? `${test.className}.${test.methodName ?? test.displayName}`;
       const row = tests.get(identity) ?? { identity, name: safe(test.displayName ?? test.methodName ?? identity, 120), executions: [], durations: [], failures: [] };
       const status = String(test.status ?? 'unknown').toLowerCase();
-      const execution = { artifact, shard: report.assemblyName ?? 'Vitest', sha, timestamp, status,
+      const execution = { artifact, shard: report.assemblyName ?? 'Vitest', sha, checkoutSha, timestamp, status,
         durationMs: Number.isFinite(test.durationMs) ? Math.round(test.durationMs) : null };
       row.source = test.sourceRelativePath ?? row.source;
       row.executions.push(execution);
       if (execution.durationMs != null) row.durations.push(execution.durationMs);
-      if (failed(test)) row.failures.push({ ...diagnostic(test, artifact, execution.shard), timestamp, sha });
+      if (failed(test)) row.failures.push({ ...diagnostic(test, artifact, execution.shard), timestamp, sha, checkoutSha });
       tests.set(identity, row);
     }
   }
@@ -140,7 +148,7 @@ function history(roots) {
     const durations = row.durations.sort((a, b) => a - b);
     let sourceChanged = row.source && row.executions.length > 1 ? false : null;
     for (let i = 1; row.source && i < row.executions.length; i++) {
-      const before = row.executions[i - 1].sha, after = row.executions[i].sha;
+      const before = row.executions[i - 1].checkoutSha, after = row.executions[i].checkoutSha;
       if (![before, after].every(sha => /^[a-f0-9]{40}$/i.test(sha))) {
         sourceChanged = null;
         continue;
@@ -161,6 +169,9 @@ function history(roots) {
     return { identity: row.identity, name: row.name, executions: row.executions.length,
       failureRate: row.failures.length / row.executions.length,
       distinctSignatures: [...new Set(row.failures.map(f => f.signature))],
+      distinctCauses: [...new Set(row.failures.map(f => f.causalSignature))],
+      sameCheckoutRecovery: row.failures.some(f => f.checkoutSha && f.timestamp && row.executions.some(e =>
+        e.checkoutSha === f.checkoutSha && e.timestamp > f.timestamp && e.status === 'passed')),
       durationMs: durations.length ? { min: durations[0], median: (durations[Math.floor((durations.length - 1) / 2)] + durations[Math.floor(durations.length / 2)]) / 2, max: durations.at(-1) } : null,
       firstFailure: row.failures[0].timestamp, lastFailure: row.failures.at(-1).timestamp,
       sameShaRecovery: recovered, sourceChanged, failures: row.failures };
