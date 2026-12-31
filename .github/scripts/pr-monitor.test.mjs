@@ -9,17 +9,17 @@ import { efficiency, observe } from './pr-monitor.mjs';
 
 const script = fileURLToPath(new URL('./pr-monitor.mjs', import.meta.url));
 
-function recorded({ sha = 'a', attempt = 1, body = 'private review', second = sha } = {}) {
+function recorded({ sha = 'a', attempt = 1, body = 'private review', second = sha, headRepo = 'owner/repo', runRepo = headRepo, membership = [{ number: 1 }] } = {}) {
   return args => {
     assert.deepEqual(args.slice(0, 3), ['api', '--paginate', '--slurp']);
     const path = args[3];
     if (path === 'graphql') return JSON.stringify([sha, second].map((headRefOid, id) => ({ data: { repository: { pullRequest: {
-      number: 1, state: 'OPEN', headRefOid, headRefName: 'branch', reviewThreads: { nodes: [{ id, comments: { nodes: [
+      number: 1, state: 'OPEN', headRefOid, headRefName: 'branch', headRepository: { nameWithOwner: headRepo }, reviewThreads: { nodes: [{ id, comments: { nodes: [
         { databaseId: id + 20, author: { login: 'coderabbitai' }, body: id ? body : 'unchanged', path: 'src/thing.cs' },
       ] } }] },
     } } } })));
     if (path.includes('/workflows/')) return JSON.stringify([{ workflow_runs: [{ id: 8, head_sha: sha, head_branch: 'branch',
-      pull_requests: [{ number: 1 }], run_attempt: attempt, status: 'completed', conclusion: 'failure',
+      pull_requests: membership, head_repository: { full_name: runRepo }, run_attempt: attempt, status: 'completed', conclusion: 'failure',
       created_at: '2026-01-01T00:00:00Z', run_started_at: '2026-01-01T00:00:01Z', updated_at: '2026-01-01T00:00:03Z' }] }]);
     if (path.includes('/check-runs')) return JSON.stringify([{ check_runs: [{ name: 'CodeRabbit', head_sha: sha, status: 'completed', output: { title: 'Finished', summary: 'private' } }] }]);
     assert.match(path, /attempts\/\d+\/jobs/);
@@ -46,6 +46,15 @@ test('paginated data emits only new failures and changed roots, never raw commen
   assert.throws(() => observe(first.state, recorded({ second: 'different' })), /changed during pagination/);
 });
 
+test('empty PR membership requires the matching fork and cannot override an explicit PR number', () => {
+  const check = options => observe({ repo: 'owner/repo', pr: 1 }, recorded({ headRepo: 'fork/repo', membership: [], ...options }));
+  const fork = check({});
+  assert.equal(fork.stop, 'settled');
+  assert.deepEqual(fork.events.filter(event => event.type === 'job_failed').map(event => event.data.id), [11]);
+  assert.equal(check({ runRepo: 'other/repo' }).state.run, null);
+  assert.equal(check({ headRepo: 'owner/repo' }).state.run, null);
+  assert.equal(check({ membership: [{ number: 2 }] }).state.run, null);
+});
 test('efficiency uses first and last failed jobs, leaving absent and inverted measures unknown', t => {
   const root = mkdtempSync(join(tmpdir(), 'monitor-efficiency-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));

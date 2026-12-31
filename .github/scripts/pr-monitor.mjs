@@ -64,8 +64,11 @@ export function observe(previous, read = gh) {
       digest: createHash('sha256').update(root.body).digest('hex') }];
   });
   const api = (path, key) => pages(`repos/${repo}/${path}per_page=100`).flatMap(page => page[key]);
+  const headRepo = binding.headRepository?.nameWithOwner;
   const candidate = api(`actions/workflows/dev-test.yml/runs?head_sha=${sha}&event=pull_request&`, 'workflow_runs')
-    .find(r => r.head_sha === sha && r.head_branch === binding.headRefName && r.pull_requests.some(p => p.number === pr));
+    .find(r => r.head_sha === sha && r.head_branch === binding.headRefName && (r.pull_requests.length
+      ? r.pull_requests.some(p => p.number === pr)
+      : headRepo && headRepo.toLowerCase() !== repo.toLowerCase() && r.head_repository?.full_name === headRepo));
   const run = candidate ? { id: candidate.id, attempt: candidate.run_attempt, status: candidate.status, conclusion: candidate.conclusion,
     elapsedSeconds: candidate.status === 'completed' ? (Date.parse(candidate.updated_at) - Date.parse(candidate.run_attempt > 1 ? candidate.run_started_at : candidate.created_at)) / 1000 : null } : null;
   const sameHead = previous.binding?.headRefOid === sha;
