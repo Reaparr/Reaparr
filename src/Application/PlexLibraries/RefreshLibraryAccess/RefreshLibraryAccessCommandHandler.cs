@@ -188,7 +188,7 @@ public class RefreshLibraryAccessHandler
                     .ToResult<List<PlexLibrary>>();
             }
 
-            if (libraries.HasStatusCode(HttpCodes.Status408RequestTimeout))
+            if (libraries.Has408RequestTimeout() || libraries.Has504GatewayTimeoutError())
             {
                 _log.Here()
                     .Warning(
