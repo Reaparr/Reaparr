@@ -254,9 +254,11 @@ _app.Servers[1].Owned = !owned;
             finally { retry.TrySetResult(); }
             await Expect(table).ToContainTextAsync("Partial album");
             await page.GetByTestId("dialog-close-button").ClickAsync();
+            IRequest staleRequest;
             try
             {
-                await chip.ClickAsync();
+                staleRequest = await page.RunAndWaitForRequestAsync(() => chip.ClickAsync(),
+                    request => request.Method == "GET" && new Uri(request.Url).AbsolutePath == "/api/PlexMedia/comparison-details/100");
                 await held.Task.WaitAsync(TimeSpan.FromSeconds(10));
                 await Expect(page.GetByTestId("media-comparison-details-dialog-download-button")).ToBeDisabledAsync();
                 await page.GetByTestId("dialog-close-button").ClickAsync();
@@ -264,6 +266,7 @@ _app.Servers[1].Owned = !owned;
                 await Expect(table).ToContainTextAsync("Fresh album response");
             }
             finally { release.TrySetResult(); }
+            await BrowserApp.WaitForRequestSettlementAsync(page, staleRequest);
             await Expect(table).Not.ToContainTextAsync("Stale album response");
             await Expect(table).ToContainTextAsync("Fresh album response");
         });
