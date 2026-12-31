@@ -246,12 +246,13 @@ public sealed class TelemetryTests
             await captures.WaitForAsync(() => captures.Events("$pageview").Any());
             var session = captures.Events("$pageview").Single().SessionId;
             session.ShouldNotBeNullOrWhiteSpace();
-            int FullSnapshots() => captures.Replay.Count(e => e.Type == 2);
-            await captures.WaitForAsync(() => FullSnapshots() > 0);
-            var beforeReload = FullSnapshots();
+            bool RecordedLoadedPage(int start) => captures.Replay.Skip(start).SkipWhile(e => e.Type != 2)
+                .SelectMany(e => e.Nodes).Any(node => node.Attributes?.TestId == "page-load-completed");
+            await captures.WaitForAsync(() => RecordedLoadedPage(0));
+            var beforeReload = captures.Replay.Count();
             await page.ReloadAsync(new() { WaitUntil = WaitUntilState.Commit });
             await captures.WaitForAsync(() => captures.Events("$pageview").Count() >= 2 && captures.Events("$pageleave").Any()
-                && FullSnapshots() > beforeReload);
+                && RecordedLoadedPage(beforeReload));
             await Expect(page.GetByTestId("account-selector-btn")).ToBeVisibleAsync();
             var pageviews = captures.Events("$pageview").ToArray();
             pageviews.Length.ShouldBe(2);
