@@ -35,8 +35,10 @@ const { t } = useI18n();
 const row = useTemplateRef<HTMLElement>('row');
 const toggle = useTemplateRef<HTMLButtonElement>('toggle');
 const expanded = ref(false);
-const limit = ref(props.options.length);
-const toggleLabel = computed(() => get(expanded) ? t('components.media-details-summary.show-less')
+const measuredLimit = ref<number>();
+const limit = computed(() => get(measuredLimit) ?? props.options.length);
+const toggleLabel = computed(() => get(expanded)
+	? t('components.media-details-summary.show-less')
 	: t('components.media-details-summary.more-values', { count: props.options.length - get(limit) }));
 
 function fitRow() {
@@ -52,7 +54,7 @@ function fitRow() {
 		if (used > available) break;
 		if (used + gap + button.offsetWidth <= available) fits++;
 	}
-	set(limit, used <= available ? props.options.length : fits);
+	set(measuredLimit, used <= available ? undefined : fits);
 }
 if (props.filter !== 'roleId') {
 	useResizeObserver(() => props.collapsible ? get(row) : null, fitRow);
@@ -67,6 +69,7 @@ const path = computed(() => {
 		case PlexMediaType.TvShow: return `/tvshows/${plexLibraryId}`;
 		case PlexMediaType.OtherVideos: return `/other-videos/${plexLibraryId}`;
 		case PlexMediaType.MusicArtist: return `/music/${plexLibraryId}`;
+		default: return undefined;
 	}
 });
 </script>

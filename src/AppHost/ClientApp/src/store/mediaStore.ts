@@ -132,7 +132,7 @@ export const useMediaStore = defineStore(StoreNames.MediaStore, () => {
 						{ rootType: item.type, rootId: item.id, mediaIds }, { handleErrorsLocally: true },
 					).pipe(
 						takeUntil(cancel$),
-						map(response => {
+						map((response) => {
 							const files = new Map<number, PlexMediaFileInfoDTO[]>();
 							if (response.isSuccess) {
 								for (const entry of response.value ?? []) files.set(entry.mediaId, entry.files);
@@ -146,7 +146,7 @@ export const useMediaStore = defineStore(StoreNames.MediaStore, () => {
 					);
 					requests.push(batch);
 					for (const id of mediaIds) {
-						fileInfoRequests.set(`${playable}:${id}`, batch.pipe(map(files => {
+						fileInfoRequests.set(`${playable}:${id}`, batch.pipe(map((files) => {
 							const parts = files.get(id);
 							if (!parts) throw new Error('Media file information unavailable');
 							return parts;
@@ -157,7 +157,7 @@ export const useMediaStore = defineStore(StoreNames.MediaStore, () => {
 
 			if (!requests.length) return;
 			const background = from(requests).pipe(
-				concatMap(request => request.pipe(catchError(() => EMPTY))),
+				concatMap((request) => request.pipe(catchError(() => EMPTY))),
 			).subscribe();
 			const stop = () => {
 				if (stopFilePreload !== stop) return;

@@ -3,34 +3,40 @@
 		class="media-detail-summary"
 		:data-cy="`media-detail-summary-${mediaItem.id}`">
 		<div class="media-detail-header">
-			<div v-if="$slots.poster" class="media-detail-poster"><slot name="poster" /></div>
+			<div v-if="$slots.poster" class="media-detail-poster">
+				<slot name="poster" />
+			</div>
 			<MediaDetailsInfoTable
 				:title="mediaItem.title"
 				:summary="mediaItem.summary"
 				:summary-label="summaryLabel ?? t('components.details-overview.summary')">
 				<template #metadata>
-					<tr class="q-tr--no-hover"><td colspan="2" class="media-detail-summary-cell">
-						<div class="media-detail-facts">
-							<nav
-								class="media-detail-summary__links"
-								:aria-busy="loading"
-								:aria-label="t('components.media-details-summary.links')">
-								<a v-for="link in links" :key="link.url" :href="link.url" target="_blank"
-									rel="noopener noreferrer" class="media-detail-summary__link">
-									<q-icon :name="link.icon" :style="{ color: link.color }" size="22px" aria-hidden="true" />
-									<span class="ellipsis" :title="link.label">{{ link.label }}</span>
-									<span v-if="link.score !== undefined" class="media-detail-summary__score">{{ link.score == null ? '' : ` · ${link.score.toFixed(1)}` }}</span>
-								</a>
-							</nav>
-							<div class="media-detail-summary__fields">
-								<div v-for="field in summary.primary" :key="field.label" class="media-detail-summary__field">
-									<strong>{{ field.label }}</strong>
-									<div class="ellipsis" :title="field.value">{{ field.value }}</div>
+					<tr class="q-tr--no-hover">
+						<td colspan="2" class="media-detail-summary-cell">
+							<div class="media-detail-facts">
+								<nav
+									class="media-detail-summary__links"
+									:aria-busy="loading"
+									:aria-label="t('components.media-details-summary.links')">
+									<a v-for="link in links" :key="link.url" :href="link.url" target="_blank"
+										rel="noopener noreferrer" class="media-detail-summary__link">
+										<q-icon :name="link.icon" :style="{ color: link.color }" size="22px" aria-hidden="true" />
+										<span class="ellipsis" :title="link.label">{{ link.label }}</span>
+										<span v-if="link.score !== undefined" class="media-detail-summary__score">{{ link.score == null ? '' : ` · ${link.score.toFixed(1)}` }}</span>
+									</a>
+								</nav>
+								<div class="media-detail-summary__fields">
+									<div v-for="field in summary.primary" :key="field.label" class="media-detail-summary__field">
+										<strong>{{ field.label }}</strong>
+										<div class="ellipsis" :title="field.value">
+											{{ field.value }}
+										</div>
+									</div>
+									<slot />
 								</div>
-								<slot />
 							</div>
-						</div>
-					</td></tr>
+						</td>
+					</tr>
 				</template>
 				<template #after-summary>
 					<q-btn v-if="hasMore" flat no-caps class="media-detail-toggle" :aria-expanded="expanded"
@@ -41,36 +47,38 @@
 			</MediaDetailsInfoTable>
 		</div>
 		<div v-if="opened" v-show="expanded" class="media-detail-panel background-sm rounded-borders">
-		<dl v-if="summary.extra.length" class="media-detail-summary__fields media-detail-credits">
-			<div
-				v-for="field in summary.extra"
-				:key="field.label"
-				class="media-detail-summary__field"
-				:class="{ 'media-detail-summary__field--wide': field.wide }">
-				<dt>{{ field.label }}</dt>
-				<dd class="ellipsis" :title="field.value">{{ field.value }}</dd>
+			<dl v-if="summary.extra.length" class="media-detail-summary__fields media-detail-credits">
+				<div
+					v-for="field in summary.extra"
+					:key="field.label"
+					class="media-detail-summary__field"
+					:class="{ 'media-detail-summary__field--wide': field.wide }">
+					<dt>{{ field.label }}</dt>
+					<dd class="ellipsis" :title="field.value">
+						{{ field.value }}
+					</dd>
+				</div>
+			</dl>
+			<div v-if="cast.length" class="media-detail-summary__cast">
+				<strong>{{ t('components.media-details-summary.cast') }} · {{ cast.length }}</strong>
+				<ul ref="castGrid" :style="{ '--cast-columns': columns }">
+					<li v-for="name in visibleCast" :key="name">
+						<MediaDetailFilterLinks :media-item="mediaItem" filter="roleId" :label="t('components.media-details-summary.cast')"
+							:options="[{ id: roleIds.get(name), label: name }]">
+							<span class="media-detail-person">
+								<span class="media-detail-portrait" aria-hidden="true" :data-initials="initials(name)">
+									<span v-if="enrichment?.castPortraits?.[name]" class="media-detail-portrait__photo"
+										:style="{ backgroundImage: `url(&quot;${enrichment.castPortraits[name]}&quot;)` }" />
+								</span>
+								<span class="ellipsis" :title="name">{{ name }}</span>
+							</span>
+						</MediaDetailFilterLinks>
+					</li>
+				</ul>
+				<q-btn v-if="cast.length > previewCount" flat no-caps :aria-expanded="allCast"
+					:label="allCast ? t('components.media-details-summary.show-less') : t('components.media-details-summary.all-cast', { count: cast.length })"
+					:icon-right="allCast ? 'mdi-chevron-up' : 'mdi-chevron-down'" @click="allCast = !allCast" />
 			</div>
-		</dl>
-		<div v-if="cast.length" class="media-detail-summary__cast">
-			<strong>{{ t('components.media-details-summary.cast') }} · {{ cast.length }}</strong>
-			<ul ref="castGrid" :style="{ '--cast-columns': columns }">
-				<li v-for="name in visibleCast" :key="name">
-					<MediaDetailFilterLinks :media-item="mediaItem" filter="roleId" :label="t('components.media-details-summary.cast')"
-						:options="[{ id: roleIds.get(name), label: name }]">
-						<span class="media-detail-person">
-					<span class="media-detail-portrait" aria-hidden="true" :data-initials="initials(name)">
-						<span v-if="enrichment?.castPortraits?.[name]" class="media-detail-portrait__photo"
-							:style="{ backgroundImage: `url(&quot;${enrichment.castPortraits[name]}&quot;)` }" />
-					</span>
-					<span class="ellipsis" :title="name">{{ name }}</span>
-						</span>
-					</MediaDetailFilterLinks>
-				</li>
-			</ul>
-			<q-btn v-if="cast.length > previewCount" flat no-caps :aria-expanded="allCast"
-				:label="allCast ? t('components.media-details-summary.show-less') : t('components.media-details-summary.all-cast', { count: cast.length })"
-				:icon-right="allCast ? 'mdi-chevron-up' : 'mdi-chevron-down'" @click="allCast = !allCast" />
-		</div>
 		</div>
 	</section>
 </template>
@@ -128,11 +136,11 @@ function initials(name: string) {
 }
 
 const providerIcons: Record<string, Pick<SummaryLink, 'icon' | 'color'>> = {
-	'Radarr': { icon: 'img:/img/logo/radarr.svg' },
-	'Sonarr': { icon: 'img:/img/logo/sonarr.svg' },
+	Radarr: { icon: 'img:/img/logo/radarr.svg' },
+	Sonarr: { icon: 'img:/img/logo/sonarr.svg' },
 	'Last.fm': { icon: fabLastfm, color: '#e31b23' },
-	'Discogs': { icon: 'mdi-album', color: '#dfab45' },
-	'Trakt': { icon: 'img:/img/logo/trakt.svg' },
+	Discogs: { icon: 'mdi-album', color: '#dfab45' },
+	Trakt: { icon: 'img:/img/logo/trakt.svg' },
 	'Rotten Tomatoes': { icon: 'img:/img/logo/rottentomatoes.svg' },
 };
 
@@ -154,7 +162,7 @@ const links = computed(() => {
 		result.push({ label: 'Letterboxd', url: `https://letterboxd.com/tmdb/${item.tmdbId}/`, icon: 'img:/img/logo/letterboxd.svg' });
 	if (imdb && (movie || item.type === PlexMediaType.TvShow)) {
 		const type = movie ? 'movie' : 'show';
-		if (!extraLinks.some(link => link.label === 'Trakt'))
+		if (!extraLinks.some((link) => link.label === 'Trakt'))
 			result.push({ label: 'Trakt', url: `https://trakt.tv/${type}s/${imdb}`, icon: 'img:/img/logo/trakt.svg' });
 		result.push({ label: 'MDBList', url: `https://mdblist.com/${type}/${imdb}`, icon: 'mdi-format-list-checks', color: '#38b8a2' });
 		if (movie)
@@ -178,34 +186,34 @@ const summary = computed(() => {
 	const item = props.mediaItem;
 	const rich = get(enrichment);
 	const values: SummaryField[] = [];
-	const add = (key: string, value: string | number | string[] | null | undefined) => {
+	const add = (label: string, value: string | number | string[] | null | undefined) => {
 		const text = Array.isArray(value) ? value.filter(Boolean).join(', ') : value;
 		if (text !== null && text !== undefined && text !== '')
-			values.push({ label: t(`components.media-details-summary.${key}`), value: String(text), wide: Array.isArray(value) && value.length > 1 });
+			values.push({ label, value: String(text), wide: Array.isArray(value) && value.length > 1 });
 	};
-	add('original-title', rich?.originalTitle);
-	add('studio', item.studio);
-	add('rating', item.contentRating);
+	add(t('components.media-details-summary.original-title'), rich?.originalTitle);
+	add(t('components.media-details-summary.studio'), item.studio);
+	add(t('components.media-details-summary.rating'), item.contentRating);
 	const date = item.originallyAvailableAt?.slice(0, 10);
 	if (date && !date.startsWith('0001-') && Number.isFinite(Date.parse(date)))
-		add('release-date', new Date(date).toLocaleDateString(get(locale), { timeZone: 'UTC', dateStyle: 'medium' }));
-	else if (item.year > 0) add('year', item.year);
+		add(t('components.media-details-summary.release-date'), new Date(date).toLocaleDateString(get(locale), { timeZone: 'UTC', dateStyle: 'medium' }));
+	else if (item.year > 0) add(t('components.media-details-summary.year'), item.year);
 	if (item.duration > 0 && (item.type === PlexMediaType.Movie || item.type === PlexMediaType.OtherVideos))
-		add('runtime', item.duration < 60 ? `${item.duration} s` : `${Math.round(item.duration / 60)} min`);
+		add(t('components.media-details-summary.runtime'), item.duration < 60 ? `${item.duration} s` : `${Math.round(item.duration / 60)} min`);
 	const primaryCount = values.length;
-	add('director', rich?.directors);
-	add('writers', rich?.writers);
-	add('edition', rich?.editionTitle);
+	add(t('components.media-details-summary.director'), rich?.directors);
+	add(t('components.media-details-summary.writers'), rich?.writers);
+	add(t('components.media-details-summary.edition'), rich?.editionTitle);
 	if (item.type === PlexMediaType.TvShow) {
-		add('network', rich?.network);
-		add('status', rich?.status);
-		add('end-year', rich?.endYear);
-		add('episode-runtime', rich?.episodeRuntimeMinutes ? `${rich.episodeRuntimeMinutes} min` : null);
+		add(t('components.media-details-summary.network'), rich?.network);
+		add(t('components.media-details-summary.status'), rich?.status);
+		add(t('components.media-details-summary.end-year'), rich?.endYear);
+		add(t('components.media-details-summary.episode-runtime'), rich?.episodeRuntimeMinutes ? `${rich.episodeRuntimeMinutes} min` : null);
 	}
 	if (item.type === PlexMediaType.TvShow)
-		add('creators', rich?.creators);
+		add(t('components.media-details-summary.creators'), rich?.creators);
 	if (item.type === PlexMediaType.MusicArtist)
-		add('members', rich?.members);
+		add(t('components.media-details-summary.members'), rich?.members);
 	return { primary: values.slice(0, primaryCount), extra: values.slice(primaryCount) };
 });
 const hasMore = computed(() => get(cast).length > 0 || get(summary).extra.length > 0);

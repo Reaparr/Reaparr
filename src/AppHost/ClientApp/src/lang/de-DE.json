@@ -101,12 +101,6 @@
             "album-count": "Alben",
             "track-count": "Titel",
             "duration": "Dauer",
-            "size": "Größe",
-            "year": "Jahr",
-            "genres": "Genres",
-            "originally-available": "Erstveröffentlichung",
-            "added-at": "Hinzugefügt",
-            "updated-at": "Aktualisiert",
             "load-error": "Dieser Interpret konnte nicht geladen werden",
             "invalid-route": "Ungültige Musikbibliothek oder ungültiger Interpret."
         },
@@ -172,13 +166,7 @@
             "empty": "Keine Originaldateien verfügbar."
         },
         "other-video-details": {
-            "duration": "Dauer",
-            "size": "Gesamtgröße",
             "file-count": "Dateien",
-            "year": "Jahr",
-            "originally-available": "Ursprünglich verfügbar",
-            "added-at": "Hinzugefügt",
-            "updated-at": "Aktualisiert",
             "loading": "Video wird geladen…",
             "load-error": "Dieses Video konnte nicht geladen werden.",
             "invalid-route": "Ungültige Videobibliothek oder ungültiges Video."
@@ -260,7 +248,6 @@
             "links": "Medienlinks",
             "open-in-plex": "In Plex öffnen",
             "add-to": "Zu {name} hinzufügen",
-            "no-metadata": "Keine weiteren Details verfügbar",
             "genres": "Genres",
             "studio": "Studio",
             "rating": "Altersfreigabe",
@@ -292,14 +279,8 @@
             "show-less": "Weniger anzeigen"
         },
         "details-overview": {
-            "total-duration": "Gesamtdauer:",
-            "media-count": "{seasonCount} Staffel - {episodeCount} Folgen",
-            "media-count-label": "Medienanzahl:",
             "available-files": "Verfügbare Versionen:",
-            "available-size": "Gesamtgröße:",
             "summary": "Zusammenfassung:",
-            "one-movie-count": "1 Film",
-            "movie-file-count": "{movieFileCount} Filmdateien",
             "read-more": "Mehr lesen",
             "full-summary": "Vollständige Zusammenfassung"
         },

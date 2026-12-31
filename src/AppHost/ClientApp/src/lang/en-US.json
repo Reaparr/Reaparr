@@ -101,12 +101,6 @@
 			"album-count": "Albums",
 			"track-count": "Tracks",
 			"duration": "Duration",
-			"size": "Size",
-			"year": "Year",
-			"genres": "Genres",
-			"originally-available": "Originally available",
-			"added-at": "Added",
-			"updated-at": "Updated",
 			"load-error": "Unable to load this artist",
 			"invalid-route": "Invalid music library or artist."
 		},
@@ -176,13 +170,7 @@
 			"empty": "No original files available."
 		},
 		"other-video-details": {
-			"duration": "Duration",
-			"size": "Total size",
 			"file-count": "Files",
-			"year": "Year",
-			"originally-available": "Originally available",
-			"added-at": "Added",
-			"updated-at": "Updated",
 			"loading": "Loading video...",
 			"load-error": "Unable to load this video.",
 			"invalid-route": "Invalid video library or video."
@@ -264,7 +252,6 @@
 			"links": "Media links",
 			"open-in-plex": "Open in Plex",
 			"add-to": "Add to {name}",
-			"no-metadata": "No additional details available",
 			"genres": "Genres",
 			"studio": "Studio",
 			"rating": "Content rating",
@@ -296,14 +283,8 @@
 			"show-less": "Show less"
 		},
 		"details-overview": {
-			"total-duration": "Total duration:",
-			"media-count": "{seasonCount} Season - {episodeCount} Episodes",
-			"media-count-label": "Media count:",
 			"available-files": "Available versions:",
-			"available-size": "Total size:",
 			"summary": "Summary:",
-			"one-movie-count": "1 Movie",
-			"movie-file-count": "{movieFileCount} Movie files",
 			"read-more": "Read more",
 			"full-summary": "Full summary"
 		},
