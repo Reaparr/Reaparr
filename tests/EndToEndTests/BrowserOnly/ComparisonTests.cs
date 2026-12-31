@@ -54,7 +54,7 @@ public sealed class ComparisonTests
         {
             plexMediaId = 700, type = "TvShow", state = "PartialAndHigherQuality",
             rows = new[] { new { plexMediaId = 80, plexLibraryId = 2, plexServerId = 2, type = "Season", title = "Season 1", state = "PartialAndHigherQuality",
-                children = new object[] {
+                children = new[] {
                     ComparisonRow(81, 2, 2, "First missing", 3), ComparisonRow(82, 3, 3, "Upgrade", 4), ComparisonRow(83, 2, 2, "Last missing", 3),
                 } } },
         }));

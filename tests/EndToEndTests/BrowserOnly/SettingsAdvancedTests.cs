@@ -13,7 +13,7 @@ public sealed class SettingsAdvancedTests
     [Test]
     public async Task ShouldPersistScheduleAndSegmentPreferences()
     {
-        var app = new BrowserApp(1);
+        var app = new BrowserApp();
         app.Settings.DownloadManagerSettings.DownloadSegments = 4;
         var originalServers = app.Settings.ServerSettings;
         var saves = new List<SettingsModelDTO>();
@@ -63,7 +63,7 @@ public sealed class SettingsAdvancedTests
     [Test]
     public async Task ShouldRetainFailedScheduleDraftAcrossSegmentSaveAndPersistTimezoneChange()
     {
-        var app = new BrowserApp(1);
+        var app = new BrowserApp();
         var original = app.Settings.DownloadManagerSettings;
         original.DownloadSegments = 5;
         original.DownloadSchedule.Enabled = true;

@@ -21,7 +21,7 @@ public sealed class IntegrationJourneysTests
         var app = new BrowserApp(servers: 0);
         var createRequests = new List<Configuration>();
         var integrations = new List<IntegrationSummary>();
-        var detail = Detail(id, provider, url, category, apiKey);
+        var detail = Detail(provider, url, category);
         var testRequests = new List<string>();
         app.Get("/api/Integration", _ => BrowserApp.Result(integrations));
         app.Get($"/api/Integration/{provider}/{id}", _ => BrowserApp.Result(detail));
@@ -121,7 +121,7 @@ public sealed class IntegrationJourneysTests
     public async Task ShouldCreateAndSetupFromTheSaveAndSetupAction(string provider, string id, string url, string category, string apiKey)
     {
         var app = new BrowserApp(servers: 0);
-        var detail = Detail(id, provider, url, category, apiKey);
+        var detail = Detail(provider, url, category);
         var integrations = new List<IntegrationSummary>();
         var calls = new List<string>();
         app.Get($"/api/Integration/{provider}/TestConnection", _ => BrowserApp.Result(new { result = "Success", httpStatusCode = 200, testedAt = "2026-01-01T00:00:00Z" }));
@@ -177,12 +177,12 @@ public sealed class IntegrationJourneysTests
     }
 
     [Test]
-    [Arguments("Sonarr", SONARR_ID, "http://localhost:8989", "sonarr", "sonarr-key")]
-    [Arguments("Radarr", RADARR_ID, "http://localhost:7878", "radarr", "radarr-key")]
-    public async Task ShouldSetupExistingIntegrationAndDisplayProgress(string provider, string id, string url, string category, string apiKey)
+    [Arguments("Sonarr", SONARR_ID, "http://localhost:8989", "sonarr")]
+    [Arguments("Radarr", RADARR_ID, "http://localhost:7878", "radarr")]
+    public async Task ShouldSetupExistingIntegrationAndDisplayProgress(string provider, string id, string url, string category)
     {
         var app = new BrowserApp(servers: 0);
-        var detail = Detail(id, provider, url, category, apiKey);
+        var detail = Detail(provider, url, category);
         IntegrationSummary[] integrations = [Summary(id, provider, detail)];
         var setupRequests = new List<string>();
         var setupEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -194,7 +194,7 @@ public sealed class IntegrationJourneysTests
             setupRequests.Add(context.Request.Path);
             setupEntered.TrySetResult();
             await finishSetup.Task.WaitAsync(context.RequestAborted);
-            detail = detail with { ProvisioningState = IntegrationProvisioningState.Configured, LastConnectionTestStatus = TestConnectionStatus.Success };
+            detail = detail with { ProvisioningState = IntegrationProvisioningState.Configured };
             integrations[0] = Summary(id, provider, detail);
             return detail;
         });
@@ -285,8 +285,8 @@ public sealed class IntegrationJourneysTests
     public async Task ShouldKeepCurrentIntegrationWhenPreviousDetailRequestCompletesLate(string provider, string firstId, string secondId)
     {
         var app = new BrowserApp(servers: 0);
-        var first = Detail(firstId, provider, $"https://{provider.ToLowerInvariant()}-a.example.test", "category-a", "key-a");
-        var second = Detail(secondId, provider, $"https://{provider.ToLowerInvariant()}-b.example.test", "category-b", "key-b");
+        var first = Detail(provider, $"https://{provider.ToLowerInvariant()}-a.example.test", "category-a");
+        var second = Detail(provider, $"https://{provider.ToLowerInvariant()}-b.example.test", "category-b");
         first = first with { Name = provider + " A" };
         second = second with { Name = provider + " B" };
         IntegrationSummary[] integrations = [Summary(firstId, provider, first), Summary(secondId, provider, second)];
@@ -348,8 +348,8 @@ public sealed class IntegrationJourneysTests
     public async Task ShouldNotOpenSetupForSecondIntegrationFromLateSaveAndSetup(string provider, string firstId, string secondId)
     {
         var app = new BrowserApp(servers: 0);
-        var first = Detail(firstId, provider, $"https://{provider.ToLowerInvariant()}-a.example.test", "category-a", "key-a");
-        var second = Detail(secondId, provider, $"https://{provider.ToLowerInvariant()}-b.example.test", "category-b", "key-b");
+        var first = Detail(provider, $"https://{provider.ToLowerInvariant()}-a.example.test", "category-a");
+        var second = Detail(provider, $"https://{provider.ToLowerInvariant()}-b.example.test", "category-b");
         first = first with { Name = provider + " A" };
         second = second with { Name = provider + " B" };
         IntegrationSummary[] integrations = [Summary(firstId, provider, first), Summary(secondId, provider, second)];
@@ -426,8 +426,8 @@ public sealed class IntegrationJourneysTests
     public async Task ShouldKeepSecondEditOwnedWhileEarlierSaveAndRefreshComplete(string provider, string firstId, string secondId)
     {
         var app = new BrowserApp(servers: 0);
-        var first = Detail(firstId, provider, $"https://{provider.ToLowerInvariant()}-a.example.test", "category-a", "key-a");
-        var second = Detail(secondId, provider, $"https://{provider.ToLowerInvariant()}-b.example.test", "category-b", "key-b");
+        var first = Detail(provider, $"https://{provider.ToLowerInvariant()}-a.example.test", "category-a");
+        var second = Detail(provider, $"https://{provider.ToLowerInvariant()}-b.example.test", "category-b");
         first = first with { Name = provider + " A" };
         second = second with { Name = provider + " B" };
         IntegrationSummary[] integrations = [Summary(firstId, provider, first), Summary(secondId, provider, second)];
@@ -514,7 +514,7 @@ public sealed class IntegrationJourneysTests
     public async Task ShouldRejectInvalidUrlThenTestAndSaveEditedIntegration(string provider, string id, string url, string category, string apiKey)
     {
         var app = new BrowserApp(servers: 0);
-        var detail = Detail(id, provider, url, category, apiKey);
+        var detail = Detail(provider, url, category);
         IntegrationSummary[] integrations = [Summary(id, provider, detail)];
         var testRequests = new List<string>();
         var updateRequests = new List<Configuration>();
@@ -529,7 +529,7 @@ public sealed class IntegrationJourneysTests
         {
             var request = await ReadConfiguration(context);
             updateRequests.Add(request);
-            detail = detail.Apply(request) with { ProvisioningState = IntegrationProvisioningState.ChangesPending, LastConnectionTestStatus = TestConnectionStatus.Unknown };
+            detail = detail.Apply(request) with { ProvisioningState = IntegrationProvisioningState.ChangesPending };
             integrations[0] = Summary(id, provider, detail);
             return detail;
         });
@@ -563,12 +563,12 @@ public sealed class IntegrationJourneysTests
     }
 
     [Test]
-    [Arguments("Sonarr", SONARR_ID, "http://localhost:8989", "sonarr", "sonarr-key")]
-    [Arguments("Radarr", RADARR_ID, "http://localhost:7878", "radarr", "radarr-key")]
-    public async Task ShouldRetryFailedConnectionAndDeleteOnlyAfterRetrySucceeds(string provider, string id, string url, string category, string apiKey)
+    [Arguments("Sonarr", SONARR_ID, "http://localhost:8989", "sonarr")]
+    [Arguments("Radarr", RADARR_ID, "http://localhost:7878", "radarr")]
+    public async Task ShouldRetryFailedConnectionAndDeleteOnlyAfterRetrySucceeds(string provider, string id, string url, string category)
     {
         var app = new BrowserApp(servers: 0);
-        var detail = Detail(id, provider, url, category, apiKey);
+        var detail = Detail(provider, url, category);
         IntegrationSummary[] integrations = [Summary(id, provider, detail)];
         var testCount = 0;
         var deleteCount = 0;
@@ -639,19 +639,18 @@ public sealed class IntegrationJourneysTests
         return request;
     }
 
-    private sealed record IntegrationDetail(Guid Id, string Name, string Url, string ApiKey, string Category, int DownloadFolderId)
+    private sealed record IntegrationDetail(string Name, string Url, string Category)
     {
         public IntegrationProvisioningState ProvisioningState { get; init; } = IntegrationProvisioningState.Unconfigured;
-        public TestConnectionStatus LastConnectionTestStatus { get; init; } = TestConnectionStatus.Unknown;
 
         public IntegrationDetail Apply(Configuration request) => this with
         {
-            Name = request.Name, Url = request.Url, ApiKey = request.ApiKey, Category = request.Category, DownloadFolderId = request.DownloadFolderId,
+            Name = request.Name, Url = request.Url, Category = request.Category,
         };
     }
 
-    private static IntegrationDetail Detail(string id, string provider, string url, string category, string apiKey) =>
-        new(Guid.Parse(id), provider, url, apiKey, category, 1);
+    private static IntegrationDetail Detail(string provider, string url, string category) =>
+        new(provider, url, category);
 
     private static IntegrationSummary Summary(string id, string provider, IntegrationDetail detail) => new()
     {

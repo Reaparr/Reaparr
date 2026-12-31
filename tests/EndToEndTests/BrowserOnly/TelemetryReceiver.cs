@@ -152,7 +152,7 @@ internal sealed class TelemetryReceiver
     {
         var ids = Replay.SelectMany(e => e.Nodes).Where(n => n.TagName == "input" && n.Attributes?.TestId == field).Select(n => n.Id).ToHashSet();
         var mask = new string('*', value.Length);
-        return Replay.Any(e => e.Type == 3 && e.Details is { Source: 5, Id: int id } data && ids.Contains(id) && data.Text == mask);
+        return Replay.Any(e => e.Type == 3 && e.Details is { Source: 5, Id: { } id } data && ids.Contains(id) && data.Text == mask);
     }
 
     private void Add(Capture capture)

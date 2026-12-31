@@ -282,7 +282,7 @@ _app.Servers[1].Owned = !owned;
             await _app.SendAsync("progress", "JobStatusUpdate", new
             {
                 id = "comparison-1", jobType = "LibraryComparisonJob", status = "Completed", jobStartTime = DateTime.UtcNow,
-                jsonString = System.Text.Json.JsonSerializer.Serialize(new { affectedLibraryIds = new[] { 1, 2 }, mediaType = "MusicArtist", completedAt = DateTime.UtcNow }),
+                jsonString = JsonSerializer.Serialize(new { affectedLibraryIds = new[] { 1, 2 }, mediaType = "MusicArtist", completedAt = DateTime.UtcNow }),
             });
             await Expect(page.GetByTestId("comparison-chip-Partial")).ToBeVisibleAsync();
             await Expect(chip).ToHaveCountAsync(0);

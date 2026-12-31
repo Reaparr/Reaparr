@@ -612,7 +612,9 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
                 var traceBytes = Convert.FromHexString(operationTrace.ToHexString());
                 foreach (var endpoint in new[] { TelemetryProtocol.TracesPath, TelemetryProtocol.LogsPath })
                 {
-                    var correlated = received.Where(item => item.Path == endpoint && item.Body.AsSpan().IndexOf(spanBytes) >= 0).ToArray();
+                    var correlated = received
+                        .Where(item => item.Path == endpoint && item.Body.AsSpan().IndexOf(spanBytes) >= 0)
+                        .ToArray();
                     if (endpoint == TelemetryProtocol.TracesPath)
                         correlated.ShouldHaveSingleItem();
                     else
@@ -839,7 +841,11 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
             context.Response.ContentType = "application/x-protobuf";
         });
         await receiver.StartAsync(CancellationToken);
-        var build = new MockAppBuildInfo { TelemetryHost = receiver.Urls.Single(), TelemetryProjectToken = PROJECT_TOKEN };
+        var build = new MockAppBuildInfo
+        {
+            TelemetryHost = receiver.Urls.Single(),
+            TelemetryProjectToken = PROJECT_TOKEN,
+        };
         var runtime = new MockAppRuntimeInfo { SEQ_Url = string.Empty };
         var paths = new Mock<IPathProvider>();
         paths.SetupGet(x => x.LogsDirectory).Returns(Directory.CreateTempSubdirectory().FullName);
@@ -848,7 +854,14 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
         var user = new Mock<IUserService>();
         user.Setup(x => x.GetTelemetryId()).ReturnsAsync(IDENTITY);
         using var source = new ActivitySource(TelemetryProtocol.ActivitySourceName);
-        using var telemetry = new Telemetry(new Mock<IPostHogClient>().Object, build, runtime, user.Object, source, new UserSettings());
+        using var telemetry = new Telemetry(
+            new Mock<IPostHogClient>().Object,
+            build,
+            runtime,
+            user.Object,
+            source,
+            new UserSettings()
+        );
 
         // Act
         await using (var logger = config.GetLogger())
@@ -869,7 +882,10 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
         exported.ShouldNotContain("Before attachment");
         exported.ShouldNotContain("Before identity");
         exported.ShouldNotContain("After opt-out");
-        buffer.GetAll().Select(x => x.Message).ShouldBe(["Before attachment", "Before identity", "Reporting enabled", "After opt-out"]);
+        buffer
+            .GetAll()
+            .Select(x => x.Message)
+            .ShouldBe(["Before attachment", "Before identity", "Reporting enabled", "After opt-out"]);
     }
 
     [Test]
