@@ -1057,6 +1057,7 @@
             "validate": "Valider",
             "validated": "Validaté",
             "inspect-server": "Inspecter le serveur",
+            "inspection-requested": "Inspection du serveur demandée.",
             "selection": "Sélection",
             "set-selection": "Définir la sélection",
             "download": "Télécharger",

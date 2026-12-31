@@ -106,12 +106,11 @@ function inspectServer(): void {
 	telemetry.serverInspectionRequested(props.plexServerId);
 	useSubscription(
 		plexServerApi.queueInspectPlexServerJobEndpoint(props.plexServerId).subscribe({
-			next: () => {
+			next: (result) => {
 				set(inspectLoading, false);
+				if (result.isSuccess) showSuccessNotification(t('general.commands.inspection-requested'), 2000);
 			},
-			error: () => {
-				set(inspectLoading, false);
-			},
+			error: () => set(inspectLoading, false),
 		}),
 	);
 }

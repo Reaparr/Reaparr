@@ -4,7 +4,8 @@ import { defineComponent, nextTick } from 'vue';
 import { mountSuspended } from '@nuxt/test-utils/runtime';
 import { createI18n } from 'vue-i18n';
 import type { VueWrapper } from '@vue/test-utils';
-import { Observable, of } from 'rxjs';
+import { Observable, of, throwError } from 'rxjs';
+import * as notifications from '@composables/notification';
 import { baseSetup } from '@services-test-base';
 import { generateFailedResultDTO, generatePlexServers, generateResultDTO } from '@mock';
 import { plexServerApi } from '@api';
@@ -34,7 +35,7 @@ const confirmationDialogStub = defineComponent({
 	</div>`,
 });
 
-describe('ServerCommandsTabContent delete flow', () => {
+describe('ServerCommandsTabContent', () => {
 	let pinia: Pinia;
 	let wrapper: VueWrapper | undefined;
 	let dialogUpdates: IDialogState[];
@@ -66,7 +67,7 @@ describe('ServerCommandsTabContent delete flow', () => {
 				plugins: [pinia, i18n],
 				stubs: {
 					HelpRow: passthrough,
-					BaseButton: passthrough,
+					BaseButton: { props: ['label'], template: '<button>{{ label }}</button>' },
 					DeleteButton: passthrough,
 					RefreshModeDialog: passthrough,
 					ConfirmationDialog: confirmationDialogStub,
@@ -80,6 +81,21 @@ describe('ServerCommandsTabContent delete flow', () => {
 		return dialogUpdates.filter((update) => !update.state).map((update) => update.name);
 	}
 
+	test('Should acknowledge inspection only when the request succeeds', async () => {
+		await render();
+		const notify = vi.spyOn(notifications, 'showSuccessNotification').mockImplementation(() => {});
+		vi.spyOn(plexServerApi, 'queueInspectPlexServerJobEndpoint')
+			.mockReturnValueOnce(of(generateFailedResultDTO()))
+			.mockReturnValueOnce(throwError(() => new Error('Offline')))
+			.mockReturnValueOnce(of(generateResultDTO({})));
+		const inspect = wrapper!.findAll('button').find((button) => button.text() === 'Inspect Server')!;
+		await inspect.trigger('click');
+		await inspect.trigger('click');
+		expect(notify).not.toHaveBeenCalled();
+		await inspect.trigger('click');
+		expect(notify).toHaveBeenCalledTimes(1);
+		expect(notify).toHaveBeenCalledWith('Server inspection requested.', 2000);
+	});
 	test('Should close both dialogs when the delete confirms success', async () => {
 		// Arrange
 		await render();
