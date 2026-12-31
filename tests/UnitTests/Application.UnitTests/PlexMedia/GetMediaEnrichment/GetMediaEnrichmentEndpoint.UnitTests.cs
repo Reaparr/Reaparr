@@ -35,7 +35,8 @@ public class GetMediaEnrichmentEndpointUnitTests
         var instance = await db.RadarrIntegrations.SingleAsync(CancellationToken);
         var section = movie.PlexLibrary.ShouldNotBeNull().Key;
         using var handler = new ManagedTitleHandler(json);
-        using var client = new HttpClient(handler) { BaseAddress = new Uri(url + "/") };
+        using var client = new HttpClient(handler);
+        client.BaseAddress = new Uri(url + "/");
         Mock.Mock<IRadarrHttpClientFactory>()
             .Setup(x => x.Create(url, instance.RadarrApiKey))
             .Returns(Result.Ok(client))
@@ -106,7 +107,8 @@ public class GetMediaEnrichmentEndpointUnitTests
             [{"tvdbId":{{tvdbId}},"titleSlug":"series-title","network":"Network","status":"ended","runtime":52,"ended":true,"lastAired":"2024-02-03T12:00:00Z"}]
             """
         );
-        using var client = new HttpClient(handler) { BaseAddress = new Uri(instance.BaseUrl + "/") };
+        using var client = new HttpClient(handler);
+        client.BaseAddress = new Uri(instance.BaseUrl + "/");
         Mock.Mock<ISonarrHttpClientFactory>()
             .Setup(x => x.Create(instance.BaseUrl, instance.SonarrApiKey))
             .Returns(Result.Ok(client))

@@ -8,7 +8,8 @@ public class GetRadarrMediaEnrichmentCommandUnitTests : BaseCommandUnitTest<GetR
         // Arrange
         const string baseUrl = "https://radarr.example.com/proxy";
         using var handler = new JsonResponseHandler("[{\"tmdbId\":9,\"titleSlug\":\"wrong\"},{\"tmdbId\":42,\"titleSlug\":\"the-movie\",\"status\":\"released\"}]");
-        using var client = new HttpClient(handler) { BaseAddress = new Uri(baseUrl + "/") };
+        using var client = new HttpClient(handler);
+        client.BaseAddress = new Uri(baseUrl + "/");
         var factory = Mock.Mock<IRadarrHttpClientFactory>();
         factory.Setup(x => x.Create(baseUrl, "key")).Returns(Result.Ok(client)).Verifiable(Times.Once());
         var command = new GetRadarrMediaEnrichmentCommand("Films", baseUrl, "key", 42);

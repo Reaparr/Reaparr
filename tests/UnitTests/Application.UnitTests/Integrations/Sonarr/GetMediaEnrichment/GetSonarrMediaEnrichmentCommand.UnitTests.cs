@@ -8,7 +8,8 @@ public class GetSonarrMediaEnrichmentCommandUnitTests : BaseCommandUnitTest<GetS
         // Arrange
         const string baseUrl = "https://sonarr.example.com/proxy";
         using var handler = new JsonResponseHandler("[{\"tvdbId\":9,\"titleSlug\":\"wrong\"},{\"tvdbId\":88,\"titleSlug\":\"series-title\",\"network\":\"Network\",\"status\":\"ended\",\"runtime\":52,\"ended\":true,\"lastAired\":\"2024-02-03T12:00:00Z\"}]");
-        using var client = new HttpClient(handler) { BaseAddress = new Uri(baseUrl + "/") };
+        using var client = new HttpClient(handler);
+        client.BaseAddress = new Uri(baseUrl + "/");
         var factory = Mock.Mock<ISonarrHttpClientFactory>();
         factory.Setup(x => x.Create(baseUrl, "key")).Returns(Result.Ok(client)).Verifiable(Times.Once());
         var command = new GetSonarrMediaEnrichmentCommand("Shows", baseUrl, "key", 88);
