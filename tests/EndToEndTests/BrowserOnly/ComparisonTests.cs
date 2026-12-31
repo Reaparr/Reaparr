@@ -58,23 +58,28 @@ public sealed class ComparisonTests
                     ComparisonRow(81, 2, 2, "First missing", 3), ComparisonRow(82, 3, 3, "Upgrade", 4), ComparisonRow(83, 2, 2, "Last missing", 3),
                 } } },
         }));
-        var previewCount = 0;
-        app.Post("/api/Download/preview", async context =>
+        static void AssertEpisodes(List<DownloadMediaDTO> commands, int[] expectedIds)
         {
-            var body = (await context.Request.ReadFromJsonAsync<DownloadPreviewRequest>()).ShouldNotBeNull();
-            foreach (var command in body.DownloadMedias)
+            commands.Count.ShouldBe(expectedIds.Length);
+            foreach (var id in expectedIds)
             {
-                var source = command.MediaIds[0] == 82 ? 3 : 2;
+                var command = commands.Single(item => item.MediaIds is [var episodeId] && episodeId == id);
+                var source = id == 82 ? 3 : 2;
                 command.PlexLibraryId.ShouldBe(source);
+                command.PlexServerId.ShouldBe(source);
                 command.Type.ShouldBe(PlexMediaType.Episode);
                 command.Qualities.ShouldBeEmpty();
                 command.KeepCompletedInDownloadFolder.ShouldBeFalse();
                 command.SelectionKind.ShouldBeNull();
-                command.PlexServerId.ShouldBe(source);
             }
-            var selected = body.DownloadMedias.SelectMany(command => command.MediaIds).Order().ToArray();
-            var expected = Interlocked.Increment(ref previewCount) switch { 1 => new[] { 81, 82, 83 }, 2 => new[] { 82, 83 }, _ => new[] { 82 } };
-            selected.ShouldBe(expected);
+        }
+
+        var previewCount = 0;
+        app.Post("/api/Download/preview", async context =>
+        {
+            var body = (await context.Request.ReadFromJsonAsync<DownloadPreviewRequest>()).ShouldNotBeNull();
+            int[] selected = Interlocked.Increment(ref previewCount) switch { 1 => [81, 82, 83], 2 => [82, 83], 3 => [82], _ => throw new InvalidOperationException("Unexpected episode preview") };
+            AssertEpisodes(body.DownloadMedias, selected);
             var previews = selected.Select(id => new { key = id.ToString(), title = id switch { 81 => "First missing", 82 => "Upgrade", _ => "Last missing" }, type = "Episode", children = Array.Empty<object>(), size = 1024, qualities = Array.Empty<object>() }).ToArray();
             return new { previews, totalSize = previews.Length * 1024, expanded = new { } };
         });
@@ -88,9 +93,7 @@ public sealed class ComparisonTests
         app.Post("/api/Download/create", async context =>
         {
             var body = (await context.Request.ReadFromJsonAsync<CreateDownloadTasksRequest>()).ShouldNotBeNull();
-            body.DownloadMedias.SelectMany(command => command.MediaIds).ShouldBe([82]);
-            body.DownloadMedias[0].PlexLibraryId.ShouldBe(3);
-            body.DownloadMedias[0].PlexServerId.ShouldBe(3);
+            AssertEpisodes(body.DownloadMedias, [82]);
             body.CustomDestinationFolderPath.ShouldBeEmpty();
             body.DestinationFolderPathId.ShouldBeNull();
             Interlocked.Increment(ref created).ShouldBe(1);
@@ -120,6 +123,7 @@ public sealed class ComparisonTests
             await page.GetByTestId("media-comparison-details-dialog-download-button").ClickAsync();
             await Expect(page.GetByTestId("download-confirmation-dialog")).ToContainTextAsync("Upgrade");
             await Expect(page.GetByTestId("download-confirmation-dialog")).Not.ToContainTextAsync("missing");
+            previewCount.ShouldBe(3);
             created.ShouldBe(0);
             var snapshot = await page.RunAndWaitForResponseAsync(() => page.GetByTestId("download-confirmation-submit").Locator("button").First.ClickAsync(), app.Url("/api/Download"));
             (await snapshot.JsonAsync()).ShouldNotBeNull().GetProperty("value").GetProperty("downloads")[0].GetProperty("id").GetInt32().ShouldBe(3);
