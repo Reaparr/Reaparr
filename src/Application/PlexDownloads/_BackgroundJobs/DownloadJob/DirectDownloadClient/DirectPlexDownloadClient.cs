@@ -289,17 +289,18 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                         }
                     }
 
-                    var writer = (Gate: new Lock(), Pending: (DownloadProgressChangedEventArgs?)null, Completed: false);
+                    var progressGate = new Lock();
+                    var writer = (Pending: (DownloadProgressChangedEventArgs?)null, Completed: false);
                     void OnProgress(object? sender, DownloadProgressChangedEventArgs args)
                     {
-                        lock (writer.Gate)
+                        lock (progressGate)
                             if (!writer.Completed)
                                 writer.Pending = args;
                     }
 
                     void FlushProgress()
                     {
-                        lock (writer.Gate)
+                        lock (progressGate)
                         {
                             if (writer.Pending is not { } args)
                                 return;
@@ -346,7 +347,7 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                     );
                     void CloseProgress(bool discardPending)
                     {
-                        lock (writer.Gate)
+                        lock (progressGate)
                         {
                             writer.Completed = true;
                             if (discardPending)
