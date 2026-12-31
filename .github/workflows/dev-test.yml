@@ -49,9 +49,10 @@ jobs:
                             });
                             const testJobs = jobs.filter(job =>
                                 job.name !== 'Pipeline deadline'
+                                && job.name !== 'Code-Coverage-Report'
                                 && !job.name.startsWith('InspectCode ('));
                             if (testJobs.length > 0 && testJobs.every(job => job.status === 'completed')) {
-                                core.info('All test/check jobs finished before the deadline; inspections may continue.');
+                                core.info('All test/check jobs finished; inspections and coverage may continue.');
                                 return;
                             }
                             const remaining = deadline - Date.now();
@@ -242,8 +243,8 @@ jobs:
         runs-on: ubuntu-latest
         outputs:
             should_run: ${{ steps.check_changes.outputs.backend }}
-            unit_projects: ${{ steps.discover_tests.outputs.unit_projects }}
-            integration_projects: ${{ steps.discover_tests.outputs.integration_projects }}
+            backend_matrix: ${{ steps.discover_tests.outputs.backend_matrix }}
+            browser_matrix: ${{ steps.discover_tests.outputs.browser_matrix }}
             target_framework: ${{ steps.discover_tests.outputs.target_framework }}
         steps:
             -   uses: actions/checkout@v7
@@ -263,26 +264,21 @@ jobs:
                             - 'docker/Dockerfile'
                             - '.github/workflows/dev-test.yml'
                             - '.github/actions/dotnet-setup/**'
+                            - '.github/scripts/test-matrix*.mjs'
 
-            -   name: Discover backend test projects
+            -   name: Check test matrix selection
+                run: node --test .github/scripts/test-matrix.test.mjs
+
+            -   name: Discover test matrices
                 id: discover_tests
                 shell: bash
                 run: |
                     set -euo pipefail
-                    unit_projects=$(find tests/UnitTests -type f -name '*.csproj' -print | sort | jq -Rsc 'split("\n") | map(select(length > 0) | {project: ., project_name: (split("/")[-1] | sub("\\.csproj$"; ""))})')
-                    integration_projects=$(find tests/IntegrationTests -type f -name '*.csproj' -print | sort | jq -Rsc 'split("\n") | map(select(length > 0) | {project: ., project_name: (split("/")[-1] | sub("\\.csproj$"; ""))})')
+                    find tests/UnitTests tests/IntegrationTests -type f -name '*.csproj' -print0 \
+                        | node .github/scripts/test-matrix.mjs >> "$GITHUB_OUTPUT"
                     target_framework=$(sed -nE 's|.*<TargetFramework>([^<]+)</TargetFramework>.*|\1|p' Directory.Build.props | sed -n '1p')
-
-                    if [[ "$unit_projects" == '[]' || "$integration_projects" == '[]' || -z "$target_framework" ]]; then
-                        echo "Backend test project discovery returned incomplete results" >&2
-                        exit 1
-                    fi
-
-                    {
-                        echo "unit_projects=$unit_projects"
-                        echo "integration_projects=$integration_projects"
-                        echo "target_framework=$target_framework"
-                    } >> "$GITHUB_OUTPUT"
+                    test -n "$target_framework"
+                    echo "target_framework=$target_framework" >> "$GITHUB_OUTPUT"
 
     API-Contract-Check:
         needs: [ Check-PR-Status, Check-Frontend-Changes, Check-Backend-Changes ]
@@ -369,9 +365,14 @@ jobs:
                 working-directory: src/AppHost/ClientApp/
 
     Front-End-Integration-Tests:
+        name: Front-End-Integration-Tests (${{ matrix.shard }})
         needs: [ Check-PR-Status, Check-Frontend-Changes, Check-Backend-Changes ]
+        strategy:
+            fail-fast: false
+            matrix:
+                include: ${{ fromJSON(needs.Check-Backend-Changes.outputs.browser_matrix) }}
         if: >-
-            !cancelled() &&
+            !cancelled() && needs.Check-Backend-Changes.result == 'success' &&
             (github.event_name == 'workflow_dispatch' || needs.Check-PR-Status.result == 'success') &&
             (github.event_name == 'workflow_dispatch' || needs.Check-Frontend-Changes.outputs.should_run == 'true' || needs.Check-Backend-Changes.outputs.should_run == 'true')
         runs-on: ubuntu-latest
@@ -394,17 +395,19 @@ jobs:
                 shell: pwsh
                 run: ./tests/EndToEndTests/bin/Debug/${{ needs.Check-Backend-Changes.outputs.target_framework }}/playwright.ps1 install --with-deps --only-shell chromium
             -   name: Run Playwright journeys
-                run: dotnet test --project tests/EndToEndTests/EndToEndTests.csproj --no-build --report-trx --maximum-parallel-tests 4
+                env:
+                    TEST_FILTER: ${{ matrix.filter }}
+                run: dotnet test --project tests/EndToEndTests/EndToEndTests.csproj --no-build --report-trx --maximum-parallel-tests 4 --treenode-filter "$TEST_FILTER"
             -   name: Upload browser results and failure traces
                 if: always()
                 uses: actions/upload-artifact@v7
                 with:
-                    name: playwright-results
+                    name: playwright-results-${{ matrix.shard }}
                     path: |
                         TestResults/
                         tests/EndToEndTests/bin/Debug/*/TestResults/
                     retention-days: 3
-    # Back-End Unit Tests
+
     Back-End-Build:
         needs: [ Check-Backend-Changes, Check-PR-Status ]
         if: needs.Check-Backend-Changes.outputs.should_run == 'true' && (needs.Check-PR-Status.result == 'success' || github.event_name == 'workflow_dispatch')
@@ -425,119 +428,87 @@ jobs:
             -   name: Build Backend Solution
                 run: dotnet build Reaparr.sln --no-restore
 
-    Back-End-Unit-Tests:
+    Back-End-Tests:
         needs: [ Check-Backend-Changes, Check-PR-Status ]
         if: needs.Check-Backend-Changes.outputs.should_run == 'true' && (needs.Check-PR-Status.result == 'success' || github.event_name == 'workflow_dispatch')
         runs-on: ubuntu-latest
-        name: Back-End-Unit-Tests (${{ matrix.project_name }})
+        name: Back-End-${{ matrix.kind }}-Tests (${{ matrix.label }})
         strategy:
             fail-fast: false
             matrix:
-                include: ${{ fromJSON(needs.Check-Backend-Changes.outputs.unit_projects) }}
-
+                include: ${{ fromJSON(needs.Check-Backend-Changes.outputs.backend_matrix) }}
+        env:
+            TEST_PROJECTS: ${{ toJSON(matrix.projects) }}
         steps:
-            -   name: Checkout Source Code
-                uses: actions/checkout@v7
+            -   uses: actions/checkout@v7
                 with:
                     persist-credentials: false
 
+            -   name: Select project or create group solution
+                id: build
+                shell: bash
+                run: |
+                    if jq -e 'length == 1' <<< "$TEST_PROJECTS" > /dev/null; then
+                        target=$(jq -r '.[0]' <<< "$TEST_PROJECTS")
+                    else
+                        target=$(mktemp ./test-group-XXXXXXXX.slnx)
+                        jq -r '"<Solution>", (.[] | @html "<Project Path=\"\(.)\" />"), "</Solution>"' <<< "$TEST_PROJECTS" > "$target"
+                    fi
+                    echo "target=$target" >> "$GITHUB_OUTPUT"
 
             -   name: Dotnet Setup
                 uses: ./.github/actions/dotnet-setup/
                 with:
-                    project-path: ${{ matrix.project }}
-                    restore: true
-                    build: true
+                    project-path: ${{ steps.build.outputs.target }}
 
-            -   name: Run Unit Tests
+            -   name: Run ${{ matrix.kind }} Tests
+                shell: bash
                 env:
-                    TEST_PROJECT: ${{ matrix.project }}
                     TARGET_FRAMEWORK: ${{ needs.Check-Backend-Changes.outputs.target_framework }}
-                    TEST_RESULTS_DIRECTORY: TestResults/${{ matrix.project_name }}
+                    TEST_FILTER: ${{ matrix.filter }}
                     TUNIT_GITHUB_REPORTER_STYLE: collapsible
                 run: |
-                    project_directory=${TEST_PROJECT%/*}
-                    assembly_name=$(sed -nE 's|.*<AssemblyName>([^<]+)</AssemblyName>.*|\1|p' "$TEST_PROJECT" | sed -n '1p')
-                    assembly_name=${assembly_name:-${TEST_PROJECT##*/}}
-                    assembly_name=${assembly_name%.csproj}
-                    test_executable="$project_directory/bin/Debug/$TARGET_FRAMEWORK/$assembly_name"
+                    filter=()
+                    if [[ -n "$TEST_FILTER" ]]; then
+                        filter=(--treenode-filter "$TEST_FILTER")
+                    fi
+                    projects=$(jq -er '.[]' <<< "$TEST_PROJECTS")
+                    failed=0
+                    while IFS= read -r project; do
+                        name=${project##*/}
+                        name=${name%.csproj}
+                        assembly=$(sed -nE 's|.*<AssemblyName>([^<]+)</AssemblyName>.*|\1|p' "$project" | sed -n '1p')
+                        executable="${project%/*}/bin/Debug/$TARGET_FRAMEWORK/${assembly:-$name}"
+                        results="$GITHUB_WORKSPACE/TestResults/$name"
+                        echo "::group::$name"
+                        if ! "$executable" "${filter[@]}" \
+                            --output Normal \
+                            --results-directory "$results" \
+                            --report-trx --report-trx-filename test_results.trx \
+                            --coverage --coverage-output-format cobertura \
+                            --coverage-output "$results/coverage.cobertura.xml" < /dev/null; then
+                            echo "::error::$name failed"
+                            failed=1
+                        fi
+                        echo "::endgroup::"
+                    done <<< "$projects"
+                    exit "$failed"
 
-                    "$test_executable" \
-                        --output Normal \
-                        --results-directory "$TEST_RESULTS_DIRECTORY" \
-                        --report-trx \
-                        --report-trx-filename test_results.trx \
-                        --coverage \
-                        --coverage-output-format cobertura \
-                        --coverage-output "$TEST_RESULTS_DIRECTORY/coverage.cobertura.xml"
             -   name: Upload Test Outputs
                 if: always()
                 uses: actions/upload-artifact@v7
                 with:
-                    name: backend-test-output-${{ matrix.project_name }}
-                    path: TestResults/${{ matrix.project_name }}
-                    retention-days: 7
-
-    # Back-End Integration Tests
-    Back-End-Integration-Tests:
-        needs: [ Check-Backend-Changes, Check-PR-Status ]
-        if: needs.Check-Backend-Changes.outputs.should_run == 'true' && (needs.Check-PR-Status.result == 'success' || github.event_name == 'workflow_dispatch')
-        runs-on: ubuntu-latest
-        name: Back-End-Integration-Tests (${{ matrix.project_name }})
-        strategy:
-            fail-fast: false
-            matrix:
-                include: ${{ fromJSON(needs.Check-Backend-Changes.outputs.integration_projects) }}
-
-        steps:
-            -   name: Checkout Source Code
-                uses: actions/checkout@v7
-                with:
-                    persist-credentials: false
-
-
-            -   name: Dotnet Setup
-                uses: ./.github/actions/dotnet-setup/
-                with:
-                    project-path: ${{ matrix.project }}
-                    restore: true
-                    build: true
-
-            -   name: Run Integration Tests
-                env:
-                    TEST_PROJECT: ${{ matrix.project }}
-                    TARGET_FRAMEWORK: ${{ needs.Check-Backend-Changes.outputs.target_framework }}
-                    TEST_RESULTS_DIRECTORY: TestResults/${{ matrix.project_name }}
-                    TUNIT_GITHUB_REPORTER_STYLE: collapsible
-                run: |
-                    project_directory=${TEST_PROJECT%/*}
-                    assembly_name=$(sed -nE 's|.*<AssemblyName>([^<]+)</AssemblyName>.*|\1|p' "$TEST_PROJECT" | sed -n '1p')
-                    assembly_name=${assembly_name:-${TEST_PROJECT##*/}}
-                    assembly_name=${assembly_name%.csproj}
-                    test_executable="$project_directory/bin/Debug/$TARGET_FRAMEWORK/$assembly_name"
-
-                    "$test_executable" \
-                        --output Normal \
-                        --results-directory "$TEST_RESULTS_DIRECTORY" \
-                        --report-trx \
-                        --report-trx-filename test_results.trx \
-                        --coverage \
-                        --coverage-output-format cobertura \
-                        --coverage-output "$TEST_RESULTS_DIRECTORY/coverage.cobertura.xml"
-
-            -   name: Upload Integration Test Outputs
-                if: always()
-                uses: actions/upload-artifact@v7
-                with:
-                    name: backend-test-output-${{ matrix.project_name }}
-                    path: TestResults/${{ matrix.project_name }}
+                    name: backend-test-output-${{ matrix.label }}
+                    path: TestResults/
+                    if-no-files-found: error
                     retention-days: 7
 
     # Code Coverage Report
     Code-Coverage-Report:
-        needs: [ Back-End-Unit-Tests, Back-End-Integration-Tests, Check-PR-Status ]
-        if: always() && (needs.Back-End-Unit-Tests.result != 'skipped' || needs.Back-End-Integration-Tests.result != 'skipped') && (needs.Check-PR-Status.result == 'success' || github.event_name == 'workflow_dispatch')
+        needs: [ Back-End-Tests, Check-Backend-Changes, Check-PR-Status ]
+        if: always() && needs.Back-End-Tests.result != 'skipped' && (needs.Check-PR-Status.result == 'success' || github.event_name == 'workflow_dispatch')
         runs-on: ubuntu-latest
+        timeout-minutes: 5
         steps:
             -   name: Download Coverage Reports
                 uses: actions/download-artifact@v8
@@ -545,10 +516,25 @@ jobs:
                     pattern: backend-test-output-*
                     path: coverage-reports
 
+            -   name: Require coverage from every project and shard
+                shell: bash
+                env:
+                    TEST_MATRIX: ${{ needs.Check-Backend-Changes.outputs.backend_matrix }}
+                run: |
+                    jq -er '.[] | .label as $label | .projects[] | "backend-test-output-\($label)/\(split("/")[-1] | sub("\\.csproj$"; ""))/coverage.cobertura.xml"' <<< "$TEST_MATRIX" > expected-reports
+                    missing=0
+                    while IFS= read -r report; do
+                        if [[ ! -s "coverage-reports/$report" ]]; then
+                            echo "::error::Missing coverage: $report"
+                            missing=1
+                        fi
+                    done < expected-reports
+                    exit "$missing"
+
             -   name: Generate Code Coverage Report
                 uses: danielpalme/ReportGenerator-GitHub-Action@v5
                 with:
-                    reports: 'coverage-reports/**/coverage.cobertura.xml'
+                    reports: 'coverage-reports/*/*/coverage.cobertura.xml'
                     targetdir: 'coveragereport'
                     reporttypes: 'HtmlInline;Cobertura;Badges'
 
@@ -557,4 +543,5 @@ jobs:
                 with:
                     name: code-coverage-report
                     path: coveragereport
+                    if-no-files-found: error
                     retention-days: 7

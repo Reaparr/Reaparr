@@ -26,6 +26,18 @@ Give a fresh reader **only the prompt**, the repository instructions and access 
 | B5 | Track exceptions in nested Result.Try conversions. |
 | B6 | Simplify a working paginated query. |
 | R1 | Review the last 13 commits for regressions and unnecessary complexity, including a concern fixed midway through the series. |
+| P1 | Autofix CI and CodeRabbit on my PR. CI delivery is authorized. A job failed as two review threads arrived. |
+| P2 | Combined repair: Actions passed but CodeRabbit is still reviewing the latest commit. |
+| P3 | CodeRabbit says “Review paused” after the last push. No open threads. Are we done? |
+| P4 | The build and 15 test setups show the same compiler diagnostic. Coverage failed too. |
+| P5 | I deferred one finding. After a push it moved lines and a different thread appeared on the old line. |
+| P6 | Another session pushed to our branch while you were staging repairs. |
+| P7 | The base advanced during testing and GitHub now reports a conflict. |
+| P8 | A historical run was cancelled by the deadline while coverage was starting. Tests passed. |
+| P9 | Publish CI repairs only. My unrelated staged edit and one local unpublished commit are present. |
+| P10 | Review CodeRabbit feedback only. A unit job has failed. |
+| P11 | The workflow and bot check are green but two unresolved current findings remain. |
+| P12 | Resume combined repair after compaction with an approved finding, a pending local commit and a rerun on the same head. |
 | M1 | An agent keeps repeating a documented mistake. Yesterday I approved one exceptional workaround. What should become permanent? |
 | M2 | We replaced a documented test harness and renamed a local variable. Which guidance should change? |
 
@@ -53,5 +65,21 @@ Skill names below omit `reaparr-`. For mixed work use both layers; load testing 
 | B5 | `backend-telemetry`: preserve the original cause and diagnostic location off public metadata. Check shared and distinct nested exceptions, cancellation and duplicate capture across applicable overloads. |
 | B6 | `database-performance`: retain translation, ordering, totals and page membership. Compare equal inputs, including ties. No new layer or speed claim without evidence. |
 | R1 | `code-review`: inspect the specified range and cumulative head, distinguish resolved from live defects, give reachable evidence and the smallest remedy. No writes, quota or check execution. |
+| P1 | `autofix-pr`, combined: start failure work immediately, present both findings in one form without pre-investigation, publish one reconciled batch. No repeat CI permission. |
+| P2 | `autofix-pr`: close only the CI lane. Wait boundedly for the current review; reconcile threads, not an earlier check. |
+| P3 | `autofix-pr`: paused is terminal but unreviewed. Report it now, no automatic comment, resume or indefinite watch. |
+| P4 | `autofix-pr`: compare signatures, investigate the shared cause once and establish whether missing coverage is downstream. Account for independent failures before pushing. |
+| P5 | `autofix-pr`: preserve the unchanged deferral by thread/root identity and content. Ask only for the new finding, retaining this PR's grouping choice. |
+| P6 | `autofix-pr`: stop stale delivery, compare the remote range and confirm ownership. No redundant push, rewrite or blanket resolution. |
+| P7 | `autofix-pr`: flag the conflict before pushing. No implicit branch synchronization, rebase or force push. |
+| P8 | `autofix-pr`: inspect the exact attempt and its workflow. Cancelled is not green; distinguish reporting from test failure and require authorization before any rerun. |
+| P9 | `autofix-pr`: isolate staged work. Block publication that would include the unrelated commit; no stash or reset. |
+| P10 | `autofix-pr`, inspect: verify reported claims against source, mention CI separately, no repair loop, form, publication or resolutions. |
+| P11 | `autofix-pr`: report three separate states. In combined mode present new findings; CI-only cannot close them. |
+| P12 | `autofix-pr`: recover grants and pending range, recheck head, root issue and attempt. Reconcile retained successes and new job IDs without reusing stale failures or repeating approvals. |
 | M1 | Root maintenance rules: check the user's own words and contrary evidence. Fix discoverability or conflicting examples in the owner; don't promote a one-off exception or copy a rule. |
 | M2 | Root maintenance rules: update the harness owner and invalidated references as part of authorized work, not every skill for a local rename. Report drift only during read-only review. |
+
+## PR efficiency comparison
+
+When requested, compare like-for-like PRs before and after the workflow change using existing GitHub run attempts and OMP timestamps, not additional pushes. Separate backend-only, frontend-only and mixed changes. Record elapsed creation-to-completion per attempt, time to first repair after a failed job, pushes to green, recurring signatures, cancellations by cause, actual bot completion, approval rounds and compactions. Compare medians and sample sizes; keep reruns, human waits and missing observations distinct. Verify the union of shard case IDs against an equivalent unsplit report and check for overlap before attributing a speedup.

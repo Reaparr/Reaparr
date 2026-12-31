@@ -34,6 +34,7 @@ reviews:
         - ".github/workflows/**/*.yaml"
         - ".github/actions/**/*.yml"
         - ".github/actions/**/*.yaml"
+        - ".github/scripts/test-matrix*.mjs"
         - "docker/**"
 
         # Cypress suite replaced by Playwright in PR #806
@@ -53,31 +54,6 @@ reviews:
         # Project / IDE metadata
         - "!**/*.DotSettings"
         - "!**/*.DotSettings.*"
-
-        # Temporary PR-size reduction rules; remove after this PR is reviewed
-        - "!src/AppHost/ClientApp/src/components/General/Background.vue"
-        - "!src/AppHost/ClientApp/tests/nuxt/components/folder-paths-overview.test.ts"
-        - "!src/AppHost/ClientApp/tests/nuxt/plugins/posthog.test.ts"
-        - "!src/AppHost/ClientApp/tests/nuxt/plugins/setup-axios.test.ts"
-        - "!tests/IntegrationTests/IntegrationTests/Application/Update/CheckForUpdates/CheckForUpdateEndpoint.IntegrationTests.cs"
-        - "!tests/UnitTests/Application.UnitTests/Update/CheckForUpdates/CheckForUpdateEndpoint.UnitTests.cs"
-        - "!tests/UnitTests/Application.UnitTests/Update/CheckForUpdates/CheckForUpdatesCommand.UnitTests.cs"
-        - "!tests/UnitTests/Application.UnitTests/PlexLibraries/PhotoBrowse/GetAssetImage/GetPhotoAssetImageEndpoint.UnitTests.cs"
-        - "!src/AppHost/ClientApp/tests/nuxt/stores/global-store/reset-session.test.ts"
-        - "!tests/UnitTests/Application.UnitTests/FolderPaths/CreateFolderPathEndpoint.UnitTests.cs"
-        - "!tests/UnitTests/Application.UnitTests/FolderPaths/Create/CreateFolderPathEndpointRequest.UnitTests.cs"
-        - "!tests/UnitTests/Application.UnitTests/FolderPaths/Update/UpdateFolderPathEndpoint.UnitTests.cs"
-        - "!tests/UnitTests/Application.UnitTests/FolderPaths/Update/UpdateFolderPathEndpointRequest.UnitTests.cs"
-        - "!tests/UnitTests/Application.UnitTests/Integrations/Apprise/CheckAppriseConnectionEndpoint.UnitTests.cs"
-        - "!tests/UnitTests/Application.UnitTests/Integrations/Apprise/TestAppriseIntegrationEndpoint.UnitTests.cs"
-        - "!tests/UnitTests/Application.UnitTests/Integrations/Webhooks/CheckWebhookConnectionEndpoint.UnitTests.cs"
-        - "!tests/UnitTests/Application.UnitTests/MigratedBackgroundJobs/LibrarySync/Commands/RefreshLibraryMedia/ByType/RefreshPlexTvShowLibraryCommand.Empty.UnitTests.cs"
-        - "!tests/UnitTests/Application.UnitTests/MigratedBackgroundJobs/LibrarySync/Commands/RefreshLibraryMedia/ByType/RefreshPlexTvShowLibraryParentIdentity.UnitTests.cs"
-        - "!tests/UnitTests/Application.UnitTests/PlexDownloads/Execute/DirectDownloadClient/DirectPlexDownloadClient.StopAsync.UnitTests.cs"
-        # - "!**/*.UnitTests.cs"
-        # - "!**/*Module.cs"
-        # - "!**/*DTOMapper.cs"
-        # - "!**/*DTO.cs"
 
         # Dependency lockfiles
         - "!**/bun.lock"
@@ -164,6 +140,8 @@ reviews:
 
     auto_review:
         enabled: true
+        auto_incremental_review: true
+        auto_pause_after_reviewed_commits: 0
         drafts: false
         base_branches:
             - ".*"

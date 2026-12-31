@@ -5,7 +5,7 @@ description: Use for everyday Reaparr reviews of pending changes, a PR diff, sel
 
 # Reaparr Code Review
 
-Use `reaparr-backend` or `reaparr-frontend` first for each affected layer, then their domain and test skills. This is not the repository-wide improvement backlog (`reaparr-codebase-improvements`), CodeRabbit thread processing (`reaparr-coderabbit-autofix`) or CI repair (`reaparr-autofix-pr`). A review does not authorize edits, staging, commits, publication or responding on GitHub.
+Use `reaparr-backend` or `reaparr-frontend` first for each affected layer, then their domain and test skills. Route a repository-wide improvement backlog to `reaparr-codebase-improvements` and CodeRabbit threads or CI repair to `reaparr-autofix-pr`. A review does not authorize edits, staging, commits, publication or responding on GitHub.
 
 ## Establish the comparison
 
