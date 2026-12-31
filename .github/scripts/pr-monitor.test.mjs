@@ -1,0 +1,83 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { efficiency, observe } from './pr-monitor.mjs';
+
+const script = fileURLToPath(new URL('./pr-monitor.mjs', import.meta.url));
+
+function recorded({ sha = 'a', attempt = 1, body = 'private review', second = sha } = {}) {
+  return args => {
+    assert.deepEqual(args.slice(0, 3), ['api', '--paginate', '--slurp']);
+    const path = args[3];
+    if (path === 'graphql') return JSON.stringify([sha, second].map((headRefOid, id) => ({ data: { repository: { pullRequest: {
+      number: 1, state: 'OPEN', headRefOid, headRefName: 'branch', reviewThreads: { nodes: [{ id, comments: { nodes: [
+        { databaseId: id + 20, author: { login: 'coderabbitai' }, body: id ? body : 'unchanged', path: 'src/thing.cs' },
+      ] } }] },
+    } } } })));
+    if (path.includes('/workflows/')) return JSON.stringify([{ workflow_runs: [{ id: 8, head_sha: sha, head_branch: 'branch',
+      pull_requests: [{ number: 1 }], run_attempt: attempt, status: 'completed', conclusion: 'failure',
+      created_at: '2026-01-01T00:00:00Z', run_started_at: '2026-01-01T00:00:01Z', updated_at: '2026-01-01T00:00:03Z' }] }]);
+    if (path.includes('/check-runs')) return JSON.stringify([{ check_runs: [{ name: 'CodeRabbit', head_sha: sha, status: 'completed', output: { title: 'Finished', summary: 'private' } }] }]);
+    assert.match(path, /attempts\/\d+\/jobs/);
+    return JSON.stringify([{ jobs: attempt === 1 ? [{ id: 1, name: 'green', conclusion: 'success', status: 'completed' }] : [] },
+      { jobs: [{ id: 10 + attempt, name: 'red', status: 'completed', conclusion: 'failure' }] }]);
+  };
+}
+
+test('paginated data emits only new failures and changed roots, never raw comments', () => {
+  const first = observe({ repo: 'owner/repo', pr: 1 }, recorded());
+  assert.equal(first.stop, 'settled');
+  assert.equal(first.state.check.title, 'Finished');
+  assert.equal(first.state.threads.length, 2);
+  assert.doesNotMatch(JSON.stringify(first), /private/);
+  assert.equal(first.events.filter(e => e.type === 'job_failed').length, 1);
+  assert.deepEqual(observe(first.state, recorded()).events, []);
+  const next = observe(first.state, recorded({ body: 'changed' }));
+  assert.deepEqual(next.events.map(e => e.type), ['thread']);
+  const rerun = observe(next.state, recorded({ attempt: 2 }));
+  assert.deepEqual(rerun.state.jobs.map(j => j.id), [12, 1]);
+  const updated = observe(rerun.state, recorded({ attempt: 2, sha: 'b' }));
+  assert.equal(updated.stop, 'binding-changed');
+  assert.deepEqual(updated.state.jobs.map(j => j.id), [12]);
+  assert.throws(() => observe(first.state, recorded({ second: 'different' })), /changed during pagination/);
+});
+
+test('efficiency uses first and last failed jobs, leaving absent and inverted measures unknown', t => {
+  const root = mkdtempSync(join(tmpdir(), 'monitor-efficiency-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const path = join(root, 'session.jsonl');
+  assert.equal(efficiency(null, []).status, 'not-requested');
+  assert.equal(efficiency(path, []).status, 'unavailable');
+  writeFileSync(path, JSON.stringify({ calls: 5, repeatedReads: 2, compactions: 1, repeatedApprovals: 0, pushesToGreen: 1,
+    waitMs: 42, investigationMs: null, failureSignatures: ['x', 'x'], firstDiagnosisAt: '2026-01-01T00:00:03Z',
+    repairCompletedAt: '2025-01-01T00:00:00Z', pushedAt: '2026-01-01T00:00:10Z' }));
+  const jobs = [1, 6].map(s => ({ conclusion: 'failure', completed_at: `2026-01-01T00:00:0${s}Z` }));
+  assert.deepEqual(efficiency(path, jobs), { status: 'available', diagnosisMs: 2000, repairMs: null, pushMs: 4000, calls: 5,
+    repeatedReads: 2, compactions: 1, repeatedApprovals: 0, pushesToGreen: 1, waitMs: 42, investigationMs: null, distinctFailures: 1 });
+});
+
+test('monitor rejects checkout state before contacting GitHub', () => {
+  const result = spawnSync(process.execPath, [script, '--repo', 'owner/repo', '--pr', '1', '--state', join(process.cwd(), '.monitor-test-state'), '--once'], { encoding: 'utf8' });
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /outside the checkout/);
+});
+
+test('monitor rejects state bound to a different PR', () => {
+  const root = mkdtempSync(join(tmpdir(), 'pr-monitor-'));
+  const bin = join(root, 'bin');
+  const state = join(root, 'state.json');
+  mkdirSync(bin);
+  const gh = join(bin, 'gh');
+  writeFileSync(gh, '#!/bin/sh\nif [ "$1" = "auth" ]; then exit 0; fi\nprintf \'unexpected gh call\' >&2\nexit 1\n', { mode: 0o700 });
+  writeFileSync(state, JSON.stringify({ repo: 'owner/repo', pr: 2 }));
+  try {
+    const result = spawnSync(process.execPath, [script, '--repo', 'owner/repo', '--pr', '1', '--state', state, '--once'], { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /bound to another repository or PR/);
+    assert.doesNotMatch(result.stderr, /unexpected gh call/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

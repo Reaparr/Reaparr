@@ -35,6 +35,7 @@ reviews:
         - ".github/actions/**/*.yml"
         - ".github/actions/**/*.yaml"
         - ".github/scripts/test-*.mjs"
+        - ".github/scripts/pr-monitor*.mjs"
         - ".skillshare/evaluations/*.mjs"
         - "docker/**"
 
