@@ -253,7 +253,7 @@ internal sealed class LibraryPaging
             return;
 
         var previousSize = _pageSize;
-        _pageSize /= 2;
+        _pageSize = Math.Max(1, _pageSize / 4);
         _batchSize = _pageSize;
         request.RequestUri = new Url(request.RequestUri!).SetQueryParam("X-Plex-Container-Size", _pageSize).ToUri();
         _log.Here()
