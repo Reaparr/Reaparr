@@ -80,10 +80,16 @@ export function comparison(current, history) {
   return result;
 }
 
-export function recommend(history, family) {
+export function recommend(current, history, family) {
+  const receipt = current.inventory[family];
+  const suite = current.jobs.filter(job => families[family].test(job.name)
+    || (family === 'browser' && job.name === 'Front-End-Integration-Tests (full-stack)'));
+  if (!receipt?.total || suite.length !== receipt.shards.length || suite.some(job => job.conclusion !== 'success'
+    || !job.report?.fixtures || !Object.keys(job.report.fixtures).length || job.report.summary?.failed !== 0)) return null;
+  const counts = suite.map(job => family === 'vitest' ? Object.keys(job.report.fixtures).length : job.report.summary.total);
+  if (sum(counts) !== receipt.total || counts.sort().join() !== [...receipt.shards].sort().join()) return null;
+  const latest = suite.filter(job => families[family].test(job.name));
   const samples = history.map(run => run.jobs.filter(job => families[family].test(job.name)));
-  const latest = samples[0];
-  if (!latest?.length || latest.some(job => !job.report?.fixtures)) return null;
   const inventory = latest.flatMap(job => Object.keys(job.report.fixtures)).sort();
   if (!inventory.length || new Set(inventory).size !== inventory.length) return null;
   const matching = samples.filter(jobs => jobs.length === latest.length && jobs.every(job => job.conclusion === 'success' && job.report?.fixtures)
@@ -102,8 +108,8 @@ export function recommend(history, family) {
     target.fixtures.push(name);
   }
   const currentMs = latest.map(job => sum(Object.keys(job.report.fixtures).map(median)));
-  const sustained = matching.length >= 3 && matching.slice(0, 3).every(jobs => {
-    const loads = jobs.map(job => sum(Object.values(job.report.fixtures)));
+  const sustained = costs.length >= 3 && costs.slice(0, 3).every(row => {
+    const loads = latest.map(job => sum(Object.keys(job.report.fixtures).map(name => row[name])));
     return Math.max(...loads) > 1.2 * Math.min(...loads);
   });
   return { samples: matching.length, inventory: inventory.length, currentMs, proposed,
