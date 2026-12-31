@@ -36,6 +36,21 @@ public class Program
     [STAThread]
     public static async Task Main(string[] args)
     {
+        if (args is ["--export-internal-openapi", ..])
+        {
+            var path = args.Length switch
+            {
+                1 => Path.Combine("obj", "openapi", "internal.json"),
+                2 => args[1],
+                _ => throw new ArgumentException("Usage: --export-internal-openapi [output.json]", nameof(args)),
+            };
+            await using var exportApp = BuildApplication([], new LogBufferService());
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+            await using var output = File.Create(path);
+            await exportApp.ExportInternalOpenApiAsync(output, CancellationToken.None);
+            return;
+        }
+
         FluentResultConfiguration.Setup();
 
         _pathProvider = new PathProvider(_appBuildInfo, _appRuntimeInfo);
@@ -70,11 +85,7 @@ public class Program
         {
             AppExtensions.LogIdentity(_appBuildInfo, _appRuntimeInfo);
 
-            var builder = WebApplication.CreateBuilder(args);
-
-            builder.Host.ConfigureAutofacBuilder(logBuffer);
-            builder.Services.ConfigureServices(builder.Environment, _appRuntimeInfo, _appBuildInfo);
-            await using var app = builder.Build();
+            await using var app = BuildApplication(args, logBuffer);
 
             if (!_appRuntimeInfo.IsIntegrationTestMode)
             {
@@ -96,6 +107,14 @@ public class Program
             // Ensure to flush and stop internal timers/threads before application-exit (Avoid segmentation fault on Linux)
             LogFactory.CloseAndFlush();
         }
+    }
+
+    private static WebApplication BuildApplication(string[] args, ILogBufferService logBuffer)
+    {
+        var builder = WebApplication.CreateBuilder(args);
+        builder.Host.ConfigureAutofacBuilder(logBuffer);
+        builder.Services.ConfigureServices(builder.Environment, _appRuntimeInfo, _appBuildInfo);
+        return builder.Build();
     }
 
     internal static async Task<Result> RunApplicationAsync(

@@ -137,7 +137,7 @@ public static partial class Startup
             services.OpenApiDocument(o =>
             {
                 o.Title = "Reaparr Internal API  (NOT FOR EXTERNAL USE)";
-                o.DocumentName = "internal";
+                o.DocumentName = InternalOpenApiDocument;
                 o.Version = "v1";
 
                 // https://fast-endpoints.com/docs/swagger-support#swagger-operation-tags

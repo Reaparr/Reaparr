@@ -5,7 +5,7 @@ namespace Reaparr.Application;
 /// </summary>
 public class DownloadUpdateEndpoint : EndpointWithoutRequest<BaseResultDTO>
 {
-    private readonly UpdateManager _velopackManager;
+    private readonly Lazy<UpdateManager> _velopackManager;
     private readonly IAppBuildInfo _appBuildInfo;
     private readonly IProgressHubService _progressHub;
     private readonly ILogger _log;
@@ -14,7 +14,7 @@ public class DownloadUpdateEndpoint : EndpointWithoutRequest<BaseResultDTO>
     public DownloadUpdateEndpoint(
         ILogger log,
         IAppBuildInfo appBuildInfo,
-        UpdateManager velopackManager,
+        Lazy<UpdateManager> velopackManager,
         IProgressHubService progressHub,
         ITelemetry telemetry
     )
@@ -56,7 +56,8 @@ public class DownloadUpdateEndpoint : EndpointWithoutRequest<BaseResultDTO>
             _log.Here().Information("Checking for Velopack update before download");
 
             // Single network call: fetch latest update info, then download it.
-            var updateInfo = await _velopackManager.CheckForUpdatesAsync();
+            var manager = _velopackManager.Value;
+            var updateInfo = await manager.CheckForUpdatesAsync();
             if (updateInfo is null)
             {
                 _log.Here().Information("No Velopack update available to download");
@@ -66,7 +67,7 @@ public class DownloadUpdateEndpoint : EndpointWithoutRequest<BaseResultDTO>
             targetVersion = updateInfo.TargetFullRelease.Version.ToString();
             _log.Here().Information("Downloading Velopack update {Version}", targetVersion);
 
-            await _velopackManager.DownloadUpdatesAsync(
+            await manager.DownloadUpdatesAsync(
                 updateInfo,
                 progress =>
                 {
@@ -76,7 +77,7 @@ public class DownloadUpdateEndpoint : EndpointWithoutRequest<BaseResultDTO>
                 ct
             );
 
-            pendingRestart = _velopackManager.UpdatePendingRestart is not null;
+            pendingRestart = manager.UpdatePendingRestart is not null;
             _log.Here()
                 .Information(
                     "Downloaded Velopack update {Version}; PendingRestart: {HasPendingRestart}",
