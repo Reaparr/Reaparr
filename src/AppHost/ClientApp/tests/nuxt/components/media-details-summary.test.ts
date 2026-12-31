@@ -18,7 +18,7 @@ describe('MediaDetailsSummary', () => {
 		setActivePinia(pinia);
 	});
 	afterEach(() => vi.restoreAllMocks());
-	function render() {
+	function render(attachTo?: HTMLElement) {
 		const mediaItem = generatePlexMedia({ config: { seed: 765 }, partialData: {
 			id: 12, plexLibraryId: 204, type: PlexMediaType.Movie, imdbId: 'tt1234567', tmdbId: 42, rating: 9.8,
 			genres: [{ id: 1, name: 'Drama' }], cast: ['First', 'Second', 'Third', 'Fourth', 'Fifth'],
@@ -26,6 +26,7 @@ describe('MediaDetailsSummary', () => {
 			plexServerId: 2, plexApiRatingKey: 123, originallyAvailableAt: null, year: 2020,
 		} });
 		return mountSuspended(MediaDetailsSummary, {
+			attachTo,
 			props: { mediaItem },
 			global: { plugins: [pinia, createI18n({ legacy: false, locale: 'en-US', messages: { 'en-US': messages } })] },
 		});
@@ -50,7 +51,7 @@ describe('MediaDetailsSummary', () => {
 		vi.spyOn(useMediaStore(), 'getMediaEnrichment').mockReturnValue(of({ links: [], imdbRating: 8.5, originalTitle: 'Le Voyage', writers: ['Writer'] }));
 
 		// Act
-		const wrapper = await render();
+		const wrapper = await render(document.body);
 
 		// Assert
 		expect(wrapper.findAll('nav a').map((link) => link.attributes('href'))).toEqual([
@@ -62,7 +63,7 @@ describe('MediaDetailsSummary', () => {
 			'https://moviechat.org/tt1234567/',
 		]);
 		const facts = wrapper.get('.media-detail-facts');
-		expect(facts.findAll('strong').slice(0, 2).map(label => label.text())).toEqual(['Original title', 'Studio']);
+		expect(facts.findAll('strong').slice(0, 2).map((label) => label.text())).toEqual(['Original title', 'Studio']);
 		expect(facts.text()).toContain('Le Voyage');
 		expect(wrapper.find('a[href*="genreId"]').exists()).toBe(false);
 		expect(wrapper.text()).toContain('2020');
@@ -72,10 +73,11 @@ describe('MediaDetailsSummary', () => {
 		expect(wrapper.find('a[href*="countryId"]').exists()).toBe(false);
 		expect(wrapper.get('.media-detail-toggle').text()).toContain('Show cast');
 		await wrapper.get('.media-detail-toggle').trigger('click');
-		expect(wrapper.findAll('.media-detail-summary__cast li').map(entry => entry.text())).toEqual(['First', 'Second', 'Third', 'Fourth', 'Fifth']);
+		expect(wrapper.findAll('.media-detail-summary__cast li').map((entry) => entry.text())).toEqual(['First', 'Second', 'Third', 'Fourth', 'Fifth']);
 		expect(wrapper.text()).toContain('Writer');
 		expect(wrapper.get('.media-detail-panel').text()).not.toContain('Le Voyage');
 		expect(wrapper.get('.media-detail-toggle').text()).toContain('Hide cast');
+		expect(wrapper.get('.media-detail-summary__cast').isVisible()).toBe(true);
 		await wrapper.get('.media-detail-toggle').trigger('click');
 		expect(wrapper.get('.media-detail-toggle').attributes('aria-expanded')).toBe('false');
 		expect(wrapper.get('.media-detail-summary__cast').isVisible()).toBe(false);
@@ -103,7 +105,7 @@ describe('MediaDetailsSummary', () => {
 		await wrapper.get('.media-detail-toggle').trigger('click');
 		expect(wrapper.text()).toContain('Director name');
 		const credits = wrapper.findAll('.media-detail-summary__cast li');
-		expect(credits.map(entry => entry.text())).toEqual(['Actor', 'Second']);
+		expect(credits.map((entry) => entry.text())).toEqual(['Actor', 'Second']);
 		expect(credits[0]!.find('a').exists()).toBe(false);
 		expect(credits[1]!.get('a[href="/movies/204?roleId=83"]').text()).toBe('Second');
 		const photo = credits[0]!.get('.media-detail-portrait__photo').element as HTMLElement;
@@ -125,7 +127,7 @@ describe('MediaDetailsSummary', () => {
 		const wrapper = await render();
 		expect(wrapper.get('a[href="https://radarr.test/movie/feature"]').text()).toBe('Radarr (HD)');
 		expect(wrapper.get('a[href="https://radarr.test/4k/add/new?term=tmdb%3A42"]').text()).toBe('Add to Radarr (4K)');
-		expect(wrapper.findAll('a[href*="trakt.tv"]').map(link => link.attributes('href'))).toEqual(['https://trakt.tv/movies/321']);
+		expect(wrapper.findAll('a[href*="trakt.tv"]').map((link) => link.attributes('href'))).toEqual(['https://trakt.tv/movies/321']);
 		wrapper.unmount();
 	});
 
@@ -135,12 +137,12 @@ describe('MediaDetailsSummary', () => {
 		const wrapper = await render();
 		await wrapper.get('.media-detail-toggle').trigger('click');
 		const credits = wrapper.get('.media-detail-summary__cast');
-		expect(credits.findAll('li').map(item => item.text())).toEqual(cast.slice(0, 6));
+		expect(credits.findAll('li').map((item) => item.text())).toEqual(cast.slice(0, 6));
 		expect(credits.get('button').text()).toContain('Show all 72 cast members');
 		await credits.get('button').trigger('click');
-		expect(credits.findAll('li').map(item => item.text())).toEqual(cast);
+		expect(credits.findAll('li').map((item) => item.text())).toEqual(cast);
 		await credits.get('button').trigger('click');
-		expect(credits.findAll('li').map(item => item.text())).toEqual(cast.slice(0, 6));
+		expect(credits.findAll('li').map((item) => item.text())).toEqual(cast.slice(0, 6));
 		wrapper.unmount();
 	});
 

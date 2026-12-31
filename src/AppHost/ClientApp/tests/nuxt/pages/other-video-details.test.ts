@@ -114,7 +114,7 @@ describe('Other Videos root detail - request lifetime', () => {
 		const wrapper = await render();
 
 		// Assert
-		expect(mock.history.get.map(r => [r.url, r.params])).toEqual([
+		expect(mock.history.get.map((r) => [r.url, r.params])).toEqual([
 			['/api/PlexMedia/file-info/20', { type: PlexMediaType.OtherVideos }],
 		]);
 		expect(wrapper.find('[data-cy="other-video-files-empty"]').exists()).toBe(false);

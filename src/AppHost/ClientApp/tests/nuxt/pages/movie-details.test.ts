@@ -68,7 +68,7 @@ describe('Movie details', () => {
 		expect(wrapper.text()).toContain('part-1.mkv + part-2.mkv');
 		expect(wrapper.get('.media-quality-container').text()).toBe('Full HD (1080p)');
 		expect(summary.find('.media-detail-filters').exists()).toBe(false);
-		expect(wrapper.get('[data-cy="media-detail-availability"]').findAll('a').map(link => link.attributes('href'))).toEqual([
+		expect(wrapper.get('[data-cy="media-detail-availability"]').findAll('a').map((link) => link.attributes('href'))).toEqual([
 			'/movies/204?genreId=17', '/movies/204?countryId=37',
 			'/movies/204?qualityId=7', '/movies/204?audioLanguage=eng', '/movies/204?subtitleLanguage=nld',
 		]);
@@ -87,7 +87,7 @@ describe('Movie details', () => {
 
 	test('Should show distinct versions without repeating the header size', async () => {
 		const wrapper = await render(71);
-		expect(mock.history.get.map(request => [request.url, request.params])).toEqual([
+		expect(mock.history.get.map((request) => [request.url, request.params])).toEqual([
 			['/api/PlexMedia/file-info/12', { type: PlexMediaType.Movie }],
 		]);
 		const facts = wrapper.get('.media-detail-facts');

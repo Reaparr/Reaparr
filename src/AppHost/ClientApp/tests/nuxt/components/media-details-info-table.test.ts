@@ -81,7 +81,7 @@ describe('MediaDetailsInfoTable summary', () => {
 		const wrapper = await renderWithMetadata();
 
 		// Assert
-		expect(wrapper.findAll('tbody tr').map(row => row.text())).toEqual([
+		expect(wrapper.findAll('tbody tr').map((row) => row.text())).toEqual([
 			'Test media', 'Genres: Drama', expect.stringContaining('A plot.'),
 		]);
 	});

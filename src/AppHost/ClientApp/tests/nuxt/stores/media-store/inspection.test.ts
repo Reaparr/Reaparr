@@ -33,7 +33,7 @@ describe('MediaStore - title and file inspection', () => {
 		// Assert
 		expect(result.getValues()).toEqual([title]);
 		expect(inspection.getValues()).toEqual([files]);
-		expect(mock.history.get.map(r => [r.url, r.params, r.handleErrorsLocally])).toEqual([
+		expect(mock.history.get.map((r) => [r.url, r.params, r.handleErrorsLocally])).toEqual([
 			['/api/PlexMedia/enrichment/7', { type: PlexMediaType.TvShow }, true],
 			['/api/PlexMedia/file-info/7', { type: PlexMediaType.Episode }, true],
 		]);
@@ -59,12 +59,12 @@ describe('MediaStore - title and file inspection', () => {
 		// Arrange
 		const store = useMediaStore();
 		const pending = Promise.withResolvers<[number, ResultDTO<PlexMediaFileInfoBatchItemDTO[]>]>();
-		const lastBackgroundBatch = Promise.withResolvers<void>();
+		const lastBackgroundBatch = Promise.withResolvers<undefined>();
 		const ids = (start: number) => Array.from({ length: 25 }, (_, i) => start + i);
-		mock.onPost(batchUrl).reply(config => {
+		mock.onPost(batchUrl).reply((config) => {
 			const { mediaIds }: { mediaIds: number[] } = JSON.parse(config.data);
 			if (mediaIds[0] === 1) return pending.promise;
-			if (mediaIds[0] === 51) lastBackgroundBatch.resolve();
+			if (mediaIds[0] === 51) lastBackgroundBatch.resolve(undefined);
 			return [200, generateResultDTO(mediaIds.map(fileInfo).reverse())];
 		});
 		mock.onGet('/api/PlexMedia/file-info/95').reply(200, generateResultDTO(fileInfo(95).files));
@@ -75,7 +75,7 @@ describe('MediaStore - title and file inspection', () => {
 		const stop = store.preloadMediaFileInfo(collection(100, types));
 		const first = inspect(1);
 		await expect(inspect(95)).resolves.toEqual(fileInfo(95).files);
-		expect(mock.history.post.map(r => JSON.parse(r.data))).toEqual([1, 76].map(request));
+		expect(mock.history.post.map((r) => JSON.parse(r.data))).toEqual([1, 76].map(request));
 		pending.resolve([200, generateResultDTO(ids(1).reverse().map(fileInfo))]);
 		await expect(first).resolves.toEqual(fileInfo(1).files);
 		await lastBackgroundBatch.promise;
@@ -83,21 +83,21 @@ describe('MediaStore - title and file inspection', () => {
 
 		// Assert
 		await expect(inspect(25)).resolves.toEqual(fileInfo(25).files);
-		expect(mock.history.post.map(r => JSON.parse(r.data))).toEqual([1, 76, 26, 51].map(request));
+		expect(mock.history.post.map((r) => JSON.parse(r.data))).toEqual([1, 76, 26, 51].map(request));
 		expect(mock.history.get).toHaveLength(0);
 		stop?.();
 		await inspect(95);
-		expect(mock.history.get.map(r => [r.url, r.params])).toEqual([['/api/PlexMedia/file-info/95', { type: types.playable }]]);
+		expect(mock.history.get.map((r) => [r.url, r.params])).toEqual([['/api/PlexMedia/file-info/95', { type: types.playable }]]);
 	});
 
 	test('Should continue after a failed batch and cancel active and queued batches on reset', async () => {
 		// Arrange
 		const store = useMediaStore();
-		const started = Promise.withResolvers<void>();
+		const started = Promise.withResolvers<undefined>();
 		const pending = Promise.withResolvers<[number, ResultDTO<PlexMediaFileInfoBatchItemDTO[]>]>();
 		mock.onPost(batchUrl).replyOnce(200, { ...generateResultDTO([]), isSuccess: false });
 		mock.onPost(batchUrl).reply(() => {
-			started.resolve();
+			started.resolve(undefined);
 			return pending.promise;
 		});
 
@@ -108,7 +108,7 @@ describe('MediaStore - title and file inspection', () => {
 		pending.resolve([200, generateResultDTO([])]);
 
 		// Assert
-		expect(mock.history.post.map(r => JSON.parse(r.data).mediaIds[0])).toEqual([1, 26]);
+		expect(mock.history.post.map((r) => JSON.parse(r.data).mediaIds[0])).toEqual([1, 26]);
 		expect(mock.history.post[1]!.signal?.aborted).toBe(true);
 	});
 
@@ -130,8 +130,8 @@ describe('MediaStore - title and file inspection', () => {
 		await expect(firstValueFrom(store.getMediaFileInfo(1, PlexMediaType.Episode))).resolves.toEqual(fileInfo(1).files);
 
 		// Assert
-		expect(mock.history.post.map(r => JSON.parse(r.data).mediaIds)).toEqual([Array.from({ length: 25 }, (_, i) => i + 1), [26]]);
-		expect(mock.history.get.map(r => r.url)).toEqual(['/api/PlexMedia/file-info/1']);
+		expect(mock.history.post.map((r) => JSON.parse(r.data).mediaIds)).toEqual([Array.from({ length: 25 }, (_, i) => i + 1), [26]]);
+		expect(mock.history.get.map((r) => r.url)).toEqual(['/api/PlexMedia/file-info/1']);
 	});
 
 	test('Should reject an unsuccessful file response rather than reporting empty tracks', async () => {
