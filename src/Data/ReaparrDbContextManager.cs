@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO.Abstractions;
 using System.Reactive.Linq;
 using System.Runtime.InteropServices;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace Reaparr.Data;
@@ -189,7 +190,19 @@ public class ReaparrDbContextManager : IReaparrDbContextManager
                 // Both contexts share the same SQLite lock. Only the setup lock owner may clear it.
                 var cleared = _reaparrDbContextDatabase.ClearAbandonedMigrationLock();
                 if (cleared.IsCancelledOrFailed)
-                    return cleared.LogIfFailed().ToResult();
+                {
+                    const int sqliteCorrupt = 11;
+                    const int sqliteNotADatabase = 26;
+                    cleared.LogIfFailed();
+                    if (
+                        cleared.HasException<SqliteException>(ex =>
+                            ex.SqliteErrorCode is sqliteCorrupt or sqliteNotADatabase
+                        )
+                    )
+                        return await ResetDatabase();
+
+                    return cleared.ToResult();
+                }
                 if (cleared.Value > 0)
                     _log.Here().Warning("Cleared an abandoned SQLite migration lock at {DatabasePath}", DatabasePath);
 
