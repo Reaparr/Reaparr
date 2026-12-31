@@ -7,7 +7,9 @@ public class GetRadarrMediaEnrichmentCommandUnitTests : BaseCommandUnitTest<GetR
     {
         // Arrange
         const string baseUrl = "https://radarr.example.com/proxy";
-        using var handler = new JsonResponseHandler("[{\"tmdbId\":9,\"titleSlug\":\"wrong\"},{\"tmdbId\":42,\"titleSlug\":\"the-movie\",\"status\":\"released\"}]");
+        using var handler = new JsonResponseHandler(
+            "[{\"tmdbId\":9,\"titleSlug\":\"wrong\"},{\"tmdbId\":42,\"titleSlug\":\"the-movie\",\"status\":\"released\"}]"
+        );
         using var client = new HttpClient(handler);
         client.BaseAddress = new Uri(baseUrl + "/");
         var factory = Mock.Mock<IRadarrHttpClientFactory>();
@@ -21,7 +23,9 @@ public class GetRadarrMediaEnrichmentCommandUnitTests : BaseCommandUnitTest<GetR
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
         result.Value.Status.ShouldBeNull();
-        result.Value.Link.ShouldBe(new PlexMediaLinkDTO { Label = "Radarr (Films)", Url = baseUrl + "/movie/the-movie" });
+        result.Value.Link.ShouldBe(
+            new PlexMediaLinkDTO { Label = "Radarr (Films)", Url = baseUrl + "/movie/the-movie" }
+        );
         handler.Requests.ShouldBe([(HttpMethod.Get, "/proxy/api/v3/movie?tmdbId=42")]);
         factory.Verify();
     }
@@ -30,11 +34,18 @@ public class GetRadarrMediaEnrichmentCommandUnitTests : BaseCommandUnitTest<GetR
     {
         private readonly string _json;
         public List<(HttpMethod, string)> Requests { get; } = [];
+
         public JsonResponseHandler(string json) => _json = json;
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken cancellationToken
+        )
         {
             Requests.Add((request.Method, request.RequestUri!.PathAndQuery));
-            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(_json) });
+            return Task.FromResult(
+                new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(_json) }
+            );
         }
     }
 }

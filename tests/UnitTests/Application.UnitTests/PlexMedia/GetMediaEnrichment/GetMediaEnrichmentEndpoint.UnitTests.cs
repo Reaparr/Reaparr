@@ -16,7 +16,10 @@ public class GetMediaEnrichmentEndpointUnitTests
     [Arguments("[{\"tmdbId\":9,\"titleSlug\":\"wrong\"}]", null)]
     [Arguments("[{\"tmdbId\":42,\"titleSlug\":\"../wrong\"}]", null)]
     [Arguments("invalid json", null)]
-    public async Task ShouldLinkManagedOrMissingMoviesOnlyAfterAValidLookup_WhenPlexIsUnavailable(string json, string? destination)
+    public async Task ShouldLinkManagedOrMissingMoviesOnlyAfterAValidLookup_WhenPlexIsUnavailable(
+        string json,
+        string? destination
+    )
     {
         // Arrange
         await SetupDatabase(76501, config =>
@@ -42,14 +45,37 @@ public class GetMediaEnrichmentEndpointUnitTests
             .Returns(Result.Ok(client))
             .Verifiable(Times.Once());
         Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.Is<GetRadarrMediaEnrichmentCommand>(c => c.Name == instance.DisplayName && c.BaseUrl == url && c.ApiKey == instance.RadarrApiKey && c.TmdbId == 42), CancellationToken))
-            .Returns(async (GetRadarrMediaEnrichmentCommand command, CancellationToken token) => await new GetRadarrMediaEnrichmentCommandHandler(Mock.Mock<IRadarrHttpClientFactory>().Object).ExecuteAsync(command, token))
+            .Setup(x =>
+                x.Send(
+                    It.Is<GetRadarrMediaEnrichmentCommand>(c =>
+                        c.Name == instance.DisplayName
+                        && c.BaseUrl == url
+                        && c.ApiKey == instance.RadarrApiKey
+                        && c.TmdbId == 42
+                    ),
+                    CancellationToken
+                )
+            )
+            .Returns(
+                async (GetRadarrMediaEnrichmentCommand command, CancellationToken token) =>
+                    await new GetRadarrMediaEnrichmentCommandHandler(
+                        Mock.Mock<IRadarrHttpClientFactory>().Object
+                    ).ExecuteAsync(command, token)
+            )
             .Verifiable(Times.Once());
         Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.Is<GetMediaInspectionCommand>(c =>
-                c.PlexServerId == movie.PlexServerId && c.PlexLibraryId == movie.PlexLibraryId
-                && c.LibrarySectionKey == section && !c.IncludeStreams
-                && c.RatingKeys.SequenceEqual(new[] { movie.PlexApiRatingKey })), CancellationToken))
+            .Setup(x =>
+                x.Send(
+                    It.Is<GetMediaInspectionCommand>(c =>
+                        c.PlexServerId == movie.PlexServerId
+                        && c.PlexLibraryId == movie.PlexLibraryId
+                        && c.LibrarySectionKey == section
+                        && !c.IncludeStreams
+                        && c.RatingKeys.SequenceEqual(new[] { movie.PlexApiRatingKey })
+                    ),
+                    CancellationToken
+                )
+            )
             .ReturnsAsync(Result.Fail<MediaInspection>("Plex offline"))
             .Verifiable(Times.Once());
 
@@ -103,9 +129,11 @@ public class GetMediaEnrichmentEndpointUnitTests
         var instance = await db.SonarrIntegrations.SingleAsync(CancellationToken);
         var section = show.PlexLibrary.ShouldNotBeNull().Key;
         using var handler = new ManagedTitleHandler(
-            tvdbId is null ? "[]" : $$"""
-            [{"tvdbId":{{tvdbId}},"titleSlug":"series-title","network":"Network","status":"ended","runtime":52,"ended":true,"lastAired":"2024-02-03T12:00:00Z"}]
-            """
+            tvdbId is null
+                ? "[]"
+                : $$"""
+                [{"tvdbId":{{tvdbId}},"titleSlug":"series-title","network":"Network","status":"ended","runtime":52,"ended":true,"lastAired":"2024-02-03T12:00:00Z"}]
+                """
         );
         using var client = new HttpClient(handler);
         client.BaseAddress = new Uri(instance.BaseUrl + "/");
@@ -114,32 +142,62 @@ public class GetMediaEnrichmentEndpointUnitTests
             .Returns(Result.Ok(client))
             .Verifiable(configured ? Times.Once() : Times.Never());
         Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.Is<GetSonarrMediaEnrichmentCommand>(c => c.Name == instance.DisplayName && c.BaseUrl == instance.BaseUrl && c.ApiKey == instance.SonarrApiKey && c.TvdbId == 88), CancellationToken))
-            .Returns(async (GetSonarrMediaEnrichmentCommand command, CancellationToken token) => await new GetSonarrMediaEnrichmentCommandHandler(Mock.Mock<ISonarrHttpClientFactory>().Object).ExecuteAsync(command, token))
+            .Setup(x =>
+                x.Send(
+                    It.Is<GetSonarrMediaEnrichmentCommand>(c =>
+                        c.Name == instance.DisplayName
+                        && c.BaseUrl == instance.BaseUrl
+                        && c.ApiKey == instance.SonarrApiKey
+                        && c.TvdbId == 88
+                    ),
+                    CancellationToken
+                )
+            )
+            .Returns(
+                async (GetSonarrMediaEnrichmentCommand command, CancellationToken token) =>
+                    await new GetSonarrMediaEnrichmentCommandHandler(
+                        Mock.Mock<ISonarrHttpClientFactory>().Object
+                    ).ExecuteAsync(command, token)
+            )
             .Verifiable(configured ? Times.Once() : Times.Never());
         Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.Is<GetMediaInspectionCommand>(c =>
-                c.PlexServerId == show.PlexServerId && c.PlexLibraryId == show.PlexLibraryId
-                && c.LibrarySectionKey == section && !c.IncludeStreams
-                && c.RatingKeys.SequenceEqual(new[] { show.PlexApiRatingKey })), CancellationToken))
-            .ReturnsAsync(Result.Ok(new MediaInspection(new PlexMediaEnrichmentDTO
-            {
-                Directors = null,
-                Writers = null,
-                Cast = ["Actor"],
-                CastPortraits = null,
-                Creators = null,
-                Members = null,
-                OriginalTitle = null,
-                EditionTitle = null,
-                ImdbRating = null,
-                TmdbRating = null,
-                Status = null,
-                Network = null,
-                EndYear = null,
-                EpisodeRuntimeMinutes = null,
-                Links = [],
-            }, [])))
+            .Setup(x =>
+                x.Send(
+                    It.Is<GetMediaInspectionCommand>(c =>
+                        c.PlexServerId == show.PlexServerId
+                        && c.PlexLibraryId == show.PlexLibraryId
+                        && c.LibrarySectionKey == section
+                        && !c.IncludeStreams
+                        && c.RatingKeys.SequenceEqual(new[] { show.PlexApiRatingKey })
+                    ),
+                    CancellationToken
+                )
+            )
+            .ReturnsAsync(
+                Result.Ok(
+                    new MediaInspection(
+                        new PlexMediaEnrichmentDTO
+                        {
+                            Directors = null,
+                            Writers = null,
+                            Cast = ["Actor"],
+                            CastPortraits = null,
+                            Creators = null,
+                            Members = null,
+                            OriginalTitle = null,
+                            EditionTitle = null,
+                            ImdbRating = null,
+                            TmdbRating = null,
+                            Status = null,
+                            Network = null,
+                            EndYear = null,
+                            EpisodeRuntimeMinutes = null,
+                            Links = [],
+                        },
+                        []
+                    )
+                )
+            )
             .Verifiable(Times.Once());
 
         // Act
@@ -156,8 +214,10 @@ public class GetMediaEnrichmentEndpointUnitTests
         var details = result.Value.ShouldNotBeNull();
         details.Cast.ShouldNotBeNull().ShouldBe(["Actor"]);
         var matched = configured && tvdbId == 88;
-        string[] expectedLinks = tvdbId is null ? [instance.BaseUrl + "/add/new?term=tvdb%3A88"]
-            : matched ? [instance.BaseUrl + "/series/series-title"] : [];
+        string[] expectedLinks =
+            tvdbId is null ? [instance.BaseUrl + "/add/new?term=tvdb%3A88"]
+            : matched ? [instance.BaseUrl + "/series/series-title"]
+            : [];
         details.Links.Select(x => x.Url).ShouldBe(expectedLinks);
         details.Network.ShouldBe(matched ? "Network" : null);
         details.Status.ShouldBe(matched ? "ended" : null);

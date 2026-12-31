@@ -53,21 +53,40 @@ public sealed class GetMediaFileInfoBatchEndpoint
 
     public override async Task HandleAsync(GetMediaFileInfoBatchEndpointRequest req, CancellationToken ct)
     {
-        Task<List<InspectionItem>> Find<T>(IQueryable<T> query) where T : BasePlexMedia =>
+        Task<List<InspectionItem>> Find<T>(IQueryable<T> query)
+            where T : BasePlexMedia =>
             query
                 .Where(x => req.MediaIds.Contains(x.Id) && x.PlexServer != null && x.PlexLibrary != null)
-                .Select(x => new InspectionItem(x.Id, x.PlexApiRatingKey, x.PlexServerId, x.PlexLibraryId, x.PlexLibrary!.Key))
+                .Select(x => new InspectionItem(
+                    x.Id,
+                    x.PlexApiRatingKey,
+                    x.PlexServerId,
+                    x.PlexLibraryId,
+                    x.PlexLibrary!.Key
+                ))
                 .ToListAsync(ct);
 
         var items = req.RootType switch
         {
-            PlexMediaType.TvShow => await Find(_dbContext.PlexTvShowEpisodes.Where(x =>
-                x.TvShowId == req.RootId && x.TvShow != null
-                && x.PlexServerId == x.TvShow.PlexServerId && x.PlexLibraryId == x.TvShow.PlexLibraryId)),
-            PlexMediaType.MusicArtist => await Find(_dbContext.PlexMusicTracks.Where(x =>
-                x.PlexAlbum != null && x.PlexAlbum.PlexArtistId == req.RootId && x.PlexAlbum.PlexArtist != null
-                && x.PlexServerId == x.PlexAlbum.PlexServerId && x.PlexLibraryId == x.PlexAlbum.PlexLibraryId
-                && x.PlexServerId == x.PlexAlbum.PlexArtist.PlexServerId && x.PlexLibraryId == x.PlexAlbum.PlexArtist.PlexLibraryId)),
+            PlexMediaType.TvShow => await Find(
+                _dbContext.PlexTvShowEpisodes.Where(x =>
+                    x.TvShowId == req.RootId
+                    && x.TvShow != null
+                    && x.PlexServerId == x.TvShow.PlexServerId
+                    && x.PlexLibraryId == x.TvShow.PlexLibraryId
+                )
+            ),
+            PlexMediaType.MusicArtist => await Find(
+                _dbContext.PlexMusicTracks.Where(x =>
+                    x.PlexAlbum != null
+                    && x.PlexAlbum.PlexArtistId == req.RootId
+                    && x.PlexAlbum.PlexArtist != null
+                    && x.PlexServerId == x.PlexAlbum.PlexServerId
+                    && x.PlexLibraryId == x.PlexAlbum.PlexLibraryId
+                    && x.PlexServerId == x.PlexAlbum.PlexArtist.PlexServerId
+                    && x.PlexLibraryId == x.PlexAlbum.PlexArtist.PlexLibraryId
+                )
+            ),
             _ => [],
         };
         if (items.Count == 0)
