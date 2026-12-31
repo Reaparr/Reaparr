@@ -56,8 +56,7 @@ const { t } = useI18n();
 
 const libraryId = computed(() => +(route.params.libraryId as string));
 const mediaId = computed(() => +(route.params.movieId as string));
-const movieFileCount = computed(() => new Set(get(mediaItemDetail)?.mediaData.map(file => file.plexApiMediaId)).size);
-
+const movieFileCount = computed(() => new Set(get(mediaItemDetail)?.mediaData.map((file) => file.plexApiMediaId)).size);
 
 listenMediaOverviewDownloadCommand((command) => {
 	const [first] = command;

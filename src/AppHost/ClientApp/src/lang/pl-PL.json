@@ -101,12 +101,6 @@
             "album-count": "Albumy",
             "track-count": "Utwory",
             "duration": "Czas trwania",
-            "size": "Rozmiar",
-            "year": "Rok",
-            "genres": "Gatunki",
-            "originally-available": "Pierwsza dostępność",
-            "added-at": "Dodano",
-            "updated-at": "Zaktualizowano",
             "load-error": "Nie można wczytać tego wykonawcy",
             "invalid-route": "Nieprawidłowa biblioteka muzyczna lub wykonawca."
         },
@@ -172,13 +166,7 @@
             "empty": "Brak oryginalnych plików."
         },
         "other-video-details": {
-            "duration": "Czas trwania",
-            "size": "Łączny rozmiar",
             "file-count": "Pliki",
-            "year": "Rok",
-            "originally-available": "Pierwsza dostępność",
-            "added-at": "Dodano",
-            "updated-at": "Zaktualizowano",
             "loading": "Wczytywanie filmu…",
             "load-error": "Nie można wczytać tego filmu.",
             "invalid-route": "Nieprawidłowa biblioteka filmów lub film."
@@ -260,7 +248,6 @@
             "links": "Linki do mediów",
             "open-in-plex": "Otwórz w Plex",
             "add-to": "Dodaj do {name}",
-            "no-metadata": "Brak dodatkowych szczegółów",
             "genres": "Gatunki",
             "studio": "Studio",
             "rating": "Klasyfikacja wiekowa",
@@ -292,14 +279,8 @@
             "show-less": "Pokaż mniej"
         },
         "details-overview": {
-            "total-duration": "Całkowity czas trwania:",
-            "media-count": "{seasonCount} Sezon - {episodeCount} Odcinków",
-            "media-count-label": "Liczba mediów:",
             "available-files": "Dostępne wersje:",
-            "available-size": "Łączny rozmiar:",
             "summary": "Podsumowanie:",
-            "one-movie-count": "1 Film",
-            "movie-file-count": "{movieFileCount} pliki filmowe",
             "read-more": "Czytaj więcej",
             "full-summary": "Pełne podsumowanie"
         },

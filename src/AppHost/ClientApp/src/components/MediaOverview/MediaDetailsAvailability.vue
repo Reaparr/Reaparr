@@ -58,16 +58,16 @@ const availability = computed(() => {
 	}
 	visit(props.mediaItem);
 	const languages = (codes: Set<string>) => overview.getLanguageOptions([...codes]).map(({ code, label }) => ({ id: code, label }));
-	const genres = props.mediaItem.genres?.filter(genre => genre.name).map(({ id, name }) => ({ id, label: name })) ?? [];
+	const genres = props.mediaItem.genres?.filter((genre) => genre.name).map(({ id, name }) => ({ id, label: name })) ?? [];
 	const countries = props.mediaItem.countryFilters?.map(({ id, name }) => ({ id, label: name }))
-		?? props.mediaItem.countries?.map(label => ({ label })) ?? [];
+		?? props.mediaItem.countries?.map((label) => ({ label })) ?? [];
 	const filters = [
 		{ filter: 'genreId' as const, label: t('components.media-details-summary.genres'), options: genres },
-		{ filter: 'countryId' as const, label: t(music ? 'components.media-details-summary.origin' : 'components.media-details-summary.country'), options: countries },
+		{ filter: 'countryId' as const, label: music ? t('components.media-details-summary.origin') : t('components.media-details-summary.country'), options: countries },
 		{ filter: 'qualityId' as const, label: t('components.media-details-summary.resolutions'), options: [...video].map(([quality, id]) => ({ id, label: translateVideoQuality(quality) })) },
 		{ filter: 'audioLanguage' as const, label: t('components.media-details-summary.audio'), options: languages(audio) },
 		{ filter: 'subtitleLanguage' as const, label: t('components.media-details-summary.subtitles'), options: languages(subtitles) },
-	].filter(group => group.options.length);
+	].filter((group) => group.options.length);
 	return { filters, qualities: [...qualities] };
 });
 </script>

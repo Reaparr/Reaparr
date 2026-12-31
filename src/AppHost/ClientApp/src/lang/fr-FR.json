@@ -101,12 +101,6 @@
             "album-count": "Albums",
             "track-count": "Pistes",
             "duration": "Durée",
-            "size": "Taille",
-            "year": "Année",
-            "genres": "Genres",
-            "originally-available": "Première disponibilité",
-            "added-at": "Ajout",
-            "updated-at": "Mise à jour",
             "load-error": "Impossible de charger cet artiste",
             "invalid-route": "Bibliothèque musicale ou artiste invalide."
         },
@@ -172,13 +166,7 @@
             "empty": "Aucun fichier original disponible."
         },
         "other-video-details": {
-            "duration": "Durée",
-            "size": "Taille totale",
             "file-count": "Fichiers",
-            "year": "Année",
-            "originally-available": "Première disponibilité",
-            "added-at": "Ajout",
-            "updated-at": "Mise à jour",
             "loading": "Chargement de la vidéo…",
             "load-error": "Impossible de charger cette vidéo.",
             "invalid-route": "Bibliothèque vidéo ou vidéo invalide."
@@ -260,7 +248,6 @@
             "links": "Liens médias",
             "open-in-plex": "Ouvrir dans Plex",
             "add-to": "Ajouter à {name}",
-            "no-metadata": "Aucun détail supplémentaire disponible",
             "genres": "Genres",
             "studio": "Studio",
             "rating": "Classification",
@@ -292,14 +279,8 @@
             "show-less": "Afficher moins"
         },
         "details-overview": {
-            "total-duration": "Durée totale:",
-            "media-count": "{seasonCount} Saison - {episodeCount} Épisodes",
-            "media-count-label": "Nombre de médias :",
             "available-files": "Versions disponibles :",
-            "available-size": "Taille totale :",
             "summary": "Sommaire:",
-            "one-movie-count": "1 film",
-            "movie-file-count": "{movieFileCount} fichiers de film",
             "read-more": "Lire plus",
             "full-summary": "Résumé complet"
         },
