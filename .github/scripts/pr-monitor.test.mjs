@@ -73,6 +73,16 @@ test('efficiency uses first and last failed jobs, leaving absent and inverted me
   assert.deepEqual(rerun.jobs.map(job => job.conclusion), ['success', 'success']);
   assert.deepEqual(efficiency(path, rerun.jobs, rerun.failureTimes), { status: 'available', diagnosisMs: 2000, repairMs: null, pushMs: 4000, calls: 5,
     repeatedReads: 2, compactions: 1, repeatedApprovals: 0, pushesToGreen: 1, waitMs: 42, investigationMs: null, distinctFailures: 1 });
+  const pushed = observe(rerun, args => {
+    if (args[3].includes('/workflows/')) return JSON.stringify([{ workflow_runs: [{ id: 9, head_sha: 'b', head_branch: 'branch',
+      pull_requests: [{ number: 1 }], run_attempt: 1, status: 'completed', conclusion: 'success',
+      created_at: '2026-01-01T00:00:10Z', updated_at: '2026-01-01T00:00:15Z' }] }]);
+    if (args[3].includes('/jobs?')) return JSON.stringify([{ jobs: [{ id: 90, name: 'new', status: 'completed', conclusion: 'success' }] }]);
+    return recorded({ sha: 'b' })(args);
+  }, path);
+  assert.equal(pushed.stop, 'binding-changed');
+  assert.deepEqual(pushed.state.jobs.map(job => job.id), [90]);
+  assert.deepEqual(efficiency(path, pushed.state.jobs, pushed.state.failureTimes), efficiency(path, rerun.jobs, rerun.failureTimes));
   const nextPath = join(root, 'next.jsonl');
   writeFileSync(nextPath, JSON.stringify({ firstDiagnosisAt: '2026-01-01T00:00:22Z', repairCompletedAt: '2026-01-01T00:00:30Z' }));
   const next = observe(rerun, args => args[3].includes('/jobs?')

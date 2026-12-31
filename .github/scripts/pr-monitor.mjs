@@ -87,7 +87,7 @@ export function observe(previous, read = gh, session = sessionsPath) {
   if (session) {
     state.cycle = createHash('sha256').update(resolve(session)).digest('hex');
     const times = failedAt(jobs);
-    if (sameRun && previous.cycle === state.cycle && previous.failureTimes) times.push(...previous.failureTimes);
+    if (previous.cycle === state.cycle && previous.failureTimes) times.push(...previous.failureTimes);
     if (times.length) {
       times.sort();
       state.failureTimes = [times[0], times.at(-1)];
