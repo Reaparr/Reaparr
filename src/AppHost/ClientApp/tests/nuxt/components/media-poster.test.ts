@@ -7,7 +7,7 @@ import { createI18n } from 'vue-i18n';
 import { baseSetup, getAxiosMock } from '@services-test-base';
 import { generatePlexAccount, generatePlexMedia } from '@mock';
 import { PlexMediaType } from '@dto';
-import { useAccountStore, useMediaOverviewStore, useMediaStore } from '@store';
+import { useAccountStore, useMediaOverviewStore, useMediaStore, useSettingsStore } from '@store';
 import MediaPoster from '@/components/MediaOverview/PosterTable/MediaPoster.vue';
 import MediaPosterImage from '@/components/MediaOverview/PosterTable/MediaPosterImage.vue';
 import MediaPosterCard from '@/components/MediaOverview/PosterTable/MediaPosterCard.vue';
@@ -100,6 +100,39 @@ describe('Shared poster presentation', () => {
 	function plugins() {
 		return [pinia, createI18n({ legacy: false, locale: 'en-US', messages: { 'en-US': messages } })];
 	}
+
+	test('Should show only the artwork and load a larger poster when the detail poster is opened', async () => {
+		const mediaItem = generatePlexMedia({ config: { seed: 904 }, partialData: {
+			title: 'Titanic', type: PlexMediaType.Movie, hasThumb: true, plexServerId: 2, plexLibraryId: 4, plexApiRatingKey: 420, plexApiMetaDataKey: 100,
+		} });
+		useSettingsStore().generalSettings.useLowQualityPosterImages = false;
+		const load = vi.spyOn(useMediaStore(), 'getMediaThumbnailUrl').mockImplementation(({ width }) => of(`blob:poster-${width}`));
+		const wrapper = await mountSuspended(MediaPosterImage, {
+			props: { mediaItem, thumbWidth: 150, thumbHeight: 225 },
+			global: { plugins: plugins(), stubs: {
+				QGlowContainer: glowContainerStub,
+				QImg: { props: ['src'], emits: ['load', 'error'], template: '<div><img :src="src" @load="$emit(\'load\')" @error="$emit(\'error\')"><slot /></div>' },
+			} },
+		});
+		try {
+			expect(load).toHaveBeenCalledWith(expect.objectContaining({ width: 225, height: 338 }));
+			expect(wrapper.find('button[aria-haspopup="dialog"]').exists()).toBe(false);
+			await wrapper.get('img').trigger('load');
+			expect(wrapper.text()).not.toContain('Titanic');
+			expect(load).toHaveBeenCalledTimes(1);
+			await wrapper.get('button[aria-label="Enlarge poster for Titanic"]').trigger('click');
+			const dialog = '[data-cy="media-poster-dialog"]';
+			await vi.waitFor(() => expect(document.querySelector(`${dialog} img`)?.getAttribute('src')).toBe('blob:poster-1000'));
+			expect(document.querySelector(`${dialog} img`)?.getAttribute('alt')).toBe('Titanic');
+			await wrapper.setProps({ mediaItem: { ...mediaItem, hasThumb: false } });
+			expect(document.querySelector(dialog)).toBeNull();
+			expect(wrapper.find('button[aria-haspopup="dialog"]').exists()).toBe(false);
+			expect(wrapper.text()).toContain('Titanic');
+		} finally {
+			wrapper.unmount();
+			load.mockRestore();
+		}
+	});
 
 	test.each([MediaPoster, MediaPosterImage])('updates the rendered art for an unchanged item ID and skips inactive requests', async (component) => {
 		const mediaItem = generatePlexMedia({ config: { seed: 902 }, partialData: { id: 41, type: PlexMediaType.Movie, plexLibraryId: 4, hasThumb: true, plexServerId: 2, plexApiRatingKey: 420, plexApiMetaDataKey: 100 } });

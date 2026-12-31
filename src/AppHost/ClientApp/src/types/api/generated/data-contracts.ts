@@ -367,6 +367,8 @@ export type DictionaryOfStringAndNullableOfInt32 = Record<
 
 export type DictionaryOfStringAndObject = object;
 
+export type DictionaryOfStringAndString = Record<string, string>;
+
 export interface DisplaySettingsDTO {
   allOverviewViewMode: PlexMediaType;
   movieViewMode: ViewMode;
@@ -774,6 +776,16 @@ export interface GeneratePlexTokenResponse {
   plexAuthToken: string;
 }
 
+export interface GetMediaFileInfoBatchEndpointRequest {
+  mediaIds: Int32Array;
+  /**
+   * @format int32
+   * @exclusiveMin 0
+   */
+  rootId: number;
+  rootType: PlexMediaType;
+}
+
 export interface IError {
   message: string;
   metadata: DictionaryOfStringAndObject;
@@ -804,6 +816,8 @@ export type IReadOnlyListOfPlexMediaDTO = PlexMediaDTO[];
 
 export type IReadOnlyListOfPlexMediaDataDTO = PlexMediaDataDTO[];
 
+export type IReadOnlyListOfPlexMediaStreamDTO = PlexMediaStreamDTO[];
+
 export type IReadOnlyListOfReleaseNoteDTO = ReleaseNoteDTO[];
 
 export type IReadOnlyListOfSortType = SortType[];
@@ -813,6 +827,8 @@ export type IReadOnlyListOfSuccessDTO = SuccessDTO[];
 export interface InspectPlexServerJobUpdateDTO {
   plexServerIds: ListOfInt32;
 }
+
+export type Int32Array = number[];
 
 export interface IntegrationIdentity {
   /** @format uuid */
@@ -1020,6 +1036,10 @@ export type ListOfPlexLibraryAccessRapportDTO = PlexLibraryAccessRapportDTO[];
 
 export type ListOfPlexMediaComparisonDetailsRowDTO =
   PlexMediaComparisonDetailsRowDTO[];
+
+export type ListOfPlexMediaFileInfoDTO = PlexMediaFileInfoDTO[];
+
+export type ListOfPlexMediaLinkDTO = PlexMediaLinkDTO[];
 
 export type ListOfPlexMediaQualityDTO = PlexMediaQualityDTO[];
 
@@ -1591,12 +1611,15 @@ export enum PlexMediaComparisonState {
 export interface PlexMediaDTO {
   /** @format date-time */
   addedAt: string;
+  cast?: null | any[];
   /** @format int32 */
   childCount: number;
   children: IReadOnlyListOfPlexMediaDTO;
   /** @format int32 */
   comparisonId: number;
   contentRating?: null | string;
+  countries?: null | any[];
+  countryFilters?: null | any[];
   /** @format int32 */
   discNumber?: null | number;
   /** @format int32 */
@@ -1609,9 +1632,11 @@ export interface PlexMediaDTO {
   hasThumb: boolean;
   /** @format int32 */
   id: number;
+  imdbId?: null | string;
   mediaData: IReadOnlyListOfPlexMediaDataDTO;
   /** @format int64 */
   mediaSize: number;
+  musicBrainzArtistId?: null | string;
   /** @format date-time */
   originallyAvailableAt?: null | string;
   /** @format int32 */
@@ -1628,17 +1653,22 @@ export interface PlexMediaDTO {
   /** @format double */
   rating: number;
   recordLabel?: null | string;
+  roles?: null | any[];
   /** @format int32 */
   sortIndex: number;
   studio: string;
   summary: string;
   title: string;
   /** @format int32 */
+  tmdbId?: null | number;
+  /** @format int32 */
   trackNumber?: null | number;
   /** @format int32 */
   tvShowId: number;
   /** @format int32 */
   tvShowSeasonId: number;
+  /** @format int32 */
+  tvdbId?: null | number;
   type: PlexMediaType;
   /** @format date-time */
   updatedAt?: null | string;
@@ -1647,21 +1677,88 @@ export interface PlexMediaDTO {
 }
 
 export interface PlexMediaDataDTO {
+  /** @format int32 */
+  audioBitDepth?: null | number;
+  /** @format int32 */
+  audioBitrateKbps?: null | number;
+  audioChannelLayout?: null | string;
+  /** @format int32 */
+  audioChannels?: null | number;
   audioCodec: string;
+  audioProfile?: null | string;
   audioQuality: AudioQuality;
+  /** @format int32 */
+  audioSampleRateHz?: null | number;
+  container?: null | string;
   /** @format int64 */
   duration: number;
   fileName: string;
   /** @format int32 */
   id: number;
+  /** @format int32 */
+  partIndex?: null | number;
   /** @format int64 */
   plexApiMediaId: number;
   /** @format int64 */
   plexApiPartId: number;
+  /** @format int32 */
+  qualityId?: null | number;
   /** @format int64 */
   size: number;
+  streams?: null | any[];
   videoCodec: string;
   videoQuality: VideoQuality;
+}
+
+export interface PlexMediaEnrichmentDTO {
+  cast?: null | any[];
+  castPortraits?: null | DictionaryOfStringAndString;
+  creators?: null | any[];
+  directors?: null | any[];
+  editionTitle?: null | string;
+  /** @format int32 */
+  endYear?: null | number;
+  /** @format int32 */
+  episodeRuntimeMinutes?: null | number;
+  /** @format double */
+  imdbRating?: null | number;
+  links: ListOfPlexMediaLinkDTO;
+  members?: null | any[];
+  network?: null | string;
+  originalTitle?: null | string;
+  status?: null | string;
+  /** @format double */
+  tmdbRating?: null | number;
+  writers?: null | any[];
+}
+
+export interface PlexMediaFileInfoBatchItemDTO {
+  files: ListOfPlexMediaFileInfoDTO;
+  /** @format int32 */
+  mediaId: number;
+}
+
+export interface PlexMediaFileInfoDTO {
+  /** @format double */
+  aspectRatio?: null | number;
+  /** @format int32 */
+  bitrateKbps?: null | number;
+  /** @format int32 */
+  height?: null | number;
+  isAccessible?: null | boolean;
+  isAvailable?: null | boolean;
+  isOptimizedVersion?: null | boolean;
+  /** @format int32 */
+  partIndex: number;
+  /** @format int64 */
+  plexApiMediaId: number;
+  /** @format int64 */
+  plexApiPartId: number;
+  streams: IReadOnlyListOfPlexMediaStreamDTO;
+  videoFrameRate?: null | string;
+  videoProfile?: null | string;
+  /** @format int32 */
+  width?: null | number;
 }
 
 export interface PlexMediaFilterMetadataDTO {
@@ -1673,6 +1770,11 @@ export interface PlexMediaFilterMetadataDTO {
   qualities: ListOfInt32;
   roles: ListOfInt32;
   subtitleLanguages: ListOfString;
+}
+
+export interface PlexMediaLinkDTO {
+  label: string;
+  url: string;
 }
 
 export interface PlexMediaMetadataDTO {
@@ -1774,6 +1876,51 @@ export interface PlexMediaStatisticsDTO {
   totalTvShowCount: number;
   /** @format int32 */
   tvShowCount: number;
+}
+
+export interface PlexMediaStreamDTO {
+  /** @format int32 */
+  bitDepth?: null | number;
+  /** @format int32 */
+  bitrateKbps?: null | number;
+  channelLayout?: null | string;
+  /** @format int32 */
+  channels?: null | number;
+  chromaSubsampling?: null | string;
+  closedCaptions?: null | boolean;
+  codec?: null | string;
+  colorPrimaries?: null | string;
+  colorSpace?: null | string;
+  colorTransfer?: null | string;
+  /** @format int32 */
+  dolbyVisionProfile?: null | number;
+  dub?: null | boolean;
+  forced?: null | boolean;
+  format?: null | string;
+  /** @format float */
+  frameRate?: null | number;
+  hdrFormat?: null | string;
+  hearingImpaired?: null | boolean;
+  /** @format int32 */
+  height?: null | number;
+  isDefault?: null | boolean;
+  isExternal?: null | boolean;
+  isSelected?: null | boolean;
+  language?: null | string;
+  languageCode?: null | string;
+  languageFilter?: null | string;
+  /** @format int32 */
+  level?: null | number;
+  original?: null | boolean;
+  profile?: null | string;
+  /** @format int32 */
+  sampleRateHz?: null | number;
+  scanType?: null | string;
+  streamType: StreamType;
+  title?: null | string;
+  visualImpaired?: null | boolean;
+  /** @format int32 */
+  width?: null | number;
 }
 
 export enum PlexMediaType {
@@ -2213,6 +2360,24 @@ export interface ResultDTOOfListOfPlexLibraryDTO {
   value?: null | any[];
 }
 
+export interface ResultDTOOfListOfPlexMediaFileInfoBatchItemDTO {
+  errors: IReadOnlyListOfErrorDTO;
+  isSuccess: boolean;
+  /** @format int32 */
+  statusCode: number;
+  successes: IReadOnlyListOfSuccessDTO;
+  value?: null | any[];
+}
+
+export interface ResultDTOOfListOfPlexMediaFileInfoDTO {
+  errors: IReadOnlyListOfErrorDTO;
+  isSuccess: boolean;
+  /** @format int32 */
+  statusCode: number;
+  successes: IReadOnlyListOfSuccessDTO;
+  value?: null | any[];
+}
+
 export interface ResultDTOOfListOfPlexServerConnectionDTO {
   errors: IReadOnlyListOfErrorDTO;
   isSuccess: boolean;
@@ -2373,6 +2538,15 @@ export interface ResultDTOOfPlexMediaDTO {
   statusCode: number;
   successes: IReadOnlyListOfSuccessDTO;
   value?: null | PlexMediaDTO;
+}
+
+export interface ResultDTOOfPlexMediaEnrichmentDTO {
+  errors: IReadOnlyListOfErrorDTO;
+  isSuccess: boolean;
+  /** @format int32 */
+  statusCode: number;
+  successes: IReadOnlyListOfSuccessDTO;
+  value?: null | PlexMediaEnrichmentDTO;
 }
 
 export interface ResultDTOOfPlexMediaFilterMetadataDTO {
@@ -2683,6 +2857,14 @@ export enum SortType {
   VideoQuality = "videoQuality",
   AudioQuality = "audioQuality",
   ComparisonState = "comparisonState",
+}
+
+export enum StreamType {
+  Unknown = "Unknown",
+  Video = "Video",
+  Audio = "Audio",
+  Subtitle = "Subtitle",
+  Lyrics = "Lyrics",
 }
 
 export interface SuccessDTO {

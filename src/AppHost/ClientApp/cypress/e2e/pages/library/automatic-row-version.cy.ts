@@ -62,7 +62,7 @@ describe('Automatic row version selection', () => {
 				cy.getCy('download-confirmation-cancel').click();
 				cy.getCy('download-confirmation-dialog').should('not.exist');
 				if (movie) cy.getCy('media-table-row-0').find('button').click();
-				else cy.contains('tr', item.title).find('td:last-child button').click();
+				else cy.contains('tr', item.title).find('button[aria-label="Download"]').click();
 				cy.wait('@preview').its('request.body').should('deep.equal', expected);
 				cy.getCy('column-title-82').should('be.visible');
 				cy.then(() => expect(created).to.equal(false));

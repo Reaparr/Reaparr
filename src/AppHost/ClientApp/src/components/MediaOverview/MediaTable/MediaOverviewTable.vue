@@ -554,6 +554,10 @@ defineExpose({ scrollToIndex, focusItem });
     &__header {
       display: grid;
       grid-template-columns: 44px minmax(0, 1fr) 44px;
+
+      &--playable {
+        grid-template-columns: 44px minmax(0, 1fr) 44px 44px;
+      }
       align-items: center;
       gap: 0.5rem;
     }

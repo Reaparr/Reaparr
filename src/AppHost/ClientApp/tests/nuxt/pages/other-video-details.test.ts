@@ -3,8 +3,8 @@ import { reactive, nextTick } from 'vue';
 import { createPinia, setActivePinia, type Pinia } from 'pinia';
 import { mountSuspended, mockNuxtImport } from '@nuxt/test-utils/runtime';
 import { of, Subject } from 'rxjs';
-import { baseSetup } from '@services-test-base';
-import { generatePlexMedia } from '@mock';
+import { baseSetup, getAxiosMock } from '@services-test-base';
+import { generatePlexMedia, generateResultDTO } from '@mock';
 import { AudioQuality, PlexMediaType, VideoQuality, type PlexMediaDTO } from '@dto';
 import { useDialogStore, useDownloadStore, useMediaStore, useSettingsStore } from '@store';
 import { resetMediaOverviewCommandsBus, sendMediaOverviewDownloadCommand } from '@/composables/event-bus';
@@ -25,6 +25,7 @@ describe('Other Videos root detail - request lifetime', () => {
 		pinia = createPinia();
 		setActivePinia(pinia);
 		routeState.params = reactive({ libraryId: '5', videoId: '20' });
+		vi.spyOn(useMediaStore(), 'getMediaEnrichment').mockReturnValue(of({ links: [] }));
 	});
 	afterEach(() => {
 		mounted.forEach((wrapper) => wrapper.unmount());
@@ -85,13 +86,15 @@ describe('Other Videos root detail - request lifetime', () => {
 		expect(wrapper.find('.media-detail-header').exists()).toBe(true);
 		expect(wrapper.get('media-overview-bar-stub').attributes('media-type')).toBe(String(PlexMediaType.OtherVideos));
 		expect(wrapper.text()).toContain('Independent video summary');
-		expect(wrapper.text()).toContain('Originally available');
+		expect(wrapper.get('[data-cy="media-detail-summary-30"]').text()).toContain('Dec 25, 1960');
 		expect(wrapper.findAll('td').map((label) => label.text())).not.toContain('Updated');
 		expect(wrapper.find('[data-cy="other-video-files-empty"]').exists()).toBe(true);
 	});
 	test('Should render video files through the shared table columns', async () => {
 		// Arrange
 		const item = video();
+		const mock = getAxiosMock();
+		mock.onGet('/api/PlexMedia/file-info/20').reply(200, generateResultDTO([]));
 		item.mediaData = [{
 			audioCodec: 'aac',
 			audioQuality: AudioQuality.None,
@@ -103,6 +106,7 @@ describe('Other Videos root detail - request lifetime', () => {
 			size: 1024,
 			videoCodec: 'h264',
 			videoQuality: VideoQuality.HD,
+			qualityId: 6,
 		}];
 		vi.spyOn(useMediaStore(), 'getMediaDataDetailById').mockReturnValue(of(item));
 
@@ -110,7 +114,12 @@ describe('Other Videos root detail - request lifetime', () => {
 		const wrapper = await render();
 
 		// Assert
+		expect(mock.history.get.map(r => [r.url, r.params])).toEqual([
+			['/api/PlexMedia/file-info/20', { type: PlexMediaType.OtherVideos }],
+		]);
 		expect(wrapper.find('[data-cy="other-video-files-empty"]').exists()).toBe(false);
+		expect(wrapper.get('a[href="/other-videos/5?qualityId=6"]').text()).toContain('720p');
+		expect(wrapper.get('[data-cy="other-video-media-list"]').text()).not.toContain(item.title);
 		expect(wrapper.findAll('th').map((cell) => cell.text())).toEqual(expect.arrayContaining([
 			'Title',
 			'Quality',

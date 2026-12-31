@@ -1,18 +1,23 @@
 import { acceptHMRUpdate, defineStore } from 'pinia';
 import { reactive, computed, toRefs } from 'vue';
-import { defer, type Observable, of, Subject } from 'rxjs';
-import { map, take, catchError, finalize, shareReplay, takeUntil, tap } from 'rxjs/operators';
-import type { PlexMediaComparisonDetailsDTO, PlexMediaType, PlexMediaDTO, BaseResultDTO, PhotoAssetBrowseDTO } from '@dto';
-import { PhotoAssetKind, PhotoImageRepresentation } from '@dto';
+import { defer, EMPTY, from, type Observable, of, Subject } from 'rxjs';
+import { map, concatMap, take, catchError, finalize, shareReplay, takeUntil, tap } from 'rxjs/operators';
+import type { PlexMediaComparisonDetailsDTO, PlexMediaDTO, BaseResultDTO, PhotoAssetBrowseDTO, PlexMediaEnrichmentDTO, PlexMediaFileInfoDTO } from '@dto';
+import { PhotoAssetKind, PhotoImageRepresentation, PlexMediaType } from '@dto';
 import { StoreNames, type ISetupResult } from '@interfaces';
 import { plexMediaApi, plexPhotoApi } from '@api';
 import { axiosObservable } from '@api/base';
 import { useAccountStore } from '@store';
-import { cloneDeep, clamp } from 'lodash-es';
+import { chunk, cloneDeep, clamp } from 'lodash-es';
 import Log from 'consola';
 import type { AxiosRequestConfig } from 'axios';
 import { get, useDevicePixelRatio, useWindowSize } from '@vueuse/core';
 
+const FILE_INFO_BATCH_SIZE = 25;
+const fileInfoHierarchy = {
+	[PlexMediaType.TvShow]: { group: PlexMediaType.Season, playable: PlexMediaType.Episode },
+	[PlexMediaType.MusicArtist]: { group: PlexMediaType.MusicAlbum, playable: PlexMediaType.MusicTrack },
+};
 const PHOTO_IMAGE_CACHE_MAX_ENTRIES = 24;
 const PHOTO_IMAGE_CACHE_MAX_BYTES = 64 * 1024 * 1024;
 
@@ -69,6 +74,8 @@ export const useMediaStore = defineStore(StoreNames.MediaStore, () => {
 	let thumbnailGeneration = 0;
 	const accountStore = useAccountStore();
 
+	const fileInfoRequests = new Map<string, Observable<PlexMediaFileInfoDTO[]>>();
+	let stopFilePreload: (() => void) | undefined;
 	const photoImageCache = new Map<string, IPhotoImageCacheEntry>();
 	const photoImageUrls = new Map<string, IPhotoImageCacheEntry>();
 	const photoImageRequests = new Map<string, IPhotoImageRequest>();
@@ -86,6 +93,82 @@ export const useMediaStore = defineStore(StoreNames.MediaStore, () => {
 					type: mediaType,
 				})
 				.pipe(map((response) => response.value!));
+		},
+		getMediaEnrichment(mediaId: number, mediaType: PlexMediaType): Observable<PlexMediaEnrichmentDTO> {
+			return plexMediaApi.getMediaEnrichmentEndpoint(mediaId, { type: mediaType }, { handleErrorsLocally: true }).pipe(
+				map((response) => {
+					if (!response.isSuccess || !response.value) throw new Error('Media enrichment unavailable');
+					return response.value;
+				}),
+			);
+		},
+		getMediaFileInfo(mediaId: number, mediaType: PlexMediaType): Observable<PlexMediaFileInfoDTO[]> {
+			return fileInfoRequests.get(`${mediaType}:${mediaId}`) ?? requestFileInfo(mediaId, mediaType);
+		},
+		preloadMediaFileInfo(item: PlexMediaDTO): (() => void) | undefined {
+			stopFilePreload?.();
+			const cancel$ = new Subject<void>();
+			const requests: Observable<unknown>[] = [];
+			if (item.type === PlexMediaType.Movie || item.type === PlexMediaType.OtherVideos) {
+				if (!item.mediaData.length) return;
+				const request = requestFileInfo(item.id, item.type).pipe(
+					takeUntil(cancel$),
+					shareReplay({ bufferSize: 1, refCount: false }),
+				);
+				fileInfoRequests.set(`${item.type}:${item.id}`, request);
+				requests.push(request);
+			} else if (item.type === PlexMediaType.TvShow || item.type === PlexMediaType.MusicArtist) {
+				const { group, playable } = fileInfoHierarchy[item.type];
+				const ids = new Set<number>();
+				const inScope = (row: PlexMediaDTO) => row.plexServerId === item.plexServerId && row.plexLibraryId === item.plexLibraryId;
+				for (const container of item.children) {
+					if (container.type !== group || !inScope(container)) continue;
+					for (const row of container.children) {
+						if (row.type === playable && row.mediaData.length && inScope(row)) ids.add(row.id);
+					}
+				}
+				for (const mediaIds of chunk([...ids], FILE_INFO_BATCH_SIZE)) {
+					const batch = plexMediaApi.getMediaFileInfoBatchEndpoint(
+						{ rootType: item.type, rootId: item.id, mediaIds }, { handleErrorsLocally: true },
+					).pipe(
+						takeUntil(cancel$),
+						map(response => {
+							const files = new Map<number, PlexMediaFileInfoDTO[]>();
+							if (response.isSuccess) {
+								for (const entry of response.value ?? []) files.set(entry.mediaId, entry.files);
+							}
+							for (const id of mediaIds) {
+								if (!files.has(id)) fileInfoRequests.delete(`${playable}:${id}`);
+							}
+							return files;
+						}),
+						shareReplay({ bufferSize: 1, refCount: false }),
+					);
+					requests.push(batch);
+					for (const id of mediaIds) {
+						fileInfoRequests.set(`${playable}:${id}`, batch.pipe(map(files => {
+							const parts = files.get(id);
+							if (!parts) throw new Error('Media file information unavailable');
+							return parts;
+						})));
+					}
+				}
+			}
+
+			if (!requests.length) return;
+			const background = from(requests).pipe(
+				concatMap(request => request.pipe(catchError(() => EMPTY))),
+			).subscribe();
+			const stop = () => {
+				if (stopFilePreload !== stop) return;
+				background.unsubscribe();
+				cancel$.next();
+				cancel$.complete();
+				fileInfoRequests.clear();
+				stopFilePreload = undefined;
+			};
+			stopFilePreload = stop;
+			return stop;
 		},
 		getMediaComparisonDetails(mediaId: number, mediaType: PlexMediaType): Observable<PlexMediaComparisonDetailsDTO> {
 			return plexMediaApi
@@ -154,6 +237,7 @@ export const useMediaStore = defineStore(StoreNames.MediaStore, () => {
 			return mediaObject.url;
 		},
 		$reset() {
+			stopFilePreload?.();
 			thumbnailGeneration++;
 			for (const url of thumbnailUrls) URL.revokeObjectURL(url);
 			thumbnailUrls.clear();
@@ -165,6 +249,15 @@ export const useMediaStore = defineStore(StoreNames.MediaStore, () => {
 			Object.assign(state, cloneDeep(defaultState));
 		},
 	};
+
+	function requestFileInfo(mediaId: number, mediaType: PlexMediaType): Observable<PlexMediaFileInfoDTO[]> {
+		return plexMediaApi.getMediaFileInfoEndpoint(mediaId, { type: mediaType }, { handleErrorsLocally: true }).pipe(
+			map((response) => {
+				if (!response.isSuccess || !response.value) throw new Error('Media file information unavailable');
+				return response.value;
+			}),
+		);
+	}
 
 	function requestPhotoImage(
 		asset: PhotoAssetBrowseDTO,

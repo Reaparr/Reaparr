@@ -4,18 +4,13 @@
 		data-cy="other-video-media-list">
 		<q-item>
 			<QRow align="center">
-				<QCol cols="auto">
+				<QCol>
 					<q-checkbox
 						class="other-video-media-list-root-checkbox"
-						:aria-label="`${t('general.commands.selection')} ${mediaItem.title}`"
+						:label="t('components.media-list.select-all')"
 						data-cy="other-video-root-checkbox"
 						:model-value="rootSelected"
 						@update:model-value="rootSetSelected($event)" />
-				</QCol>
-				<QCol class="q-ml-md">
-					<QSubHeader bold>
-						{{ mediaItem.title }}
-					</QSubHeader>
 				</QCol>
 				<QCol
 					v-if="selectedCount"
@@ -29,6 +24,7 @@
 			</QRow>
 		</q-item>
 		<MediaQTable
+			:media-item="mediaItem"
 			:rows="mediaRows"
 			:selection="selection"
 			:download-media-factory="toOtherVideoPartDownloadMedia"
@@ -71,7 +67,7 @@ const mediaRows = computed((): PlexMediaSlimDTO[] => props.mediaItem.mediaData.m
 	searchTitle: mediaData.fileName,
 	sortIndex: mediaData.plexApiPartId,
 	year: props.mediaItem.year,
-	duration: mediaData.duration,
+	duration: Math.round(mediaData.duration / 1000),
 	mediaSize: mediaData.size,
 	childCount: 0,
 	grandChildCount: 0,

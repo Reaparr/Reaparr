@@ -138,6 +138,19 @@ describe('MediaOverviewStore - Filter / Search', () => {
 		expect(mock.history.get.filter((request) => request.url === '/api/PlexMedia').at(-1)).toMatchObject({ params: { q: '' } });
 	});
 
+	test.each([['genreId', '17'], ['qualityId', '7'], ['roleId', '83'], ['countryId', '37']] as const)('Should apply a detail link’s %s on the first library request', async (key, value) => {
+		// Arrange
+		useSettingsStore().displaySettings.allOverviewViewMode = PlexMediaType.Movie;
+		set(useRouteQuery<string>(key, ''), value);
+		mockEmptyMetadataAndMedia();
+
+		// Act
+		await subscribeSpyTo(useMediaOverviewStore().initializeLibrary(0)).onComplete();
+
+		// Assert
+		expect(mock.history.get.find(request => request.url === '/api/PlexMedia')?.params[key]).toBe(Number(value));
+	});
+
 	test('Should combine language filters in requests, restore them from route, and clear them', async () => {
 		// Arrange
 		useSettingsStore().displaySettings.allOverviewViewMode = PlexMediaType.Movie;

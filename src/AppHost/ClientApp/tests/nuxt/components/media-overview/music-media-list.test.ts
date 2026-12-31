@@ -7,7 +7,10 @@ import type { DownloadMediaDTO, PlexMediaDTO, PlexMediaDataDTO } from '@dto';
 import { AudioQuality, PlexMediaComparisonState, PlexMediaType, VideoQuality } from '@dto';
 import { baseSetup } from '@services-test-base';
 import MusicMediaList from '@/components/MediaOverview/MusicMediaList.vue';
-import { useDialogStore, useMediaOverviewStore } from '@store';
+import { useDialogStore, useMediaOverviewStore, useMediaStore } from '@store';
+import { of } from 'rxjs';
+import { flushPromises } from '@vue/test-utils';
+import { StreamType } from '@dto';
 import { listenMediaOverviewDownloadCommand, useMediaOverviewBarDownloadCommandBus, useMediaOverviewCommandsBus } from '@composables/event-bus';
 import { createI18n } from 'vue-i18n';
 import messages from '@/lang/en-US.json';
@@ -271,6 +274,44 @@ describe('MusicMediaList hierarchy selection', () => {
 		expect(commands[0]).toHaveLength(1);
 	});
 
+	test('Should inspect a track independently of an equal album ID and switch versions without selecting them', async () => {
+		// Arrange
+		const inspect = vi.spyOn(useMediaStore(), 'getMediaFileInfo').mockReturnValue(of([
+			{ plexApiMediaId: 70, plexApiPartId: 1, partIndex: 1, streams: [{ streamType: StreamType.Lyrics, language: 'Italian' }] },
+			{ plexApiMediaId: 70, plexApiPartId: 2, partIndex: 0, streams: [{ streamType: StreamType.Audio, codec: 'flac' }] },
+			{ plexApiMediaId: 71, plexApiPartId: 3, partIndex: 0, streams: [{ streamType: StreamType.Audio, codec: 'mp3' }] },
+		]));
+		const item = artistFixture();
+		Object.assign(item.children[0]!.children[0]!, { discNumber: 2, trackNumber: 5 });
+		const wrapper = await render(item);
+		const commands = captureDownloads();
+		await wrapper.get('[data-cy="music-album-7"] .q-item').trigger('click');
+		await trackCheckbox(wrapper, 7).trigger('click');
+		expect(inspect).not.toHaveBeenCalled();
+
+		// Act
+		await trackRow(wrapper, 7).get('.row-title').trigger('click');
+		await flushPromises();
+
+		// Assert
+		const dialog = document.querySelector('.media-info-dialog')!;
+		expect(inspect).toHaveBeenCalledExactlyOnceWith(7, PlexMediaType.MusicTrack);
+		expect(dialog.textContent).toContain('Disc 2');
+		expect(dialog.textContent).toContain('Track 5');
+		expect(dialog.textContent).not.toContain('Video');
+		expect([...dialog.querySelectorAll('.media-info-dialog__filename')].map(node => node.textContent)).toEqual(['disc-b.flac', 'disc-a.flac']);
+		expect(dialog.querySelector('.media-info-dialog__part')?.textContent).not.toContain('Italian');
+		expect(dialog.textContent).toContain('Lyrics');
+		expect(dialog.textContent).toContain('Italian');
+		dialog.querySelector<HTMLElement>('[role="tab"][aria-selected="false"]')!.click();
+		await flushPromises();
+		expect(document.querySelector('.media-info-dialog__title')?.textContent).toBe('Media information for alternate.mp3');
+		expect(dialog.textContent).not.toContain('Italian');
+		expect(trackCheckbox(wrapper, 7).attributes('aria-checked')).toBe('true');
+		expect(commands).toEqual([]);
+		expect(inspect).toHaveBeenCalledTimes(1);
+	});
+
 	test('Should render multipart tracks as standard table rows with automatic download selection', async () => {
 		// Arrange
 		const wrapper = await render();
@@ -406,7 +447,11 @@ describe('MusicMediaList hierarchy selection', () => {
 
 		// Act
 		await wrapper.get('[data-cy="music-comparison-album-7"]').trigger('click');
+		expect(open).toHaveBeenCalledExactlyOnceWith(item);
+		open.mockClear();
 		await trackComparison(wrapper, 7).get('button').trigger('click');
+		expect(open).toHaveBeenCalledExactlyOnceWith(item);
+		open.mockClear();
 		await trackComparison(wrapper, 8).get('button').trigger('click');
 
 		// Assert

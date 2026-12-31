@@ -174,7 +174,7 @@
 <script setup lang="ts">
 import { get, set } from '@vueuse/core';
 import type { Subscription } from 'rxjs';
-import { PlexMediaComparisonState, PlexMediaType, SortType } from '@dto';
+import { PlexMediaType, SortType } from '@dto';
 import type { DownloadMediaDTO, PlexMediaQualityDTO, PlexMediaSlimDTO } from '@dto';
 import {
 	useDialogStore,
@@ -184,7 +184,7 @@ import {
 	useSettingsStore,
 	useLibraryStore,
 } from '@store';
-import { getPlexMediaComparisonState, toDownloadMedia } from '@composables';
+import { canOpenMediaComparison, getPlexMediaComparisonState, toDownloadMedia } from '@composables';
 import Convert from '@class/Convert';
 import MediaPosterCard from './MediaPosterCard.vue';
 
@@ -217,14 +217,7 @@ const mediaType = computed(() => props.mediaItem?.type ?? PlexMediaType.Unknown)
 const hasDetailsAction = computed(() => Convert.mediaTypeToDetailsPath(props.mediaItem) !== null);
 const supportsComparison = computed(() => [PlexMediaType.Movie, PlexMediaType.TvShow, PlexMediaType.MusicArtist].includes(get(mediaType)));
 const supportsMediaQuality = computed(() => [PlexMediaType.Movie, PlexMediaType.TvShow, PlexMediaType.MusicArtist, PlexMediaType.OtherVideos].includes(get(mediaType)));
-const comparisonBadgeClickable = computed(() => {
-	return [
-		PlexMediaComparisonState.Missing,
-		PlexMediaComparisonState.HigherQuality,
-		PlexMediaComparisonState.Partial,
-		PlexMediaComparisonState.PartialAndHigherQuality,
-	].includes(getPlexMediaComparisonState(props.mediaItem));
-});
+const comparisonBadgeClickable = computed(() => canOpenMediaComparison(props.mediaItem));
 
 watch([
 	() => props.active, () => props.mediaItem.id, () => props.mediaItem.plexServerId,

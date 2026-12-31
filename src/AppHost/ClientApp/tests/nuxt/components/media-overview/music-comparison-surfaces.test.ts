@@ -148,7 +148,7 @@ describe('Music comparison overview surfaces', () => {
 	] as const)('Should gate table columns for %s without introducing unsupported quality or comparison', async (type, quality, comparison) => {
 		// Arrange / Act
 		const wrapper = await mountSuspended(MediaQTable, {
-			props: { rows: [item(type)], selection: null }, global: { plugins: plugins() },
+			props: { mediaItem: item(type), rows: [item(type)], selection: null }, global: { plugins: plugins() },
 		});
 		mounted.push(wrapper);
 

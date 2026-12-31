@@ -6,51 +6,11 @@
 				:media-item="mediaItem"
 				:summary-label="t('components.details-overview.summary')"
 				@action="onAction">
-				<template #details>
-					<tr>
-						<td class="media-info-column">
-							{{ t('components.other-video-details.duration') }}
-						</td>
-						<td class="media-info-column">
-							<QDuration :value="mediaItem.duration" />
-						</td>
-					</tr>
-					<tr>
-						<td class="media-info-column">
-							{{ t('components.other-video-details.size') }}
-						</td>
-						<td class="media-info-column">
-							<QFileSize :size="mediaItem.mediaSize" />
-						</td>
-					</tr>
-					<tr>
-						<td class="media-info-column">
-							{{ t('components.other-video-details.file-count') }}
-						</td>
-						<td class="media-info-column">
-							{{ mediaItem.mediaData.length }}
-						</td>
-					</tr>
-					<tr v-if="mediaItem.year > 0">
-						<td class="media-info-column">
-							{{ t('components.other-video-details.year') }}
-						</td>
-						<td class="media-info-column">
-							{{ mediaItem.year }}
-						</td>
-					</tr>
-					<tr
-						v-for="date in dates"
-						:key="date.key">
-						<td class="media-info-column">
-							{{ date.label }}
-						</td>
-						<td class="media-info-column">
-							<QDateTime
-								:text="date.value"
-								short-date />
-						</td>
-					</tr>
+				<template #availability>
+					<div class="media-detail-availability__item">
+						<strong>{{ t('components.other-video-details.file-count') }}</strong>
+						<span>{{ mediaItem.mediaData.length }}</span>
+					</div>
 				</template>
 				<OtherVideoMediaList
 					:key="`${libraryId}-${mediaItem.id}`"
@@ -129,11 +89,6 @@ useSubscription(requests.pipe(
 const libraryId = computed(() => Number(route.params.libraryId));
 const videoId = computed(() => Number(route.params.videoId));
 const validRoute = computed(() => [get(libraryId), get(videoId)].every((id) => Number.isSafeInteger(id) && id > 0));
-const dates = computed(() => [
-	{ key: 'originallyAvailableAt', label: t('components.other-video-details.originally-available'), value: get(mediaItem)?.originallyAvailableAt },
-	{ key: 'addedAt', label: t('components.other-video-details.added-at'), value: get(mediaItem)?.addedAt },
-	{ key: 'updatedAt', label: t('components.other-video-details.updated-at'), value: get(mediaItem)?.updatedAt },
-].filter((date): date is { key: string; label: string; value: string } => !!date.value && Number.isFinite(Date.parse(date.value)) && !date.value.startsWith('0001-')));
 
 watch([libraryId, videoId], requestDetail, { immediate: true, flush: 'sync' });
 

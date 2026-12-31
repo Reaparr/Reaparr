@@ -1,24 +1,13 @@
 <template>
 	<q-list v-if="mediaRows.length > 0">
-		<q-item>
-			<QRow align="center">
-				<QCol class="q-ml-md">
-					<QSubHeader bold>
-						{{ mediaItem?.title ?? t('general.error.unknown') }}
-					</QSubHeader>
-				</QCol>
-				<QCol
-					v-if="selectedCount"
-					cols="auto">
-					<span
-						class="text-weight-bold"
-						data-cy="movie-media-list-root-total-selected-count">
-						{{ t('components.media-list.selected-count', { selectedCount }) }}
-					</span>
-				</QCol>
-			</QRow>
-		</q-item>
+		<div
+			v-if="selectedCount"
+			class="text-right text-weight-bold q-px-md q-py-xs"
+			data-cy="movie-media-list-root-total-selected-count">
+			{{ t('components.media-list.selected-count', { selectedCount }) }}
+		</div>
 		<MediaQTable
+			:media-item="mediaItem"
 			:rows="mediaRows"
 			single-selection
 			:selection="selection"
@@ -69,7 +58,7 @@ const mediaRows = computed((): PlexMediaSlimDTO[] => {
 			searchTitle: title,
 			sortIndex: mediaData.plexApiPartId,
 			year: props.mediaItem.year,
-			duration: sumBy(parts, 'duration'),
+			duration: Math.round(sumBy(parts, 'duration') / 1000),
 			mediaSize: sumBy(parts, 'size'),
 			childCount: 0,
 			grandChildCount: 0,

@@ -6,24 +6,6 @@
 				:media-item="mediaItemDetail"
 				:summary-label="t('components.details-overview.summary')"
 				@action="onAction">
-				<template #details>
-					<tr>
-						<td class="media-info-column">
-							{{ t('components.details-overview.total-duration') }}
-						</td>
-						<td class="media-info-column">
-							<QDuration :value="mediaItemDetail?.duration ?? -1" />
-						</td>
-					</tr>
-					<tr>
-						<td class="media-info-column">
-							{{ t('components.details-overview.media-count-label') }}
-						</td>
-						<td class="media-info-column">
-							{{ mediaCountFormatted }}
-						</td>
-					</tr>
-				</template>
 				<MediaList
 					use-q-table
 					:media-item="mediaItemDetail"
@@ -46,7 +28,6 @@ import { take } from 'rxjs/operators';
 import { type PlexMediaDTO, PlexMediaType } from '@dto';
 import { useRouter } from 'vue-router';
 import type { IMediaOverviewBarActions } from '@interfaces';
-import { sum } from 'lodash-es';
 import {
 	definePageMeta, listenMediaOverviewDownloadCommand, useDialogStore, useDownloadStore,
 	useI18n,
@@ -72,24 +53,6 @@ const settingsStore = useSettingsStore();
 const router = useRouter();
 const { t } = useI18n();
 
-const mediaCountFormatted = computed(() => {
-	const item = get(mediaItemDetail);
-	if (item) {
-		switch (item.type) {
-			case PlexMediaType.Movie:
-				return t('components.details-overview.one-movie-count');
-			case PlexMediaType.TvShow:
-				return t('components.details-overview.media-count', {
-					seasonCount: item.childCount,
-					episodeCount: sum(item.children?.map((x) => x.childCount)),
-				});
-			default:
-				throw new Error(`Library type ${item.type} is not supported in the media count`);
-		}
-	}
-
-	return 'unknown media count';
-});
 const libraryId = computed(() => +(route.params.libraryId as string));
 const mediaId = computed(() => +(route.params.tvShowId as string));
 

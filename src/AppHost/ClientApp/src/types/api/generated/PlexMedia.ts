@@ -11,11 +11,16 @@
  */
 
 import type { RequestParams } from "./http-client";
+import { ContentType } from "./http-client";
 
 import type {
+  GetMediaFileInfoBatchEndpointRequest,
   PlexMediaComparisonDetailsDTO,
   PlexMediaComparisonState,
   PlexMediaDTO,
+  PlexMediaEnrichmentDTO,
+  PlexMediaFileInfoBatchItemDTO,
+  PlexMediaFileInfoDTO,
   PlexMediaStatisticsDTO,
   PlexMediaType,
 } from "./data-contracts";
@@ -115,6 +120,73 @@ export class PlexMedia {
       responseType: "json",
       ...params,
     }).pipe(apiCheckPipe<PlexMediaDTO>);
+
+  /**
+   * No description
+   * * @tags Plexmedia
+   * @name GetMediaEnrichmentEndpoint
+   * @request GET:/api/PlexMedia/enrichment/{plexMediaId}
+   * @secure
+   */
+  getMediaEnrichmentEndpoint = (
+    plexMediaId: number,
+    query: {
+      type: PlexMediaType;
+    },
+    params: RequestParams = {},
+  ) =>
+    axiosObservable<PlexMediaEnrichmentDTO>({
+      url: `/api/PlexMedia/enrichment/${plexMediaId}`,
+      method: "GET",
+      params: query,
+      secure: true,
+      responseType: "json",
+      ...params,
+    }).pipe(apiCheckPipe<PlexMediaEnrichmentDTO>);
+
+  /**
+   * No description
+   * * @tags Plexmedia
+   * @name GetMediaFileInfoBatchEndpoint
+   * @request POST:/api/PlexMedia/file-info/batch
+   * @secure
+   */
+  getMediaFileInfoBatchEndpoint = (
+    data: GetMediaFileInfoBatchEndpointRequest,
+    params: RequestParams = {},
+  ) =>
+    axiosObservable<PlexMediaFileInfoBatchItemDTO[]>({
+      url: `/api/PlexMedia/file-info/batch`,
+      method: "POST",
+      data: data,
+      secure: true,
+      type: ContentType.Json,
+      responseType: "json",
+      ...params,
+    }).pipe(apiCheckPipe<PlexMediaFileInfoBatchItemDTO[]>);
+
+  /**
+   * No description
+   * * @tags Plexmedia
+   * @name GetMediaFileInfoEndpoint
+   * @request GET:/api/PlexMedia/file-info/{plexMediaId}
+   * @secure
+   */
+  getMediaFileInfoEndpoint = (
+    plexMediaId: number,
+    query: {
+      type: PlexMediaType;
+    },
+    params: RequestParams = {},
+  ) =>
+    axiosObservable<PlexMediaFileInfoDTO[]>({
+      url: `/api/PlexMedia/file-info/${plexMediaId}`,
+      method: "GET",
+      params: query,
+      secure: true,
+      responseType: "json",
+      ...params,
+    }).pipe(apiCheckPipe<PlexMediaFileInfoDTO[]>);
 
   /**
    * @description Proxies image bytes from Plex servers with CORS headers.
@@ -219,6 +291,31 @@ export class PlexMediaPaths {
   ) =>
     queryString.stringifyUrl({
       url: `/api/PlexMedia/detail/${plexMediaId}`,
+      query,
+    });
+
+  static getMediaEnrichmentEndpoint = (
+    plexMediaId: number,
+    query: {
+      type: PlexMediaType;
+    },
+  ) =>
+    queryString.stringifyUrl({
+      url: `/api/PlexMedia/enrichment/${plexMediaId}`,
+      query,
+    });
+
+  static getMediaFileInfoBatchEndpoint = () =>
+    queryString.stringifyUrl({ url: `/api/PlexMedia/file-info/batch` });
+
+  static getMediaFileInfoEndpoint = (
+    plexMediaId: number,
+    query: {
+      type: PlexMediaType;
+    },
+  ) =>
+    queryString.stringifyUrl({
+      url: `/api/PlexMedia/file-info/${plexMediaId}`,
       query,
     });
 

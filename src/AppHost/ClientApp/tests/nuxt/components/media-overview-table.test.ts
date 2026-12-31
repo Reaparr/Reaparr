@@ -105,7 +105,7 @@ describe('MediaOverviewTable and MediaQTable', () => {
 		});
 		const downloadMediaFactory = vi.fn((): DownloadMediaDTO[] => []);
 		const wrapper = await mountSuspended(MediaQTable, {
-			props: { rows: [mediaRow], selection: null, downloadMediaFactory },
+			props: { mediaItem: mediaRow, rows: [mediaRow], selection: null, downloadMediaFactory },
 			global: { plugins: plugins() },
 		});
 		mounted.push(wrapper);
@@ -113,7 +113,7 @@ describe('MediaOverviewTable and MediaQTable', () => {
 
 		// Act
 		sharedTable.vm.$emit('selection', [mediaRow]);
-		await wrapper.get('tbody tr td:last-child button').trigger('click');
+		await wrapper.get('tbody tr button[aria-label="Download"]').trigger('click');
 
 		// Assert
 		expect(wrapper.emitted('selection')).toEqual([[

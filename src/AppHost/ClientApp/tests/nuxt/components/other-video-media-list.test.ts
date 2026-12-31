@@ -1,10 +1,12 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
+import { of } from 'rxjs';
+import { flushPromises } from '@vue/test-utils';
 import { createPinia, setActivePinia, type Pinia } from 'pinia';
 import { mountSuspended } from '@nuxt/test-utils/runtime';
 import { baseSetup, baseVars, getAxiosMock } from '@services-test-base';
 import { generatePlexMedia } from '@mock';
 import { AudioQuality, PlexMediaType, VideoQuality, type DownloadMediaDTO, type PlexMediaDTO } from '@dto';
-import { useMediaOverviewStore } from '@store';
+import { useMediaOverviewStore, useMediaStore } from '@store';
 import { listenMediaOverviewDownloadCommand, useMediaOverviewBarDownloadCommandBus, useMediaOverviewCommandsBus } from '@composables/event-bus';
 import OtherVideoMediaList from '@/components/MediaOverview/OtherVideoMediaList.vue';
 import { createI18n } from 'vue-i18n';
@@ -25,6 +27,7 @@ describe('OtherVideoMediaList - individual video selection', () => {
 	afterEach(() => {
 		mounted.forEach((wrapper) => wrapper.unmount());
 		mounted.length = 0;
+		vi.restoreAllMocks();
 		useMediaOverviewCommandsBus().reset();
 		useMediaOverviewBarDownloadCommandBus().reset();
 	});
@@ -49,6 +52,7 @@ describe('OtherVideoMediaList - individual video selection', () => {
 	}
 	async function render(mediaItem = video()) {
 		const wrapper = await mountSuspended(OtherVideoMediaList, {
+			attachTo: document.body,
 			props: { mediaItem },
 			global: { plugins: [pinia, createI18n({ legacy: false, locale: 'en-US', messages: { 'en-US': messages } })] },
 		});
@@ -60,6 +64,56 @@ describe('OtherVideoMediaList - individual video selection', () => {
 		listenMediaOverviewDownloadCommand((command) => commands.push(command));
 		return commands;
 	}
+
+	test('Should open media information without changing selection or triggering download', async () => {
+		// Arrange
+		const inspect = vi.spyOn(useMediaStore(), 'getMediaFileInfo').mockReturnValue(of([]));
+		const wrapper = await render();
+		const commands = captureDownloads();
+		await wrapper.get('[data-cy="other-video-root-checkbox"]').trigger('click');
+		expect(inspect).not.toHaveBeenCalled();
+
+		// Act
+		const opener = wrapper.get('[data-cy="media-info-open-30"]');
+		await opener.trigger('click');
+		await flushPromises();
+
+		// Assert
+		expect(inspect).toHaveBeenCalledExactlyOnceWith(20, PlexMediaType.OtherVideos);
+		expect(document.querySelector('.media-info-dialog__title')?.textContent).toBe('Media information for alternative.mkv');
+		document.querySelector<HTMLButtonElement>('[data-cy="dialog-close-button"]')!.click();
+		await vi.waitFor(() => expect(document.querySelector('.media-info-dialog')).toBeNull());
+		expect(document.activeElement).toBe(opener.element);
+		expect(commands).toEqual([]);
+		expect(wrapper.get('[data-cy="other-video-root-checkbox"]').attributes('aria-checked')).toBe('true');
+	});
+
+	test('Should open all parts from a mobile card without changing the selected source', async () => {
+		// Arrange
+		const inspect = vi.spyOn(useMediaStore(), 'getMediaFileInfo').mockReturnValue(of([]));
+		const wrapper = await render();
+		const screen = wrapper.vm.$q.screen.lt;
+		const previous = screen.md;
+		try {
+			screen.md = true;
+			await wrapper.vm.$nextTick();
+			const card = wrapper.get('[data-cy="media-q-table-mobile-card"]');
+			await card.get('.q-checkbox').trigger('click');
+			expect(inspect).not.toHaveBeenCalled();
+
+			// Act
+			await card.trigger('click');
+			await flushPromises();
+
+			// Assert
+			expect(inspect).toHaveBeenCalledExactlyOnceWith(20, PlexMediaType.OtherVideos);
+			expect([...document.querySelectorAll('[data-cy="media-info-dialog"] .media-info-dialog__filename')].map(node => node.textContent))
+				.toEqual(['part-1.mp4', 'part-2.mp4']);
+			expect(card.get('.q-checkbox').attributes('aria-checked')).toBe('true');
+		} finally {
+			screen.md = previous;
+		}
+	});
 
 	test('Should replace one explicit source with another source', async () => {
 		// Arrange

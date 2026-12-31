@@ -6,23 +6,11 @@
 				:media-item="mediaItemDetail"
 				:summary-label="t('components.details-overview.summary')"
 				@action="onAction">
-				<template #details>
-					<tr>
-						<td class="media-info-column">
-							{{ t('components.details-overview.total-duration') }}
-						</td>
-						<td class="media-info-column">
-							<QDuration :value="mediaItemDetail?.duration ?? -1" />
-						</td>
-					</tr>
-					<tr>
-						<td class="media-info-column">
-							{{ t('components.details-overview.media-count-label') }}
-						</td>
-						<td class="media-info-column">
-							{{ movieMediaCountFormatted }}
-						</td>
-					</tr>
+				<template #availability>
+					<div v-if="movieFileCount > 1" class="media-detail-availability__item">
+						<strong>{{ t('components.details-overview.available-files') }}</strong>
+						<span>{{ movieFileCount }}</span>
+					</div>
 				</template>
 				<MovieMediaList :media-item="mediaItemDetail" />
 			</MediaDetailsLayout>
@@ -68,18 +56,8 @@ const { t } = useI18n();
 
 const libraryId = computed(() => +(route.params.libraryId as string));
 const mediaId = computed(() => +(route.params.movieId as string));
-const movieFileCount = computed((): number => {
-	const item = get(mediaItemDetail);
-	return item?.mediaData.length || item?.qualities.length || 1;
-});
-const movieMediaCountFormatted = computed((): string => {
-	const count = get(movieFileCount);
-	if (count === 1) {
-		return t('components.details-overview.one-movie-count');
-	}
+const movieFileCount = computed(() => new Set(get(mediaItemDetail)?.mediaData.map(file => file.plexApiMediaId)).size);
 
-	return t('components.details-overview.movie-file-count', { movieFileCount: count });
-});
 
 listenMediaOverviewDownloadCommand((command) => {
 	const [first] = command;

@@ -19,7 +19,7 @@ import queryString from "query-string";
 
 export class Telemetry {
   /**
-   * @description Returns the public browser telemetry configuration and existing application account identity, or null when telemetry is unconfigured.
+   * @description Returns the public browser telemetry configuration and existing application account identity, or null when telemetry is disabled or unavailable.
    * * @tags Telemetry
    * @name GetBrowserTelemetryBootstrapEndpoint
    * @summary Gets the browser telemetry bootstrap configuration.

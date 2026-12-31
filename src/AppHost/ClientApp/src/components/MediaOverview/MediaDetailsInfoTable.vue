@@ -12,34 +12,30 @@
 							{{ props.title }}
 						</td>
 					</tr>
+					<slot name="metadata" />
 					<slot />
 					<template v-if="props.showSummary && hasSummary">
 						<slot name="summary">
-							<tr class="media-summary-row">
+							<tr class="media-summary-row q-tr--no-hover">
 								<td
 									colspan="2"
 									class="media-info-column media-summary-column">
-									<a
-										href="#"
-										class="media-summary-trigger"
+									<span class="media-summary-label">{{ props.summaryLabel }}</span>
+									<span ref="preview" class="media-summary-preview">{{ summaryText }}</span>
+									<q-btn
+										v-if="truncated"
+										flat dense no-caps
+										class="media-summary-read-more"
 										data-cy="media-summary-read-more"
-										@click.prevent="openSummaryDialog">
-										<span class="media-summary-label">
-											{{ props.summaryLabel }}
-										</span>
-										<span class="media-summary-preview">
-											{{ summaryPreview }}
-										</span>
-										<span class="media-summary-read-more">
-											{{ t('components.details-overview.read-more') }}
-										</span>
-									</a>
+										:label="t('components.details-overview.read-more')"
+										@click="openSummaryDialog" />
 								</td>
 							</tr>
 						</slot>
 					</template>
 				</tbody>
 			</q-markup-table>
+			<slot name="after-summary" />
 		</q-card-section>
 	</q-card>
 	<QCardDialog
@@ -75,14 +71,12 @@
 </template>
 
 <script setup lang="ts">
-import { get } from '@vueuse/core';
+import { get, set, useResizeObserver } from '@vueuse/core';
 import { DialogType } from '@enums';
 import { useDialogStore } from '@store';
 
 defineOptions({ inheritAttrs: false });
 
-// shortcut: 600 characters, increase when detail tables gain more vertical space.
-const SUMMARY_PREVIEW_LENGTH = 600;
 const props = withDefaults(defineProps<{
 	title: string;
 	summaryLabel: string;
@@ -98,12 +92,14 @@ const dialogStore = useDialogStore();
 
 const summaryText = computed(() => props.summary?.trim() ?? '');
 const hasSummary = computed(() => get(summaryText).length > 0);
-const summaryPreview = computed(() => {
-	const summary = get(summaryText);
-	return summary.length > SUMMARY_PREVIEW_LENGTH
-		? `${summary.slice(0, SUMMARY_PREVIEW_LENGTH).trimEnd()}...`
-		: summary;
-});
+const preview = useTemplateRef<HTMLElement>('preview');
+const truncated = shallowRef(false);
+function measurePreview(): void {
+	const element = get(preview);
+	set(truncated, !!element && element.scrollHeight > element.clientHeight);
+}
+useResizeObserver(preview, measurePreview);
+watch([preview, summaryText], measurePreview, { flush: 'post' });
 const summaryParagraphs = computed(() => get(summaryText)
 	.split(/\r?\n+/)
 	.map((paragraph) => paragraph.trim())
@@ -166,34 +162,20 @@ function openSummaryDialog(): void {
 	vertical-align: top;
 }
 
-.media-summary-trigger {
-	display: block;
-	color: inherit;
-	cursor: pointer;
-	text-decoration: none;
-
-	&:focus-visible {
-		outline: 2px solid var(--q-primary);
-		outline-offset: 2px;
-	}
-}
-
 .media-summary-preview {
 	display: -webkit-box;
 	line-clamp: 3;
 	-webkit-box-orient: vertical;
 	-webkit-line-clamp: 3;
-	max-height: 4.2rem;
+	line-height: 1.4;
 	overflow: hidden;
 	overflow-wrap: anywhere;
 	white-space: pre-wrap;
 }
 
 .media-summary-read-more {
-	display: block;
 	margin-top: 0.25rem;
-	color: var(--q-primary);
-	text-decoration: underline;
+	text-decoration: underline var(--q-primary);
 }
 
 .media-summary-dialog__content {
@@ -239,9 +221,8 @@ function openSummaryDialog(): void {
 		}
 
 		.media-summary-preview {
-			line-clamp: 6;
-			-webkit-line-clamp: 6;
-			max-height: 8.4rem;
+			line-clamp: 4;
+			-webkit-line-clamp: 4;
 		}
 	}
 }

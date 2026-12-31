@@ -61,6 +61,7 @@ describe('Music artist details page', () => {
 		pinia = createPinia();
 		setActivePinia(pinia);
 		route.params = reactive({ id: '4', artistId: '12' });
+		vi.spyOn(useMediaStore(), 'getMediaEnrichment').mockReturnValue(of({ links: [] }));
 	});
 	afterEach(() => {
 		mounted.forEach((wrapper) => wrapper.unmount());
@@ -99,11 +100,9 @@ describe('Music artist details page', () => {
 		expect(wrapper.get('.media-title').text()).toBe('Artist');
 		expect(wrapper.get('[data-cy="music-media-list-empty"]').text()).toBe('No albums found');
 		const info = wrapper.get('.media-info-container');
-		expect(info.find('.media-info-detail-grid').exists()).toBe(true);
-		expect(info.findAll('.media-info-detail-column')).toHaveLength(2);
-		expect(info.text()).not.toContain('Albums');
-		expect(info.text()).not.toContain('Tracks');
-		expect(info.text()).toContain('Originally available');
+		expect(info.text()).not.toMatch(/Albums|Tracks|Total size/);
+		expect(wrapper.find('[data-cy="media-detail-availability"]').exists()).toBe(false);
+		expect(info.text()).toContain('Jan 2, 1912');
 		expect(info.text()).not.toContain('Updated');
 	});
 
@@ -135,9 +134,11 @@ describe('Music artist details page', () => {
 		const wrapper = await render();
 
 		// Assert
-		const genres = wrapper.get('[data-cy="music-detail-genres"]');
+		const genres = wrapper.get('[data-cy="media-detail-availability"]');
 		expect(genres.text()).toContain('Genres');
-		expect(genres.text()).toContain('Soul, Pop');
+		expect(genres.get('a[href="/music/4?genreId=1"]').text()).toBe('Soul');
+		expect(genres.get('a[href="/music/4?genreId=2"]').text()).toBe('Pop');
+		expect(wrapper.get('.music-media-list__root').text()).not.toContain('Artist');
 	});
 
 	test('Should discard an old response after direct navigation to another artist', async () => {

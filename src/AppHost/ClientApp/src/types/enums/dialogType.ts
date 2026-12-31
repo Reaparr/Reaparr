@@ -20,6 +20,8 @@ export enum DialogType {
 	GlobalDownloadScheduleDialog = 'global-download-schedule-dialog',
 	HelpInfoDialog = 'help-info-dialog',
 	MediaDownloadConfirmationDialog = 'media-download-confirmation-dialog',
+	MediaInfoDialog = 'media-info-dialog',
+	MediaPosterDialog = 'media-poster-dialog',
 	MediaComparisonDetailsDialog = 'media-comparison-details-dialog',
 	MediaSelectionDialog = 'media-selection-dialog',
 	MediaOptionsDialog = 'media-options-dialog',

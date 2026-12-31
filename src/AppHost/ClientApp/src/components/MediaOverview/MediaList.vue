@@ -1,20 +1,15 @@
 <template>
-	<q-list v-if="mediaItem?.children?.length ?? -1 > 0">
+	<q-list v-if="mediaItem?.children?.length ?? -1 > 0" :class="{ 'media-list--seasons': useQTable }">
 		<!--	Root item	-->
 		<q-item>
 			<QRow align="center">
-				<QCol cols="auto">
+				<QCol>
 					<q-checkbox
 						class="media-list-checkbox"
-						:aria-label="`${t('general.commands.selection')} ${mediaItem?.title ?? t('general.error.unknown')}`"
+						:label="t('components.media-list.select-all')"
 						data-cy="media-list-root-checkbox"
 						:model-value="rootSelected"
 						@update:model-value="rootSetSelected($event)" />
-				</QCol>
-				<QCol class="q-ml-md">
-					<QSubHeader bold>
-						{{ mediaItem?.title ?? t('general.error.unknown') }}
-					</QSubHeader>
 				</QCol>
 				<!--	Total selected count	-->
 				<QCol
@@ -50,8 +45,8 @@
 							:model-value="isSelected(child.id)"
 							@update:model-value="setSelected(child.id, child.children, $event)" />
 					</QCol>
-					<QCol class="q-ml-md">
-						<QSubHeader bold>
+					<QCol :class="{ 'q-ml-md': !useQTable }">
+						<QSubHeader bold class="media-list-heading">
 							{{ child.title }}
 							<span class="text-weight-light q-ml-md">
 								{{ t('components.media-list.episode-count', { episodeCount: child.childCount }) }}
@@ -81,6 +76,7 @@
 			<template #default>
 				<MediaQTable
 					v-if="useQTable"
+					:media-item="mediaItem!"
 					:rows="child.children"
 					:selection="getSelected(child.id)"
 					@selection="onSelection(child.id, $event)" />
@@ -299,6 +295,31 @@ defineExpose({
 </script>
 
 <style lang="scss">
+.media-list--seasons {
+	--season-title-gap: 12px;
+
+	@media (max-width: $breakpoint-sm-max) {
+		--season-title-gap: 8px;
+	}
+
+	.media-list-heading {
+		padding-inline-start: var(--season-title-gap);
+	}
+
+	.media-list-checkbox .q-checkbox__label {
+		padding-inline-start: calc(var(--season-title-gap) + 4px);
+	}
+
+	.q-table tr > :first-child .q-checkbox {
+		width: 40px;
+		justify-content: center;
+	}
+
+	.media-q-table-card {
+		padding-inline-start: 16px;
+	}
+}
+
 .media-list-checkbox {
 	min-width: 44px;
 	min-height: 44px;

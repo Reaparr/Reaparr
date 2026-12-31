@@ -9,7 +9,7 @@
 		<template v-else>
 			<div
 				v-if="imageUrl"
-				class="media-poster">
+				class="media-poster relative-position">
 				<q-img
 					loading="lazy"
 					:src="imageUrl"
@@ -17,33 +17,20 @@
 					no-spinner
 					crossorigin="anonymous"
 					class="media-poster--image"
-					:alt="mediaItem.title">
-					<template #default>
-						<!--	Overlay	-->
-						<div :class="['media-poster--overlay', 'white--text']">
-							<MediaPosterImageContent
-								:media-item="mediaItem"
-								:actions="actions"
-								:all-media-mode="allMediaMode"
-								:thumb-width="thumbWidth"
-								:thumb-height="thumbHeight"
-								@download="$emit('download', $event)"
-								@open-media-details="$emit('open-media-details')" />
-						</div>
-					</template>
-					<template #error>
-						<!--	Show fallback image	-->
-						<MediaPosterImageContent
-							fallback
-							:actions="actions"
-							:media-item="mediaItem"
-							:all-media-mode="allMediaMode"
-							:thumb-width="thumbWidth"
-							:thumb-height="thumbHeight"
-							@download="$emit('download', $event)"
-							@open-media-details="$emit('open-media-details')" />
-					</template>
-				</q-img>
+					:alt="mediaItem.title"
+					@load="imageReady = true"
+					@error="imageUrl = ''" />
+				<button
+					v-if="imageReady"
+					type="button"
+					class="media-poster__enlarge absolute-full"
+					data-cy="media-poster-enlarge"
+					aria-haspopup="dialog"
+					:aria-label="$t('components.media-poster-image-content.enlarge', { title: mediaItem.title })"
+					@click="showPoster = true">
+					<q-icon name="mdi-magnify-plus-outline" size="24px" class="media-poster__zoom" aria-hidden="true" />
+				</button>
+				<MediaPosterDialog v-if="showPoster" :media-item="mediaItem" :preview="imageUrl" @close="showPoster = false" />
 			</div>
 			<!--	Show fallback image	-->
 			<MediaPosterImageContent
@@ -69,7 +56,6 @@ import { useSettingsStore, useMediaStore } from '@store';
 
 const props = withDefaults(defineProps<{
 	mediaItem: PlexMediaSlimDTO;
-	overlay?: boolean;
 	actions?: boolean;
 	allMediaMode?: boolean;
 	active?: boolean;
@@ -77,7 +63,6 @@ const props = withDefaults(defineProps<{
 	thumbWidth?: number;
 	thumbHeight?: number;
 }>(), {
-	overlay: false,
 	actions: false,
 	allMediaMode: false,
 	active: true,
@@ -87,6 +72,8 @@ const props = withDefaults(defineProps<{
 let currentSubscription: Subscription | null = null;
 
 const imageUrl = ref('');
+const imageReady = shallowRef(false);
+const showPoster = shallowRef(false);
 const loading = ref(true);
 
 const settingsStore = useSettingsStore();
@@ -101,6 +88,8 @@ watch([
 	() => props.mediaItem.plexApiRatingKey, () => props.mediaItem.plexApiMetaDataKey, () => props.mediaItem.hasThumb,
 	() => mediaStore.canRequestThumbnail(props.mediaItem.plexServerId),
 ], ([isActive]) => {
+	set(showPoster, false);
+	set(imageReady, false);
 	if (isActive) {
 		loadThumbnail(props.mediaItem);
 	}
@@ -122,13 +111,13 @@ function loadThumbnail(mediaItem: PlexMediaSlimDTO) {
 		return;
 	}
 
-	const useLowQualityPoster = settingsStore.generalSettings.useLowQualityPosterImages;
+	const scale = settingsStore.generalSettings.useLowQualityPosterImages ? 1 : 1.5;
 	currentSubscription = mediaStore.getMediaThumbnailUrl({
 		plexServerId: mediaItem.plexServerId,
 		plexKey: mediaItem.plexApiRatingKey.toString(),
 		metaDataKey: mediaItem.plexApiMetaDataKey,
-		width: useLowQualityPoster ? props.thumbWidth : props.thumbWidth * 1.5,
-		height: useLowQualityPoster ? props.thumbHeight : props.thumbHeight * 1.5,
+		width: Math.round(props.thumbWidth * scale),
+		height: Math.round(props.thumbHeight * scale),
 	}).subscribe({
 		next: (url) => {
 			set(imageUrl, url);
@@ -175,22 +164,36 @@ defineEmits<IMediaActionEmits>();
     padding: 0;
   }
 
-  &--overlay {
-    @extend .background-xl;
-    width: 100%;
-    height: 100%;
-    opacity: 0;
-    margin: 0;
-    transition: opacity 0.2s ease-in-out;
+  &__enlarge {
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+
+    &:hover .media-poster__zoom,
+    &:focus-visible .media-poster__zoom {
+      visibility: visible;
+    }
+
+    &:focus-visible {
+      outline: 3px solid white;
+      outline-offset: -5px;
+      box-shadow: inset 0 0 0 6px black;
+    }
   }
 
-  &:hover {
-    .media-poster--overlay {
-      opacity: 0.8;
+  &__zoom {
+    position: absolute;
+    right: 0.5rem;
+    bottom: 0.5rem;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    background: rgb(0 0 0 / 75%);
+    color: white;
+    pointer-events: none;
 
-      .q-btn {
-        opacity: 1;
-      }
+    @media (hover: hover) {
+      visibility: hidden;
     }
   }
 

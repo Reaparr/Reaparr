@@ -25,6 +25,15 @@ export function getPlexMediaComparisonState(mediaItem: PlexMediaSlimDTO): PlexMe
 	return getPlexMediaComparisonStateFromId(mediaItem.comparisonId);
 }
 
+export function canOpenMediaComparison(item: PlexMediaSlimDTO): boolean {
+	return [
+		PlexMediaComparisonState.Missing,
+		PlexMediaComparisonState.HigherQuality,
+		PlexMediaComparisonState.Partial,
+		PlexMediaComparisonState.PartialAndHigherQuality,
+	].includes(getPlexMediaComparisonState(item));
+}
+
 export function translateMediaComparisonState(state: PlexMediaComparisonState): string {
 	const { $i18n } = useNuxtApp();
 	const { t } = $i18n;

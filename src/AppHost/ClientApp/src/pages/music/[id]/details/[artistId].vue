@@ -6,69 +6,11 @@
 				:media-item="mediaItemDetail"
 				:summary-label="t('components.details-overview.summary')"
 				@action="onAction">
-				<template #details>
-					<tr>
-						<td
-							colspan="2"
-							class="media-info-column">
-							<div class="media-info-detail-grid">
-								<div class="media-info-detail-column">
-									<div class="media-info-detail-field">
-										<div class="media-info-detail-label">
-											{{ t('components.music-details.duration') }}
-										</div>
-										<div class="media-info-detail-value">
-											<QDuration :value="mediaItemDetail.duration" />
-										</div>
-									</div>
-									<div class="media-info-detail-field">
-										<div class="media-info-detail-label">
-											{{ t('components.music-details.size') }}
-										</div>
-										<div class="media-info-detail-value">
-											<QFileSize :size="mediaItemDetail.mediaSize" />
-										</div>
-									</div>
-									<div
-										v-if="mediaItemDetail.year > 0"
-										class="media-info-detail-field">
-										<div class="media-info-detail-label">
-											{{ t('components.music-details.year') }}
-										</div>
-										<div class="media-info-detail-value">
-											{{ mediaItemDetail.year }}
-										</div>
-									</div>
-									<div
-										v-if="mediaItemDetail.genres?.length"
-										class="media-info-detail-field"
-										data-cy="music-detail-genres">
-										<div class="media-info-detail-label">
-											{{ t('components.music-details.genres') }}
-										</div>
-										<div class="media-info-detail-value">
-											{{ mediaItemDetail.genres?.map((genre) => genre.name).join(', ') }}
-										</div>
-									</div>
-								</div>
-								<div class="media-info-detail-column">
-									<div
-										v-for="date in dates"
-										:key="date.key"
-										class="media-info-detail-field">
-										<div class="media-info-detail-label">
-											{{ date.label }}
-										</div>
-										<div class="media-info-detail-value">
-											<QDateTime
-												:text="date.value"
-												long-date />
-										</div>
-									</div>
-								</div>
-							</div>
-						</td>
-					</tr>
+				<template #availability>
+					<div class="media-detail-availability__item">
+						<strong>{{ t('components.music-details.duration') }}</strong>
+						<QDuration :value="mediaItemDetail.duration" />
+					</div>
 				</template>
 				<MusicMediaList :media-item="mediaItemDetail" />
 			</MediaDetailsLayout>
@@ -93,7 +35,6 @@
 				@click="backToArtists" />
 		</div>
 
-		<MediaComparisonDetailsDialog />
 		<DownloadConfirmation @download="downloadStore.downloadMedia($event)" />
 		<QLoadingOverlay :loading="loading" />
 	</QPage>
@@ -145,11 +86,6 @@ useSubscription(requests.pipe(
 const libraryId = computed(() => +(route.params.id as string));
 const artistId = computed(() => +(route.params.artistId as string));
 const validRoute = computed(() => [get(libraryId), get(artistId)].every((id) => Number.isSafeInteger(id) && id > 0));
-const dates = computed(() => [
-	{ key: 'originallyAvailableAt', label: t('components.music-details.originally-available'), value: get(mediaItemDetail)?.originallyAvailableAt },
-	{ key: 'addedAt', label: t('components.music-details.added-at'), value: get(mediaItemDetail)?.addedAt },
-	{ key: 'updatedAt', label: t('components.music-details.updated-at'), value: get(mediaItemDetail)?.updatedAt },
-].filter((date): date is { key: string; label: string; value: string } => !!date.value && Number.isFinite(Date.parse(date.value)) && !date.value.startsWith('0001-')));
 
 watch([libraryId, artistId], loadArtist, { immediate: true, flush: 'sync' });
 

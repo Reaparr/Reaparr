@@ -3,19 +3,15 @@
 		class="music-media-list"
 		data-cy="music-media-list">
 		<q-item class="music-media-list__root">
-			<q-item-section avatar>
+			<q-item-section>
 				<q-checkbox
-					class="music-media-list__checkbox"
+					class="music-media-list__checkbox self-start"
+					:label="t('components.media-list.select-all')"
 					data-cy="music-artist-checkbox"
 					:disable="!albums.some(album => album.children.length > 0)"
 					:aria-label="t('components.music-media-list.select-artist', { title: mediaItem.title })"
 					:model-value="rootSelectionState"
 					@update:model-value="setArtistSelected(Boolean($event))" />
-			</q-item-section>
-			<q-item-section>
-				<q-item-label class="text-h6 text-weight-bold">
-					{{ mediaItem.title }}
-				</q-item-label>
 			</q-item-section>
 			<q-item-section side>
 				<MediaComparisonStateButton
@@ -24,9 +20,9 @@
 					show-tooltip
 					dense
 					flat
-					:clickable="artistComparisonClickable"
+					:clickable="canOpenMediaComparison(mediaItem)"
 					:cy="`music-comparison-artist-${mediaItem.id}`"
-					@click="openArtistComparison" />
+					@click="dialogStore.openMediaComparisonDetailsDialog(mediaItem)" />
 			</q-item-section>
 			<q-item-section
 				v-if="selectedCount > 0"
@@ -52,45 +48,32 @@
 						:model-value="albumSelectionState(album)"
 						@click.stop
 						@update:model-value="setAlbumSelected(album, Boolean($event))" />
-					<QRow
-						justify="between">
-						<QCol
-							cols="4">
-							<MediaComparisonStateButton
-								class="q-mr-sm"
-								:comparison-state="getPlexMediaComparisonState(album)"
-								:media-type="album.type"
-								show-tooltip
-								dense
-								flat
-								:cy="`music-comparison-album-${album.id}`"
-								@click.stop />
+					<div class="music-album-row__metadata">
+						<div class="music-album-row__details">
+							<span class="q-mr-sm" @click.stop>
+								<MediaComparisonStateButton
+									:comparison-state="getPlexMediaComparisonState(album)"
+									:media-type="album.type"
+									show-tooltip dense flat
+									:clickable="canOpenMediaComparison(album)"
+									:cy="`music-comparison-album-${album.id}`"
+									@click="dialogStore.openMediaComparisonDetailsDialog(mediaItem)" />
+							</span>
 							<span>{{ album.title }}&nbsp;</span>
 							<span>{{ t('components.music-media-list.track-count-display', { count: album.children.length }) }}</span>
-						</QCol>
-						<QCol
-							v-if="album.recordLabel"
-							cols="2">
+							<span v-if="album.year && !album.originallyAvailableAt"> · {{ album.year }}</span>
+						</div>
+						<span v-if="album.recordLabel">
 							{{ t('components.music-media-list.record-label-display', { label: t('components.music-media-list.record-label'), value: album.recordLabel }) }}
-						</QCol>
-						<QCol
-							cols="1"
-							class="music-album-row__duration"
-							@click.stop>
-							<QDuration
-								short
-								:value="album.duration" />
-						</QCol>
-
-						<QCol
-							v-if="album.originallyAvailableAt"
-							cols="1">
+						</span>
+						<QDuration v-if="album.duration" short :value="album.duration" />
+						<div v-if="album.originallyAvailableAt">
 							{{ t('components.music-media-list.release-date-display', { label: t('components.music-media-list.release-date') }) }}
 							<QDateTime
 								:text="album.originallyAvailableAt"
 								short-date />
-						</QCol>
-					</QRow>
+						</div>
+					</div>
 				</div>
 			</template>
 
@@ -98,6 +81,7 @@
 				v-if="album.children.length > 0"
 				class="music-media-list__tracks">
 				<MediaQTable
+					:media-item="mediaItem"
 					:rows="album.children"
 					:selection="trackSelection(album, album.children)"
 					:download-media-factory="downloadTrackMedia"
@@ -123,7 +107,6 @@
 import { get, set } from '@vueuse/core';
 import { orderBy } from 'lodash-es';
 import {
-	PlexMediaComparisonState,
 	PlexMediaType,
 	type DownloadMediaDTO,
 	type PlexMediaDTO,
@@ -133,7 +116,7 @@ import {
 import type { ISelection } from '@interfaces';
 import { useDialogStore, useMediaOverviewStore } from '@store';
 import { sendMediaOverviewDownloadCommand, useMediaOverviewBarDownloadCommandBus } from '@composables/event-bus';
-import { getPlexMediaComparisonState, toDownloadMedia } from '@composables/conversion';
+import { canOpenMediaComparison, getPlexMediaComparisonState, toDownloadMedia } from '@composables/conversion';
 
 const props = defineProps<{
 	mediaItem: PlexMediaDTO;
@@ -147,8 +130,6 @@ const { t } = useI18n();
 const mediaOverviewStore = useMediaOverviewStore();
 const dialogStore = useDialogStore();
 
-const artistComparisonClickable = computed(() =>
-	[PlexMediaComparisonState.Missing, PlexMediaComparisonState.Partial, PlexMediaComparisonState.HigherQuality, PlexMediaComparisonState.PartialAndHigherQuality].includes(getPlexMediaComparisonState(props.mediaItem)));
 const albums = computed(() => props.mediaItem.children.filter((album) =>
 	album.type === PlexMediaType.MusicAlbum
 	&& album.parentId === props.mediaItem.id
@@ -203,10 +184,6 @@ useMediaOverviewBarDownloadCommandBus().on(() => {
 	}
 });
 
-function openArtistComparison(): void {
-	if (get(artistComparisonClickable))
-		dialogStore.openMediaComparisonDetailsDialog(props.mediaItem);
-}
 function resetSelection(): void {
 	set(artistSelected, false);
 	set(selectedAlbumIds, new Set());
@@ -336,7 +313,7 @@ onBeforeUnmount(() => {
 
 .music-album-row {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) 44px auto;
+  grid-template-columns: 44px minmax(0, 1fr);
   align-items: center;
   gap: 0.75rem;
   width: 100%;
@@ -344,6 +321,7 @@ onBeforeUnmount(() => {
 
   &__details {
     min-width: 0;
+    flex: 1 1 16rem;
   }
 
   &__metadata {
@@ -355,9 +333,5 @@ onBeforeUnmount(() => {
     overflow-wrap: anywhere;
   }
 
-  &__duration {
-    justify-self: end;
-    white-space: nowrap;
-  }
 }
 </style>
