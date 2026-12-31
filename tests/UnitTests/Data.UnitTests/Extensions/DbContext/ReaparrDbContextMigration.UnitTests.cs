@@ -985,7 +985,10 @@ public class ReaparrDbContextMigrationUnitTests : BaseUnitTest
         );
         await context.SaveChangesAsync(CancellationToken);
         var migrator = ((DbContext)context).Database.GetService<IMigrator>();
-        await migrator.MigrateAsync("20261225115646_AddPlexServerStateAndSnapshotsAndAccountSubscriptions", CancellationToken);
+        await migrator.MigrateAsync(
+            "20261225115646_AddPlexServerStateAndSnapshotsAndAccountSubscriptions",
+            CancellationToken
+        );
 
         // Act
         await migrator.MigrateAsync("AddPendingSyncCancellationAccount", CancellationToken);
