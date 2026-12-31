@@ -6,7 +6,9 @@
 		cy="media-poster-dialog"
 		@closed="emit('close')">
 		<template #title>
-			<div class="media-poster-dialog__title ellipsis">{{ mediaItem.title }}</div>
+			<div class="media-poster-dialog__title ellipsis">
+				{{ mediaItem.title }}
+			</div>
 		</template>
 		<template #default>
 			<img
@@ -20,7 +22,6 @@
 
 <script setup lang="ts">
 import { set } from '@vueuse/core';
-import { useSubscription } from '@vueuse/rxjs';
 import type { PlexMediaSlimDTO } from '@dto';
 import { DialogType } from '@enums';
 import { useDialogStore, useMediaStore } from '@store';
@@ -32,16 +33,21 @@ const posterUrl = shallowRef('');
 
 onMounted(() => dialogStore.openDialog(DialogType.MediaPosterDialog));
 
-useSubscription(useMediaStore().getMediaThumbnailUrl({
-	plexServerId: props.mediaItem.plexServerId,
-	plexKey: props.mediaItem.plexApiRatingKey.toString(),
-	metaDataKey: props.mediaItem.plexApiMetaDataKey,
-	width: 1000,
-	height: 1500,
-}).subscribe({
-	next: url => set(posterUrl, url),
-	error: () => set(posterUrl, ''),
-}));
+const mediaStore = useMediaStore();
+watch(() => props.mediaItem, (item, _previous, onCleanup) => {
+	set(posterUrl, '');
+	const subscription = mediaStore.getMediaThumbnailUrl({
+		plexServerId: item.plexServerId,
+		plexKey: item.plexApiRatingKey.toString(),
+		metaDataKey: item.plexApiMetaDataKey,
+		width: 1000,
+		height: 1500,
+	}).subscribe({
+		next: (url) => set(posterUrl, url),
+		error: () => set(posterUrl, ''),
+	});
+	onCleanup(() => subscription.unsubscribe());
+}, { immediate: true });
 </script>
 
 <style lang="scss" scoped>
