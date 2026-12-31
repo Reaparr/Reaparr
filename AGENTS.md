@@ -87,7 +87,7 @@ For authorized backend tests, follow **.NET test runner MCP** in `reaparr-backen
 
 Use the ClientApp `package.json` for scripts, `nuxt.config.ts` for runtime and import configuration, and `eslint.config.mjs`, local `.editorconfig` and TypeScript project references for static policy. Follow `reaparr-frontend` for browser and test verification.
 
-Browser journeys live in `tests/EndToEndTests/` (Playwright C# with TUnit). Use `BrowserOnly` for controlled HTTP responses and SignalR ordering, and `FullStack` for real Reaparr requests, persistence and transfers. `Prepare-Playwright` in `.github/workflows/dev-test.yml` builds the test host and generates the same-origin client once for all shards with `PLATFORM=docker NUXT_PUBLIC_RP_KEY=phc_playwright bun run generate` in ClientApp. Follow `reaparr-frontend-integration-tests` for selection, isolation and build reuse within the verification scope above.
+Browser journeys live in `tests/EndToEndTests/` (Playwright C# with TUnit). Use `BrowserOnly` for controlled HTTP responses and SignalR ordering, and `FullStack` for real Reaparr requests, persistence and transfers. `Prepare-Playwright-Host` and `Prepare-Playwright-Client` in `.github/workflows/dev-test.yml` build the host and generate the same-origin client in parallel, once for all shards. Generate the client with `PLATFORM=docker NUXT_PUBLIC_RP_KEY=phc_playwright bun run generate` in ClientApp. Follow `reaparr-frontend-integration-tests` for selection, isolation and build reuse within the verification scope above.
 > **Package manager:** The frontend uses **Bun exclusively** — never use npm, yarn, or pnpm.
 
 ### API generation

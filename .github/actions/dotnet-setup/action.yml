@@ -29,6 +29,7 @@ runs:
                 sdk-version: '11.x'
 
         -   name: Cache NuGet packages
+            id: nuget
             if: inputs.restore == 'true'
             uses: actions/cache@v6
             with:
@@ -53,11 +54,17 @@ runs:
                 if [[ "$LOCKED_MODE" == 'true' ]]; then
                     restore_args+=(--locked-mode)
                 fi
+                started=$SECONDS
                 "${restore_args[@]}"
+                echo "CI_RESTORE_SECONDS=$((SECONDS - started))" >> "$GITHUB_ENV"
+                echo "CI_NUGET_HIT=${{ steps.nuget.outputs.cache-hit == 'true' }}" >> "$GITHUB_ENV"
 
         -   name: Build
             if: inputs.build == 'true'
             shell: bash
             env:
                 PROJECT_PATH: ${{ inputs.project-path }}
-            run: dotnet build "$PROJECT_PATH" --no-restore
+            run: |
+                started=$SECONDS
+                dotnet build "$PROJECT_PATH" --no-restore
+                echo "CI_BUILD_SECONDS=$((SECONDS - started))" >> "$GITHUB_ENV"
