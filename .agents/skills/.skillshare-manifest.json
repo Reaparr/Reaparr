@@ -10,7 +10,6 @@
     "reaparr-backend-warnings-autofix": "symlink",
     "reaparr-code-review": "symlink",
     "reaparr-codebase-improvements": "symlink",
-    "reaparr-coderabbit-autofix": "symlink",
     "reaparr-command-handler-patterns": "symlink",
     "reaparr-database-performance": "symlink",
     "reaparr-desktop-build": "symlink",
@@ -26,5 +25,5 @@
     "reaparr-radarr-integration": "symlink",
     "reaparr-sonarr-integration": "symlink"
   },
-  "updated_at": "2026-12-23T13:58:32.804126076Z"
+  "updated_at": "2026-12-31T18:51:02.392322121Z"
 }

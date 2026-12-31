@@ -17,7 +17,7 @@ Reaparr is a cross-platform Plex media downloader hosted on GitHub: https://gith
 - If multiple skills apply, load all relevant ones and follow their guidance unless it conflicts with higher-priority
   instructions in this file.
 - Explicitly mention which skills were loaded and used in the response.
-- Load `reaparr-backend` or `reaparr-frontend` first for each affected layer, then follow its routing table. For ordinary change, regression or simplicity reviews use `reaparr-code-review`; reserve `reaparr-codebase-improvements` for a requested backlog/audit and `reaparr-coderabbit-autofix` for CodeRabbit threads. Loading a workflow does not authorize its write actions.
+- Load `reaparr-backend` or `reaparr-frontend` first for each affected layer, then follow its routing table. For ordinary change, regression or simplicity reviews use `reaparr-code-review`; reserve `reaparr-codebase-improvements` for a requested backlog/audit. Use `reaparr-autofix-pr` for existing PR checks, CodeRabbit feedback, CI repairs or combined autofix. Loading a workflow does not authorize its write actions.
 
 ## Keeping guidance current
 
@@ -39,6 +39,8 @@ Reaparr is a cross-platform Plex media downloader hosted on GitHub: https://gith
 - Match existing naming conventions and folder layout.
 - Prefer `==` or `is` for canonical internal string comparisons. Normalize external representations at their owning boundary; reserve case-insensitive matching for external contracts that require it rather than scattering `string.Equals` or `StringComparison.OrdinalIgnoreCase` through internal code.
 - Avoid breaking public APIs unless explicitly coordinated.
+- For issue or PR implementation, bind the intended repository, worktree and branch before editing. Check linked PRs and their head/base when relevant. Do not assume `dev` is the destination. Resolve mismatches before work and refresh the binding before delivery. Keep one publisher per PR.
+- For follow-up feedback reuse established decisions, callers and evidence. Reopen only invalidated assumptions. Before a large publication compare reviewable files against `.coderabbit.yml` and the current bot limit; recommend independently reviewable PRs rather than excluding maintained files.
 - **Do not commit automatically.** Only create commits when explicitly asked. Plan the requested changes, not automatic check or commit steps.
 - **Never edit `README.md` or `CHANGELOG.md` without explicit user permission to edit that file.** The CI/CD release pipeline generates `CHANGELOG.md` from commit messages.
 
@@ -85,7 +87,7 @@ For authorized backend tests, follow **.NET test runner MCP** in `reaparr-backen
 
 Use the ClientApp `package.json` for scripts, `nuxt.config.ts` for runtime and import configuration, and `eslint.config.mjs`, local `.editorconfig` and TypeScript project references for static policy. Follow `reaparr-frontend` for browser and test verification.
 
-Browser journeys live in `tests/EndToEndTests/` (Playwright C# with TUnit). Use `BrowserOnly` for controlled HTTP responses and SignalR ordering, and `FullStack` for real Reaparr requests, persistence and transfers. The `Playwright` job in `.github/workflows/dev-test.yml` runs both groups against the same-origin client generated with `PLATFORM=docker NUXT_PUBLIC_RP_KEY=phc_playwright bun run generate` in ClientApp. Follow `reaparr-frontend-integration-tests` for selection, isolation and build reuse within the verification scope above.
+Browser journeys live in `tests/EndToEndTests/` (Playwright C# with TUnit). Use `BrowserOnly` for controlled HTTP responses and SignalR ordering, and `FullStack` for real Reaparr requests, persistence and transfers. The `Front-End-Integration-Tests` matrix in `.github/workflows/dev-test.yml` runs both groups against the same-origin client generated with `PLATFORM=docker NUXT_PUBLIC_RP_KEY=phc_playwright bun run generate` in ClientApp. Follow `reaparr-frontend-integration-tests` for selection, isolation and build reuse within the verification scope above.
 > **Package manager:** The frontend uses **Bun exclusively** — never use npm, yarn, or pnpm.
 
 ### API generation
