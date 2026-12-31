@@ -5,7 +5,7 @@
 		data-cy="media-detail-availability">
 		<div v-for="group in availability.filters" :key="group.filter" class="media-detail-availability__item"
 			:class="{ 'media-detail-availability__item--wide': group.options.length > compactLimit }">
-			<strong>{{ group.label }}<span v-if="group.options.length > 1"> · {{ group.options.length }}</span></strong>
+			<strong>{{ group.label }}</strong>
 			<MediaDetailFilterLinks :media-item="mediaItem" v-bind="group" :collapsible="group.options.length > compactLimit" />
 		</div>
 		<div
