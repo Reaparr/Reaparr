@@ -88,6 +88,22 @@ test('an external symlink target does not authorize replacing a file inside the 
   assert.equal(result.status, 2);
   assert.match(result.stderr, /outside the checkout/);
 });
+
+test('a failed observation emits the last known snapshot, or unknown counts on the initial deadline', t => {
+  const root = mkdtempSync(join(tmpdir(), 'monitor-snapshot-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const state = join(root, 'state.json');
+  const run = command => {
+    writeFileSync(join(root, 'gh'), `#!/bin/sh\n${command}\n`, { mode: 0o700 });
+    const result = spawnSync(process.execPath, [script, '--repo', 'owner/repo', '--pr', '1', '--state', state, '--watch', '--duration', '1'],
+      { encoding: 'utf8', env: { ...process.env, PATH: `${root}:${process.env.PATH}` } });
+    assert.equal(result.status, 2);
+    return JSON.parse(result.stdout);
+  };
+  assert.deepEqual(run('exec sleep 5'), { type: 'snapshot', reason: 'deadline', repo: 'owner/repo', pr: 1, unresolved: null });
+  writeFileSync(state, JSON.stringify({ repo: 'owner/repo', pr: 1, run: { id: 8 }, threads: [{ resolved: false }] }));
+  assert.deepEqual(run('exit 1'), { type: 'snapshot', reason: 'read-failure', repo: 'owner/repo', pr: 1, run: { id: 8 }, unresolved: 1 });
+});
 test('monitor rejects state bound to a different PR', () => {
   const root = mkdtempSync(join(tmpdir(), 'pr-monitor-'));
   const bin = join(root, 'bin');

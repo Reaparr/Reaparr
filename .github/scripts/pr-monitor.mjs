@@ -142,7 +142,15 @@ async function main() {
   deadline = Date.now() + duration * 1000;
   let reason = 'deadline';
   do {
-    const observation = observe(state);
+    let observation;
+    try {
+      observation = observe(state);
+    } catch (error) {
+      reason = Date.now() >= deadline ? 'deadline' : 'read-failure';
+      console.error(error instanceof SyntaxError ? 'Malformed GitHub response' : error.message);
+      process.exitCode = 2;
+      break;
+    }
     state = observation.state;
     if (sessionsPath) state.efficiency = { ...efficiency(sessionsPath, state.jobs, state.failureTimes), monitorReads: calls };
     safeWrite(statePath, state);
@@ -152,6 +160,6 @@ async function main() {
     await new Promise(resolve => setTimeout(resolve, interval * 1000));
   } while (Date.now() < deadline);
   console.log(JSON.stringify({ type: 'snapshot', reason, repo, pr, run: state.run, check: state.check,
-    unresolved: state.threads.filter(t => !t.resolved).length, efficiency: state.efficiency }));
+    unresolved: state.threads?.filter(t => !t.resolved).length ?? null, efficiency: state.efficiency }));
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) main().catch(error => fail(error instanceof SyntaxError ? 'Malformed private state or GitHub response' : error.message));
