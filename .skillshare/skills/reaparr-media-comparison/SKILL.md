@@ -260,7 +260,7 @@ The overview supports filtering and sorting by comparison state. `PlexMediaSlimD
 
 `PlexMediaSlimDTO` (and `PlexMediaDTO`) carry `comparisonId: number` — the `int` value of `PlexMediaComparisonState`. There is no `isComparisonPending` flag; pending is simply `comparisonId == 2`. `PlexMediaComparisonDetailsDTO` and its rows carry a `state` enum instead.
 
-After changing comparison DTOs or enums, follow root `AGENTS.md` **API generation**; check the generated contracts and their consumers.
+After changing comparison DTOs, enums or the SignalR-only `LibraryComparisonCompletedDTO`, follow root `AGENTS.md` **API generation** and update the affected browse, details or live refresh consumers.
 
 ### Badge rendering
 

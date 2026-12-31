@@ -88,14 +88,19 @@ Use the ClientApp `package.json` for scripts, `nuxt.config.ts` for runtime and i
 Browser journeys live in `tests/EndToEndTests/` (Playwright C# with TUnit). Use `BrowserOnly` for controlled HTTP responses and SignalR ordering, and `FullStack` for real Reaparr requests, persistence and transfers. The `Playwright` job in `.github/workflows/dev-test.yml` runs both groups against the same-origin client generated with `PLATFORM=docker NUXT_PUBLIC_RP_KEY=phc_playwright bun run generate` in ClientApp. Follow `reaparr-frontend-integration-tests` for selection, isolation and build reuse within the verification scope above.
 > **Package manager:** The frontend uses **Bun exclusively** — never use npm, yarn, or pnpm.
 
-> **API generation:** With the backend running through Rider, run `bun run generate-api-ts` from `src/AppHost/ClientApp`.
+### API generation
 
+Run `bun run generate-api-ts` from `src/AppHost/ClientApp` to regenerate the TypeScript client. This single command builds AppHost, exports the internal OpenAPI document locally and generates the client from that file. Leave running services alone. No Rider launch, Docker deployment, Playwright session or free port is required.
+
+The command replaces `src/types/api/generated/` only after generation succeeds. On failure, identify the failing stage (build, export or generation) and preserve the existing client. Do not clear or hand-edit generated files or fall back to a live schema.
+
+For backend or frontend changes, `API-Contract-Check` runs the same command independently of Playwright. Include all regenerated files, including additions and deletions, with the contract change. Frontend tests use the committed client.
 
 ---
 
 ## Running Reaparr
 
-Start the backend, then the frontend:
+For interactive development, start the backend, then the frontend. For the TypeScript client alone, use [API generation](#api-generation) instead.
 
 | Application | IDE / configuration | Project selector |
 | --- | --- | --- |

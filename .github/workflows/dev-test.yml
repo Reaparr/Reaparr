@@ -284,6 +284,39 @@ jobs:
                         echo "target_framework=$target_framework"
                     } >> "$GITHUB_OUTPUT"
 
+    API-Contract-Check:
+        needs: [ Check-PR-Status, Check-Frontend-Changes, Check-Backend-Changes ]
+        if: >-
+            !cancelled() &&
+            (github.event_name == 'workflow_dispatch' || needs.Check-PR-Status.result == 'success') &&
+            (github.event_name == 'workflow_dispatch' || needs.Check-Frontend-Changes.outputs.should_run == 'true' || needs.Check-Backend-Changes.outputs.should_run == 'true')
+        runs-on: ubuntu-latest
+        timeout-minutes: 15
+        defaults:
+            run:
+                working-directory: src/AppHost/ClientApp
+        steps:
+            -   uses: actions/checkout@v7
+                with:
+                    persist-credentials: false
+            -   uses: ./.github/actions/client-app-install/
+            -   uses: ./.github/actions/dotnet-setup/
+                with:
+                    project-path: src/AppHost/AppHost.csproj
+                    build: false
+            -   name: Regenerate TypeScript API client
+                run: bun run generate-api-ts
+            -   name: Check for outdated API files
+                run: |
+                    changes=$(git status --porcelain=v1 --untracked-files=all -- src/types/api/generated/)
+                    if [[ -n "$changes" ]]; then
+                        echo '::error::Generated TypeScript API client is out of date.'
+                        printf '%s\n' "$changes"
+                        echo 'Run: cd src/AppHost/ClientApp && bun run generate-api-ts'
+                        echo 'Commit the regenerated files, including additions and deletions.'
+                        exit 1
+                    fi
+
     # Front-End-Type-Check:
     Front-End-Type-Check:
         needs: [ Check-Frontend-Changes, Check-PR-Status ]
