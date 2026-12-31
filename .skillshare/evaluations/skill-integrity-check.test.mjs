@@ -36,9 +36,19 @@ test('client examples and a package-provided runner resolve without installed de
   const client = path.join(root, 'src/AppHost/ClientApp');
   await mkdir(path.join(client, 'tests'), { recursive: true });
   await writeFile(path.join(client, 'tests/setup.ts'), '');
-  await writeFile(path.join(client, 'package.json'), JSON.stringify({ scripts: { test: 'vitest run' }, devDependencies: { vitest: '4' } }));
-  await writeFile(path.join(root, '.skillshare/skills/reaparr-frontend/examples.md'), '`tests/setup.ts` and `bun run vitest list`');
+  await writeFile(path.join(client, 'package.json'), JSON.stringify({ scripts: { test: 'other' }, devDependencies: { vitest: '4' }, dependencies: { typescript: '6', vue: '3' } }));
+  await writeFile(path.join(client, 'bun.lock'), `{"packages": {
+    "vitest": ["vitest@4", "", {"bin":{"vitest":"vitest.mjs"}}],
+    "typescript": ["typescript@6", "", {"bin":{"tsc":"bin/tsc"}}],
+    "vue": ["vue@3", "", {}],
+    "indirect": ["indirect@1", "", {"bin":{"transitive":"bin.js"}}],
+  }}`);
+  const examples = path.join(root, '.skillshare/skills/reaparr-frontend/examples.md');
+  await writeFile(examples, '`tests/setup.ts`, `bun run vitest list` and `bun run tsc`');
   assert.deepEqual((await checkSkillIntegrity(root)).errors, []);
+  await writeFile(examples, '`bun run vue` and `bun run transitive`');
+  assert.deepEqual((await checkSkillIntegrity(root)).errors, ['vue', 'transitive'].map(command =>
+    `.skillshare/skills/reaparr-frontend/examples.md: unknown package command 'bun run ${command}'`));
 });
 
 test('rejects broken references and missing harness paths', async t => {

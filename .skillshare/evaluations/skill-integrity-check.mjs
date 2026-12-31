@@ -98,8 +98,14 @@ export async function checkSkillIntegrity(root = defaultRoot) {
     if (!await exists(fullPath)) continue;
     const pkg = JSON.parse(await readFile(fullPath, 'utf8'));
     for (const command of Object.keys(pkg.scripts ?? {})) scripts.add(command);
-    for (const command of Object.keys(pkg.devDependencies ?? {})) {
-      if (Object.values(pkg.scripts ?? {}).some(script => script.split(' ')[0] === command)) scripts.add(command);
+    const lockfile = path.join(path.dirname(fullPath), 'bun.lock');
+    if (!await exists(lockfile)) continue;
+    const lock = await readFile(lockfile, 'utf8');
+    const { packages } = JSON.parse(lock.replace(/"(?:[^"\\]|\\.)*"|,(?=\s*[}\]])/g, token => token === ',' ? '' : token));
+    for (const name of Object.keys({ ...pkg.dependencies, ...pkg.devDependencies, ...pkg.optionalDependencies })) {
+      const bin = packages[name]?.[2]?.bin;
+      if (typeof bin === 'string') scripts.add(name.split('/').at(-1));
+      else for (const command of Object.keys(bin ?? {})) scripts.add(command);
     }
   }
   for (const [file, text] of docs) {
