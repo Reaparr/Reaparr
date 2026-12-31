@@ -393,7 +393,7 @@ jobs:
                     name: playwright-build-client
                     path: client.tar
                     if-no-files-found: error
-                    retention-days: 1
+                    retention-days: 30
                     compression-level: 1
 
     Prepare-Playwright-Host:
@@ -417,7 +417,7 @@ jobs:
                     name: playwright-build-host
                     path: host.tar
                     if-no-files-found: error
-                    retention-days: 1
+                    retention-days: 30
                     compression-level: 1
 
     Front-End-Integration-Tests:
@@ -555,7 +555,7 @@ jobs:
                     name: integration-build
                     path: integration.tar
                     if-no-files-found: error
-                    retention-days: 1
+                    retention-days: 30
                     compression-level: 1
 
     Back-End-Tests:
