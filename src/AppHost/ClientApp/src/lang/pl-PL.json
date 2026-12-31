@@ -1699,7 +1699,7 @@
                 "clear": "Wyczyść",
                 "search": "Szukaj w logach",
                 "level-filter": "Poziomy",
-                "visible-count": "Wyświetlanie {count} z {total} logów w pamięci podręcznej",
+                "visible-count": "Wyświetlanie {count} z {total} wpisów w pamięci podręcznej. Ten widok przechowuje tylko ostatnie {limit} wpisów.",
                 "empty": "Żadne logi na żywo nie pasują do bieżących filtrów.",
                 "sort": {
                     "oldest-first": "Najstarsze najpierw",

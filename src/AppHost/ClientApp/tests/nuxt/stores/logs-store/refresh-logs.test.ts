@@ -1,5 +1,9 @@
 import { describe, beforeAll, beforeEach, test, expect } from 'vitest';
-import { createPinia, setActivePinia } from 'pinia';
+import { createPinia, getActivePinia, setActivePinia } from 'pinia';
+import { mountSuspended } from '@nuxt/test-utils/runtime';
+import { createI18n } from 'vue-i18n';
+import LiveLogViewer from '@/components/Views/Settings/Logs/LiveLogViewer.vue';
+import messages from '@/lang/en-US.json';
 import { baseSetup, baseVars, getAxiosMock, subscribeSpyTo } from '@services-test-base';
 import { generateResultDTO } from '@mock';
 import { DebugPaths } from '@api-urls';
@@ -18,6 +22,34 @@ describe('LogsStore.refreshLogs()', () => {
 		setActivePinia(createPinia());
 	});
 
+	test('Should evict the oldest sequence and keep live arrivals once across stale refreshes', async () => {
+		const snapshot = Array.from({ length: 10_001 }, (_, sequence) => ({
+			sequence, timestamp: '2026-10-18T12:00:00Z', level: LogSeverity.Information, message: 'Repeated',
+		}));
+		mock.onGet(DebugPaths.getAllLogsEndpoint()).reply(200, generateResultDTO(snapshot));
+		const store = useLogsStore();
+		const live = useSignalrStore().logEventSubject;
+		await subscribeSpyTo(store.setup()).onComplete();
+		expect(store.getLogs[0]?.sequence).toBe(1);
+		const latest = { ...snapshot[0]!, sequence: 10_001, message: 'Latest' };
+		live.next(latest);
+		expect(store.getLogs[0]?.sequence).toBe(2);
+		expect(store.getLogs.at(-1)).toEqual(latest);
+		await subscribeSpyTo(store.refreshLogs()).onComplete();
+		live.next(latest);
+		live.next(snapshot[0]!);
+		expect(store.logs.map((entry) => entry.sequence)).toEqual(Array.from({ length: 10_000 }, (_, i) => i + 2));
+		store.setSearch('Latest');
+		expect(store.getLogs).toEqual([latest]);
+		const wrapper = await mountSuspended(LiveLogViewer, {
+			global: {
+				plugins: [getActivePinia()!, createI18n({ legacy: false, locale: 'en-US', messages: { 'en-US': messages } })],
+				stubs: { QVirtualScroll: true },
+			},
+		});
+		expect(wrapper.text()).toContain('Showing 1 of 10000 cached logs. Only the latest 10000 entries');
+		wrapper.unmount();
+	});
 	test('Should merge shared event IDs once and retain separate same-text events across repeated snapshots', async () => {
 		// Arrange
 		const cached: LiveLogEventDTO = {

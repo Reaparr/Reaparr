@@ -104,7 +104,7 @@
 		</div>
 
 		<div class="row items-center q-mb-sm text-caption text-grey-6">
-			<div>{{ t('pages.settings.logs.visible-count', { count: logsStore.getLogs.length, total: logsStore.logs.length }) }}</div>
+			<div>{{ t('pages.settings.logs.visible-count', { count: logsStore.getLogs.length, total: logsStore.logs.length, limit: logsStore.maxEntries }) }}</div>
 		</div>
 
 		<div
@@ -241,8 +241,14 @@ const levelOptions = computed(() => [
 	{ label: t('general.logs.level.fatal'), value: LogSeverity.Fatal },
 ] as { label: string; value: LogSeverity }[]);
 
+watch(() => logsStore.logs[0]?.sequence, (oldest) => {
+	for (const sequence of get(selectedEntries)) {
+		if (oldest === undefined || sequence < oldest) get(selectedEntries).delete(sequence);
+	}
+});
+
 watch(
-	() => logsStore.getLogs.length,
+	() => logsStore.getLogs,
 	async () => {
 		if (logsStore.sortDirection === SortDirection.Asc) {
 			await scrollToBottom();

@@ -1704,7 +1704,7 @@
 				"clear": "Clear",
 				"search": "Search logs",
 				"level-filter": "Levels",
-				"visible-count": "Showing {count} of {total} cached logs",
+				"visible-count": "Showing {count} of {total} cached logs. Only the latest {limit} entries are kept in this viewer.",
 				"empty": "No live logs match the current filters.",
 				"sort": {
 					"oldest-first": "Oldest first",
