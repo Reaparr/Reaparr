@@ -130,7 +130,7 @@ public sealed class DownloadQueueTests
         var movie = BrowserApp.Item(84, "Movie", "Exact download source", libraryId);
         app.Get("/api/Download", _ => BrowserApp.Result(new
         {
-            downloads = new[] { new { id = 1, downloadableTasksCount = 2, downloads = new object[]
+            downloads = new[] { new { id = 1, downloadableTasksCount = 2, downloads = new[]
             {
                 Progress(sourcedId, "Exact download source", "Downloading", 20, 20, 100, 84, libraryId),
                 Progress(missingId, "Missing source", "Queued", 0, 0, 100),
