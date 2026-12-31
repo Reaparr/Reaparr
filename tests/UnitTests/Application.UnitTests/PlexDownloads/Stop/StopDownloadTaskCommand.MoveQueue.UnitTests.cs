@@ -266,7 +266,9 @@ public class StopDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Sto
         var queue = Mock.Create<DownloadQueue>();
         using var request = new CancellationTokenSource();
         using var shutdown = new CancellationTokenSource();
+        var shutdownToken = shutdown.Token;
         var token = request.Token;
+        Action cancel = request.Cancel;
         var started = new TaskCompletionSource<DownloadTaskKey>(TaskCreationOptions.RunContinuationsAsynchronously);
         var downloads = Mock.Mock<IDownloadTaskScheduler>();
         downloads.Setup(x => x.IsDownloading(target, token)).ReturnsAsync(true).Verifiable(Times.Once());
@@ -275,7 +277,7 @@ public class StopDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Sto
             .Callback(() =>
             {
                 if (!cancelledDuringProbe)
-                    request.Cancel();
+                    cancel();
             })
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
@@ -290,7 +292,7 @@ public class StopDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Sto
             .ReturnsAsync([])
             .Verifiable(Times.Once());
         downloads
-            .Setup(x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), shutdown.Token))
+            .Setup(x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), shutdownToken))
             .Callback((DownloadTaskKey key, CancellationToken _) => started.TrySetResult(key))
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
@@ -363,13 +365,14 @@ public class StopDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Sto
             .ReturnsAsync(false)
             .Verifiable(Times.Once());
         using var shutdown = new CancellationTokenSource();
+        var shutdownToken = shutdown.Token;
         var started = new TaskCompletionSource<DownloadTaskKey>(TaskCreationOptions.RunContinuationsAsynchronously);
         scheduler
             .Setup(x => x.GetCurrentlyDownloadingKeysByServer(target.PlexServerId))
             .ReturnsAsync([])
             .Verifiable(Times.Once());
         scheduler
-            .Setup(x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), shutdown.Token))
+            .Setup(x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), shutdownToken))
             .Callback((DownloadTaskKey key, CancellationToken _) => started.TrySetResult(key))
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());

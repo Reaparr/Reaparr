@@ -361,6 +361,8 @@ public class PauseDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Pa
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
         using var real = Mock.Create<DownloadTaskUpdateDispatcher>();
+        Func<DownloadTaskKey, DownloadStatus, CancellationToken, Task<(bool Committed, Result Outcome)>> changeStatus =
+            real.TryChangeStatusAsync;
         var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
         dispatcher
             .Setup(x => x.TryChangeStatusAsync(key, pause, CancellationToken.None))
@@ -368,7 +370,7 @@ public class PauseDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Pa
             {
                 if (!committed)
                     return (false, error);
-                var change = await real.TryChangeStatusAsync(key, pause, CancellationToken.None);
+                var change = await changeStatus(key, pause, CancellationToken.None);
                 change.Committed.ShouldBeTrue();
                 change.Outcome.IsSuccess.ShouldBeTrue();
                 change.Outcome.Errors.Count.ShouldBe(0);
@@ -431,6 +433,8 @@ public class PauseDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Pa
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var real = Mock.Create<DownloadTaskUpdateDispatcher>();
+        Func<DownloadTaskKey, DownloadStatus, CancellationToken, Task<(bool Committed, Result Outcome)>> changeStatus =
+            real.TryChangeStatusAsync;
         var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
         dispatcher
             .Setup(x => x.TryChangeStatusAsync(key, DownloadStatus.MovePaused, CancellationToken.None))
@@ -438,12 +442,12 @@ public class PauseDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Pa
             {
                 entered.SetResult();
                 await release.Task.WaitAsync(CancellationToken);
-                return await real.TryChangeStatusAsync(key, DownloadStatus.MovePaused, CancellationToken.None);
+                return await changeStatus(key, DownloadStatus.MovePaused, CancellationToken.None);
             })
             .Verifiable(Times.Once());
         dispatcher
             .Setup(x => x.TryChangeStatusAsync(key, DownloadStatus.Paused, CancellationToken.None))
-            .Returns(() => real.TryChangeStatusAsync(key, DownloadStatus.Paused, CancellationToken.None))
+            .Returns(changeStatus)
             .Verifiable(next == DownloadStatus.Completed ? Times.Never() : Times.Once());
         var downloads = Mock.Mock<IDownloadTaskScheduler>();
         downloads

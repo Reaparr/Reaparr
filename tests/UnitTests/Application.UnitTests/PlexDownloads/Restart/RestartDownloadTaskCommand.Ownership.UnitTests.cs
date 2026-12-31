@@ -121,10 +121,11 @@ public class RestartDownloadTaskCommandOwnershipUnitTests : BaseCommandUnitTest<
         var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var real = Mock.Create<DownloadTaskUpdateDispatcher>();
+        Func<DownloadTaskKey, DownloadStatus, long, DownloadStatus, CancellationToken, Result?, Task<(bool Committed, Result Outcome)>> changeStatus = real.TryChangeStatusAsync;
         var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
         dispatcher
             .Setup(x => x.GetLifecycleRevision(key.Id))
-            .Returns(() => real.GetLifecycleRevision(key.Id))
+            .Returns<Guid>(real.GetLifecycleRevision)
             .Verifiable(Times.Exactly(saved || !atSettlement && restartAgain ? 2 : 1));
         dispatcher
             .Setup(x =>
@@ -132,13 +133,7 @@ public class RestartDownloadTaskCommandOwnershipUnitTests : BaseCommandUnitTest<
             )
             .Returns(async () =>
             {
-                var claim = await real.TryChangeStatusAsync(
-                    key,
-                    DownloadStatus.Stopped,
-                    0L,
-                    DownloadStatus.Restarting,
-                    CancellationToken
-                );
+                var claim = await changeStatus(key, DownloadStatus.Stopped, 0L, DownloadStatus.Restarting, CancellationToken, null);
                 if (!atSettlement)
                 {
                     reached.SetResult();
@@ -154,7 +149,7 @@ public class RestartDownloadTaskCommandOwnershipUnitTests : BaseCommandUnitTest<
             {
                 reached.SetResult();
                 await resume.Task.WaitAsync(CancellationToken);
-                return await real.TryChangeStatusAsync(key, DownloadStatus.Restarting, 1L, terminal, CancellationToken);
+                return await changeStatus(key, DownloadStatus.Restarting, 1L, terminal, CancellationToken, null);
             })
             .Verifiable(atSettlement ? Times.Once() : Times.Never());
         dispatcher
@@ -167,15 +162,7 @@ public class RestartDownloadTaskCommandOwnershipUnitTests : BaseCommandUnitTest<
                     CancellationToken.None
                 )
             )
-            .Returns(() =>
-                real.TryChangeStatusAsync(
-                    key,
-                    DownloadStatus.Restarting,
-                    1L,
-                    DownloadStatus.Stopped,
-                    CancellationToken.None
-                )
-            )
+            .Returns(changeStatus)
             .Verifiable(atSettlement ? Times.Never() : Times.Once());
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(new StopDownloadTaskCommand(key), CancellationToken))
@@ -298,10 +285,11 @@ public class RestartDownloadTaskCommandOwnershipUnitTests : BaseCommandUnitTest<
             ? ResultExtensions.TaskIsCancelled("Restart transition")
             : Result.Fail("Transition failed");
         using var real = Mock.Create<DownloadTaskUpdateDispatcher>();
+        Func<DownloadTaskKey, DownloadStatus, long, DownloadStatus, CancellationToken, Result?, Task<(bool Committed, Result Outcome)>> changeStatus = real.TryChangeStatusAsync;
         var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
         dispatcher
             .Setup(x => x.GetLifecycleRevision(key.Id))
-            .Returns(() => real.GetLifecycleRevision(key.Id))
+            .Returns<Guid>(real.GetLifecycleRevision)
             .Verifiable(Times.Exactly(refreshed ? 2 : 1));
         dispatcher
             .Setup(x =>
@@ -311,13 +299,7 @@ public class RestartDownloadTaskCommandOwnershipUnitTests : BaseCommandUnitTest<
             {
                 if (rejectClaim && !afterCommit)
                     return (false, failure);
-                var claim = await real.TryChangeStatusAsync(
-                    key,
-                    DownloadStatus.Stopped,
-                    0L,
-                    DownloadStatus.Restarting,
-                    CancellationToken
-                );
+                var claim = await changeStatus(key, DownloadStatus.Stopped, 0L, DownloadStatus.Restarting, CancellationToken, null);
                 return rejectClaim ? (claim.Committed, failure) : claim;
             })
             .Verifiable(Times.Once());
@@ -328,13 +310,7 @@ public class RestartDownloadTaskCommandOwnershipUnitTests : BaseCommandUnitTest<
                 {
                     if (!afterCommit)
                         return (false, failure);
-                    var change = await real.TryChangeStatusAsync(
-                        key,
-                        DownloadStatus.Restarting,
-                        1L,
-                        rejected,
-                        CancellationToken
-                    );
+                    var change = await changeStatus(key, DownloadStatus.Restarting, 1L, rejected, CancellationToken, null);
                     return (change.Committed, failure);
                 })
                 .Verifiable(Times.Once());
@@ -348,15 +324,7 @@ public class RestartDownloadTaskCommandOwnershipUnitTests : BaseCommandUnitTest<
                     CancellationToken.None
                 )
             )
-            .Returns(() =>
-                real.TryChangeStatusAsync(
-                    key,
-                    DownloadStatus.Restarting,
-                    1L,
-                    DownloadStatus.Stopped,
-                    CancellationToken.None
-                )
-            )
+            .Returns(changeStatus)
             .Verifiable(restore ? Times.Once() : Times.Never());
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(new StopDownloadTaskCommand(key), CancellationToken))

@@ -432,10 +432,11 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
             .ReturnsAsync(true)
             .Verifiable(Times.Once());
         using var real = Mock.Create<DownloadTaskUpdateDispatcher>();
+        var resetProgress = real.ResetProgressAsync;
         var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
         dispatcher
             .Setup(x => x.GetLifecycleRevision(key.Id))
-            .Returns(() => real.GetLifecycleRevision(key.Id))
+            .Returns<Guid>(real.GetLifecycleRevision)
             .Verifiable(Times.Once());
         dispatcher
             .Setup(x =>
@@ -448,14 +449,8 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
                     null
                 )
             )
-            .Returns(() =>
-                real.TryChangeStatusAsync(
-                    key,
-                    DownloadStatus.Queued,
-                    0L,
-                    DownloadStatus.Downloading,
-                    CancellationToken.None
-                )
+            .Returns<DownloadTaskKey, DownloadStatus, long, DownloadStatus, CancellationToken, Result?>(
+                real.TryChangeStatusAsync
             )
             .Verifiable(Times.Once());
         dispatcher
@@ -466,7 +461,7 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
                 await release.Task.WaitAsync(CancellationToken);
                 if (cancelledWrite)
                     return Result.Fail(new ExceptionalError(cancellation));
-                return await real.ResetProgressAsync(key, 1L, 32, CancellationToken);
+                return await resetProgress(key, 1L, 32, CancellationToken);
             })
             .Verifiable(Times.Once());
         await using var sut = Mock.Create<DirectPlexDownloadClient>(
