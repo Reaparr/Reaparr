@@ -40,7 +40,7 @@ describe('MediaDetailsAvailability', () => {
 		expect(wrapper.text().match(/English/g)).toHaveLength(1);
 		expect(wrapper.text().match(/Dutch/g)).toHaveLength(1);
 		expect(wrapper.text()).not.toContain('Spanish');
-		expect(wrapper.findAll('a').map(link => link.attributes('href')).sort()).toEqual([
+		expect(wrapper.findAll('a').map((link) => link.attributes('href')).sort()).toEqual([
 			'/tvshows/4?audioLanguage=eng', '/tvshows/4?audioLanguage=pt-br',
 			'/tvshows/4?qualityId=7', '/tvshows/4?qualityId=9', '/tvshows/4?subtitleLanguage=nld',
 		]);
@@ -67,12 +67,12 @@ describe('MediaDetailsAvailability', () => {
 		await wrapper.setProps({ mediaItem: { ...mediaItem, genres: genres.slice(0, 5) } });
 		expect(group.classes()).not.toContain('media-detail-availability__item--wide');
 		expect(group.find('button').exists()).toBe(false);
-		expect(group.findAll('a').map(link => link.text())).toEqual(['Action', 'Comedy', 'Drama', 'Fantasy', 'Mystery']);
+		expect(group.findAll('a').map((link) => link.text())).toEqual(['Action', 'Comedy', 'Drama', 'Fantasy', 'Mystery']);
 		wrapper.unmount();
 	});
 
 	test('Should fit complete subtitle links, expand all twenty and adapt to a wider row', async () => {
-		const options = 'eng fra nld deu por spa ita pol jpn swe dan fin nor kor rus ara tur zho ell hun'.split(' ').map(id => ({ id, label: id }));
+		const options = 'eng fra nld deu por spa ita pol jpn swe dan fin nor kor rus ara tur zho ell hun'.split(' ').map((id) => ({ id, label: id }));
 		const mediaItem = generatePlexMedia({ config: { seed: 238 }, partialData: { type: PlexMediaType.TvShow, plexServerId: 2, plexLibraryId: 238 } });
 		let resize: () => void;
 		vi.stubGlobal('ResizeObserver', class {
@@ -96,10 +96,10 @@ describe('MediaDetailsAvailability', () => {
 			resize!();
 			await wrapper.vm.$nextTick();
 			const visible = () => wrapper.findAll('.media-detail-filters__value:not(.media-detail-filters__hidden) a');
-			expect(visible().map(link => link.text())).toEqual(['eng', 'fra', 'nld']);
+			expect(visible().map((link) => link.text())).toEqual(['eng', 'fra', 'nld']);
 			expect(button.text()).toContain('+17 more');
 			await button.trigger('click');
-			expect(visible().map(link => link.attributes('href'))).toEqual(options.map(({ id }) => `/tvshows/238?subtitleLanguage=${id}`));
+			expect(visible().map((link) => link.attributes('href'))).toEqual(options.map(({ id }) => `/tvshows/238?subtitleLanguage=${id}`));
 			await button.trigger('click');
 			expect(visible()).toHaveLength(3);
 			width = 1400;
@@ -140,7 +140,7 @@ describe('MediaDetailsAvailability', () => {
 		});
 
 		// Assert
-		expect(wrapper.findAll('a').map(link => link.attributes('href'))).toEqual(['/music/4?audioLanguage=eng']);
+		expect(wrapper.findAll('a').map((link) => link.attributes('href'))).toEqual(['/music/4?audioLanguage=eng']);
 		wrapper.unmount();
 	});
 });

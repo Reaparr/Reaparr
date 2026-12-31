@@ -148,7 +148,7 @@ describe('MediaOverviewStore - Filter / Search', () => {
 		await subscribeSpyTo(useMediaOverviewStore().initializeLibrary(0)).onComplete();
 
 		// Assert
-		expect(mock.history.get.find(request => request.url === '/api/PlexMedia')?.params[key]).toBe(Number(value));
+		expect(mock.history.get.find((request) => request.url === '/api/PlexMedia')?.params[key]).toBe(Number(value));
 	});
 
 	test('Should combine language filters in requests, restore them from route, and clear them', async () => {

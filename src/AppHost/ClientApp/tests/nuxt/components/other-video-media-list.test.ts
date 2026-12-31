@@ -107,7 +107,7 @@ describe('OtherVideoMediaList - individual video selection', () => {
 
 			// Assert
 			expect(inspect).toHaveBeenCalledExactlyOnceWith(20, PlexMediaType.OtherVideos);
-			expect([...document.querySelectorAll('[data-cy="media-info-dialog"] .media-info-dialog__filename')].map(node => node.textContent))
+			expect([...document.querySelectorAll('[data-cy="media-info-dialog"] .media-info-dialog__filename')].map((node) => node.textContent))
 				.toEqual(['part-1.mp4', 'part-2.mp4']);
 			expect(card.get('.q-checkbox').attributes('aria-checked')).toBe('true');
 		} finally {

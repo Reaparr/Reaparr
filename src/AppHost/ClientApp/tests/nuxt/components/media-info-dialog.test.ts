@@ -75,13 +75,13 @@ describe('Playable detail rows', () => {
 		expect(fileName.querySelector('dd')?.textContent).toBe('alternative.mkv');
 		const tabs = dialog.querySelector('[role="tablist"][aria-orientation="vertical"]')!;
 		expect(tabs.querySelector('[aria-selected="true"]')?.textContent).toContain('alternative.mkv');
-		const rows = [...dialog.querySelectorAll('.media-info-dialog__stream')].map(row => row.textContent);
-		expect(rows.filter(text => text?.includes('English'))).toEqual([
+		const rows = [...dialog.querySelectorAll('.media-info-dialog__stream')].map((row) => row.textContent);
+		expect(rows.filter((text) => text?.includes('English'))).toEqual([
 			expect.stringMatching(/Main.*Default track/), expect.stringMatching(/Commentary.*Selected track/),
 		]);
 		expect(rows).toContainEqual(expect.stringMatching(/Track 1.*PGS.*Forced/));
-		expect([...dialog.querySelectorAll('h3')].map(heading => heading.textContent)).toEqual(['File', 'Video', 'Audio tracks (2)', 'Subtitles (1)']);
-		expect([...dialog.querySelectorAll('.media-info-dialog__specs span')].map(node => node.textContent)).toEqual(['Codec: dca', 'Format: DTS-HD MA', 'AAC', 'PGS']);
+		expect([...dialog.querySelectorAll('h3')].map((heading) => heading.textContent)).toEqual(['File', 'Video', 'Audio tracks (2)', 'Subtitles (1)']);
+		expect([...dialog.querySelectorAll('.media-info-dialog__specs span')].map((node) => node.textContent)).toEqual(['Codec: dca', 'Format: DTS-HD MA', 'AAC', 'PGS']);
 		expect(dialog.textContent).toContain('Encoding level4.1');
 		expect(dialog.textContent).toContain('Optimized versionYes');
 		expect(dialog.textContent).not.toMatch(/German|Dutch|Embedded|External|HDR/);
@@ -112,7 +112,7 @@ describe('Playable detail rows', () => {
 		expect(dialog.querySelector('[role="tablist"]')).toBeNull();
 		expect(dialog.querySelector('[role="status"]')?.textContent).toBe('Loading stream details…');
 		expect(dialog.querySelector('.media-info-dialog__filename')?.textContent).toBe('original.mkv');
-		expect([...dialog.querySelectorAll('h3')].map(heading => heading.textContent)).toEqual(['File', 'Video', 'Audio tracks (1)']);
+		expect([...dialog.querySelectorAll('h3')].map((heading) => heading.textContent)).toEqual(['File', 'Video', 'Audio tracks (1)']);
 		expect(dialog.textContent).toContain('Dutch');
 		response.next([{
 			plexApiMediaId: 50, plexApiPartId: 25, partIndex: 0, width: 3840, height: 1632, aspectRatio: 2.3499999046325684,
@@ -128,16 +128,16 @@ describe('Playable detail rows', () => {
 			],
 		}]);
 		await movie.vm.$nextTick();
-		const values = [...dialog.querySelectorAll('.media-info-dialog__part dd, .media-info-dialog__specs span, .q-glow-chip')].map(node => node.textContent?.trim());
-		expect([...dialog.querySelectorAll('h3')].map(heading => heading.textContent)).toEqual(['File', 'Video', 'Audio tracks (1)', 'Subtitles (4)']);
-		const facts = Object.fromEntries([...dialog.querySelectorAll('dl')].map(dl => [dl.querySelector('dt')?.textContent, dl.querySelector('dd')?.textContent]));
+		const values = [...dialog.querySelectorAll('.media-info-dialog__part dd, .media-info-dialog__specs span, .q-glow-chip')].map((node) => node.textContent?.trim());
+		expect([...dialog.querySelectorAll('h3')].map((heading) => heading.textContent)).toEqual(['File', 'Video', 'Audio tracks (1)', 'Subtitles (4)']);
+		const facts = Object.fromEntries([...dialog.querySelectorAll('dl')].map((dl) => [dl.querySelector('dt')?.textContent, dl.querySelector('dd')?.textContent]));
 		expect(facts).toMatchObject({
-			'Accessible': 'No', 'Available': 'Yes', 'Optimized version': 'No', 'Encoding level': '5.1', 'Scan type': 'progressive',
+			Accessible: 'No', Available: 'Yes', 'Optimized version': 'No', 'Encoding level': '5.1', 'Scan type': 'progressive',
 			'Chroma subsampling': '4:2:0', 'Dolby Vision profile': '8', 'Color primaries': 'bt2020', 'Transfer characteristics': 'smpte2084',
 		});
 		for (const value of ['2.35', '3840 × 1632', 'hevc', 'main 10', '23.976 fps', 'Dolby Vision', '10.0 Mbps', '9.0 Mbps', 'eac3', '7.1', '48.0 kHz', '1.0 Mbps', 'Selected track', 'Default track', 'SDH', 'Embedded', 'External'])
-			expect(values.filter(text => text === value)).toEqual([value]);
-		expect([...dialog.querySelectorAll('.media-info-dialog__stream strong')].map(node => node.textContent)).toEqual(['English', 'English (eng)', 'Track 2', 'Track 3', 'English']);
+			expect(values.filter((text) => text === value)).toEqual([value]);
+		expect([...dialog.querySelectorAll('.media-info-dialog__stream strong')].map((node) => node.textContent)).toEqual(['English', 'English (eng)', 'Track 2', 'Track 3', 'English']);
 		expect(dialog.textContent).not.toMatch(/2\.34999|24p|1024 kbps|Dolby Digital Plus|Dutch|ENG/);
 	});
 
