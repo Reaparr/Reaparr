@@ -344,13 +344,13 @@ public sealed class ResponsiveLayoutTests
         await app.RunAsync(Browser, async page =>
         {
             await page.SetViewportSizeAsync(320, 568);
-            await page.GotoAsync("/movies/1?scrollIndex=46");
+            await page.GotoAsync("/movies/1?scrollIndex=45");
             await Loaded(page);
             await page.WaitForFunctionAsync("() => document.querySelector('#poster-table')?.scrollTop > 50");
-            var card = page.Locator(".media-poster-card").Filter(new() { Has = page.GetByAltText(app.Media[45].Title, new() { Exact = true }) });
+            var card = page.Locator(".media-poster-card").Filter(new() { Has = page.GetByAltText(app.Media[44].Title, new() { Exact = true }) });
             var trigger = card.GetByTestId("media-poster-menu-trigger");
             await Expect(trigger).ToBeInViewportAsync();
-            await Expect(page).ToHaveURLAsync(new System.Text.RegularExpressions.Regex(@"[?&]scrollIndex=46(?:&|$)", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1)));
+            await Expect(page).ToHaveURLAsync(new System.Text.RegularExpressions.Regex(@"[?&]scrollIndex=45(?:&|$)", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1)));
             await trigger.EvaluateAsync("el => el.focus({preventScroll:true})");
             await Expect(trigger).ToHaveAttributeAsync("aria-label", new System.Text.RegularExpressions.Regex(".+", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1)));
             await trigger.PressAsync("Enter");
