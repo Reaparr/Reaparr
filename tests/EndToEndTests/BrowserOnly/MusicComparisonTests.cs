@@ -116,11 +116,14 @@ track.ParentId = album;
             await page.RunAndWaitForResponseAsync(() => page.GetByTestId("media-filter-language-audioLanguage-eng").ClickAsync(),
                 r => r.Url.Contains("/api/PlexMedia?") && r.Url.Contains("audioLanguage=eng"));
             await Expect(page.GetByTestId("media-filter-chip-audioLanguage").Filter(new() { Visible = true })).ToContainTextAsync("English");
-            page.Url.ShouldContain("audioLanguage=eng");
+            var englishFilter = new System.Text.RegularExpressions.Regex(@"[?&]audioLanguage=eng(?:&|$)", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromSeconds(1));
+            await Expect(page).ToHaveURLAsync(englishFilter);
             await Expect(page.Locator(".media-filter-menu-list")).ToHaveCountAsync(0);
             await Filter(page).ClickAsync();
             await page.RunAndWaitForResponseAsync(() => page.GetByTestId("media-filter-menu-all").ClickAsync(),
                 r => r.Url.Contains("/api/PlexMedia?") && !r.Url.Contains("audioLanguage"));
+            await Expect(page).Not.ToHaveURLAsync(englishFilter);
+            await Expect(page.GetByTestId("media-filter-chip-audioLanguage")).ToHaveCountAsync(0);
         });
     }
 
