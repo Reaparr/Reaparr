@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -66,6 +66,22 @@ test('monitor rejects checkout state before contacting GitHub', () => {
   assert.match(result.stderr, /outside the checkout/);
 });
 
+test('an external symlink target does not authorize replacing a file inside the checkout', t => {
+  const root = mkdtempSync(join(tmpdir(), 'monitor-link-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const checkout = join(root, 'checkout');
+  const scripts = join(checkout, '.github/scripts');
+  mkdirSync(scripts, { recursive: true });
+  const monitor = join(scripts, 'pr-monitor.mjs');
+  copyFileSync(script, monitor);
+  const target = join(root, 'state.json');
+  writeFileSync(target, '{}');
+  const link = join(checkout, 'state.json');
+  symlinkSync(target, link);
+  const result = spawnSync(process.execPath, [monitor, '--repo', 'owner/repo', '--pr', '1', '--state', link], { encoding: 'utf8' });
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /outside the checkout/);
+});
 test('monitor rejects state bound to a different PR', () => {
   const root = mkdtempSync(join(tmpdir(), 'pr-monitor-'));
   const bin = join(root, 'bin');
