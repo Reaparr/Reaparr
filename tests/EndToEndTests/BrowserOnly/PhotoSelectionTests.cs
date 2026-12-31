@@ -45,12 +45,14 @@ public sealed class PhotoSelectionTests
             hold = true;
             try
             {
-                await selectAll.ClickAsync();
+                var firstSelection = await page.RunAndWaitForRequestAsync(() => selectAll.ClickAsync(),
+                    request => request.Method == "GET" && new Uri(request.Url).AbsolutePath == "/api/PlexPhoto/assets");
                 await pending.Task.WaitAsync(TimeSpan.FromSeconds(10));
                 var clear = page.GetByTestId("media-overview-bar-clear-selection-button");
                 await clear.ClickAsync();
                 await Expect(page.GetByTestId("photo-overview-list")).ToHaveAttributeAsync("aria-busy", "false");
                 release.TrySetResult();
+                await BrowserApp.WaitForRequestSettlementAsync(page, firstSelection);
                 var table = page.GetByTestId("photo-overview-table");
                 await Expect(selectAll).ToHaveAttributeAsync("aria-checked", "false");
                 await Expect(table.Locator("tbody [role=checkbox][aria-checked=false]")).ToHaveCountAsync(2);
