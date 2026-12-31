@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, readFile, writeFile, rm as removeFixture } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { checkSkillIntegrity } from './skill-integrity-check.mjs';
+
+async function fixture(t, { skills = {}, docs = {}, workflow = 'node --test .skillshare/evaluations/*.test.mjs' } = {}) {
+  const root = await mkdtemp(path.join(tmpdir(), 'skill-integrity-'));
+  t.after(() => removeFixture(root, { recursive: true, force: true }));
+  await mkdir(path.join(root, '.skillshare/skills'), { recursive: true });
+  await mkdir(path.join(root, '.skillshare/evaluations'), { recursive: true });
+  await mkdir(path.join(root, '.github/workflows'), { recursive: true });
+  for (const [folder, content] of Object.entries(skills)) {
+    await mkdir(path.join(root, '.skillshare/skills', folder), { recursive: true });
+    await writeFile(path.join(root, '.skillshare/skills', folder, 'SKILL.md'), `---\nname: ${folder}\ndescription: ${content.description ?? 'Test skill.'}\n---\nBody.\n`);
+  }
+  await writeFile(path.join(root, '.skillshare/evaluations.md'), docs.evaluations ?? 'Evaluation guide.\nRun `node --test .skillshare/evaluations/*.test.mjs`.\n');
+  await writeFile(path.join(root, 'AGENTS.md'), docs.agents ?? 'Agent guide.\n');
+  await writeFile(path.join(root, '.github/workflows/check.yml'), `steps:\n  - run: ${workflow}\n`);
+  return root;
+}
+
+test('accepts healthy references and reports overlapping semantic ownership as nonblocking', async t => {
+  const root = await fixture(t, {
+    skills: { 'reaparr-example': { description: 'Use for example task ownership.' }, 'reaparr-other': { description: 'Use for example task ownership.' } },
+    docs: { evaluations: 'Use `example` skill.\nRun `node --test .skillshare/evaluations/*.test.mjs`.\n' },
+  });
+  const result = await checkSkillIntegrity(root);
+  assert.equal(result.pass, true);
+  assert.ok(result.warnings.length > 0);
+});
+
+test('client examples and a package-provided runner resolve without installed dependencies', async t => {
+  const root = await fixture(t, { skills: { 'reaparr-frontend': {} } });
+  const client = path.join(root, 'src/AppHost/ClientApp');
+  await mkdir(path.join(client, 'tests'), { recursive: true });
+  await writeFile(path.join(client, 'tests/setup.ts'), '');
+  await writeFile(path.join(client, 'package.json'), JSON.stringify({ scripts: { test: 'vitest run' }, devDependencies: { vitest: '4' } }));
+  await writeFile(path.join(root, '.skillshare/skills/reaparr-frontend/examples.md'), '`tests/setup.ts` and `bun run vitest list`');
+  assert.deepEqual((await checkSkillIntegrity(root)).errors, []);
+});
+
+test('rejects broken references and missing harness paths', async t => {
+  const root = await fixture(t, { docs: { agents: '[missing](.skillshare/nope.md) and `.skillshare/missing.json`\n' } });
+  const result = await checkSkillIntegrity(root);
+  assert.equal(result.pass, false);
+  assert.ok(result.errors.some(error => error.includes("broken reference '.skillshare/nope.md'")));
+  assert.ok(result.errors.some(error => error.includes("missing harness path '.skillshare/missing.json'")));
+});
+
+test('rejects renamed skill directories and duplicate names', async t => {
+  const root = await fixture(t, { skills: { 'reaparr-first': {}, 'reaparr-second': {} } });
+  const second = path.join(root, '.skillshare/skills/reaparr-second/SKILL.md');
+  await writeFile(second, (await readFile(second, 'utf8')).replace('name: reaparr-second', 'name: reaparr-first'));
+  const result = await checkSkillIntegrity(root);
+  assert.equal(result.pass, false);
+  assert.ok(result.errors.some(error => error.includes('does not match skill folder')));
+  assert.ok(result.errors.some(error => error.includes("duplicate skill name 'reaparr-first'")));
+});
+
+test('rejects skills without valid frontmatter names or descriptions', async t => {
+  const root = await fixture(t, { skills: { 'reaparr-example': {} } });
+  const file = path.join(root, '.skillshare/skills/reaparr-example/SKILL.md');
+  await writeFile(file, '# Missing metadata\n');
+  const result = await checkSkillIntegrity(root);
+  assert.equal(result.pass, false);
+  assert.ok(result.errors.some(error => error.includes('missing valid frontmatter name')));
+});
+
+test('rejects missing evaluation skills and absent workflow or harness commands', async t => {
+  const root = await fixture(t, { docs: { evaluations: '## Decision key\n| P1 | `unknown-skill`: example |\n`node --test .skillshare/evaluations/*.test.mjs`\n`bun run removed`' }, workflow: 'echo not checked' });
+  const result = await checkSkillIntegrity(root);
+  assert.equal(result.pass, false);
+  assert.ok(result.errors.some(error => error.includes("references missing skill 'unknown-skill'")));
+  assert.ok(result.errors.some(error => error.includes('workflow command not found')));
+  assert.ok(result.errors.some(error => error.includes('unknown package command')));
+});
