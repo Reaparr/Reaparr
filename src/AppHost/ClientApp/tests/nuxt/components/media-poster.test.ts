@@ -6,7 +6,7 @@ import { mountSuspended } from '@nuxt/test-utils/runtime';
 import { createI18n } from 'vue-i18n';
 import { baseSetup, getAxiosMock } from '@services-test-base';
 import { generatePlexAccount, generatePlexMedia } from '@mock';
-import { PlexMediaType } from '@dto';
+import { PlexMediaType, SortType } from '@dto';
 import { useAccountStore, useMediaOverviewStore, useMediaStore, useSettingsStore } from '@store';
 import MediaPoster from '@/components/MediaOverview/PosterTable/MediaPoster.vue';
 import MediaPosterImage from '@/components/MediaOverview/PosterTable/MediaPosterImage.vue';
@@ -191,6 +191,7 @@ describe('Shared poster presentation', () => {
 				plexLibraryId: 4,
 				plexServerId: 2,
 				title: 'Existing movie',
+				year: 1984,
 				hasThumb: false,
 			},
 		});
@@ -209,7 +210,7 @@ describe('Shared poster presentation', () => {
 				},
 			},
 		});
-		expect(wrapper.findAll('.media-poster--title')).toHaveLength(2);
+		expect(wrapper.findAll('.media-poster--title').map((node) => node.text())).toEqual(['Existing movie (1984)', 'Existing movie (1984)']);
 
 		const buttons = wrapper.findAllComponents({ name: 'BaseButton' });
 		expect(buttons).toHaveLength(2);
@@ -224,6 +225,23 @@ describe('Shared poster presentation', () => {
 		]);
 		await buttons[1]!.trigger('click');
 		expect(wrapper.emitted('open-media-details')).toHaveLength(1);
+		const show = { ...mediaItem, type: PlexMediaType.TvShow, title: 'The Office', year: 2005 };
+		await wrapper.setProps({ mediaItem: show });
+		expect(wrapper.get('.media-poster--title').text()).toBe('The Office (2005)');
+		await wrapper.setProps({ mediaItem: { ...show, year: 0 } });
+		expect(wrapper.get('.media-poster--title').text()).toBe('The Office');
+		const overview = useMediaOverviewStore();
+		const sorted = vi.spyOn(overview, 'getIsSorted', 'get').mockReturnValue(true);
+		const sort = vi.spyOn(overview, 'getActiveSort', 'get').mockReturnValue({ ...overview.getActiveSort, field: SortType.Year });
+		try {
+			await wrapper.setProps({ mediaItem: show });
+			expect(wrapper.get('.media-poster--title').text()).toBe('The Office');
+			expect(wrapper.text().match(/2005/g)).toHaveLength(1);
+		} finally {
+			sort.mockRestore();
+			sorted.mockRestore();
+			wrapper.unmount();
+		}
 	});
 	test('keeps poster keyboard navigation and nested actions without image selection controls', async () => {
 		const wrapper = await mountSuspended(MediaPosterCard, {

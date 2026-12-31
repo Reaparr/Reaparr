@@ -1,7 +1,7 @@
 <template>
 	<MediaPosterCard
 		v-bind="$attrs"
-		:title="mediaItem.title"
+		:title="posterTitle"
 		:media-type="mediaType"
 		:image-url="imageUrl"
 		:loading="thumbnailLoading"
@@ -15,7 +15,7 @@
 				round
 				dense
 				icon="mdi-dots-vertical"
-				:aria-label="`${mediaItem.title} — ${$t('general.commands.media-options')}`"
+				:aria-label="`${posterTitle} — ${$t('general.commands.media-options')}`"
 				data-cy="media-poster-menu-trigger"
 				@click.stop="openMobileActionsMenu" />
 		</template>
@@ -118,7 +118,7 @@
 				align="center"
 				short-date />
 			<QText
-				v-else-if="mediaOverviewStore.getActiveSort.field === SortType.Year"
+				v-else-if="mediaOverviewStore.getActiveSort.field === SortType.Year && mediaItem.year > 0"
 				:value="mediaItem.year"
 				align="center" />
 		</template>
@@ -214,6 +214,12 @@ const dialogStore = useDialogStore();
 const $q = useQuasar();
 
 const mediaType = computed(() => props.mediaItem?.type ?? PlexMediaType.Unknown);
+const posterTitle = computed(() => {
+	const { title, type, year } = props.mediaItem;
+	if (type !== PlexMediaType.Movie && type !== PlexMediaType.TvShow) return title;
+	if (mediaOverviewStore.getIsSorted && mediaOverviewStore.getActiveSort.field === SortType.Year) return title;
+	return year > 0 && !title.endsWith(`(${year})`) ? `${title} (${year})` : title;
+});
 const hasDetailsAction = computed(() => Convert.mediaTypeToDetailsPath(props.mediaItem) !== null);
 const supportsComparison = computed(() => [PlexMediaType.Movie, PlexMediaType.TvShow, PlexMediaType.MusicArtist].includes(get(mediaType)));
 const supportsMediaQuality = computed(() => [PlexMediaType.Movie, PlexMediaType.TvShow, PlexMediaType.MusicArtist, PlexMediaType.OtherVideos].includes(get(mediaType)));
