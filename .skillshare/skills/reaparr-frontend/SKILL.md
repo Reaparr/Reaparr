@@ -34,7 +34,7 @@ Use available generic framework skills only for gaps, not to replace project con
 
 ## Runtime boundaries
 
-- `nuxt.config.ts` configures the client-only app, aliases, CSS, locales and imports. Check `src/app.vue`, `src/layouts` and `src/plugins/1.quasar-defaults.client.ts` before overriding shared UI behavior. `src/plugins/3.boot.client.ts` wires Axios, session handling and startup. Use its backend-only 401 handling; do not treat a cancelled request as a lost session.
+- `nuxt.config.ts` configures the client-only app, aliases, CSS, locales and imports. Check `src/AppHost/ClientApp/app.vue`, `src/layouts` and `src/plugins/1.quasar-defaults.client.ts` before overriding shared UI behavior. `src/plugins/3.boot.client.ts` wires Axios, session handling and startup. Use its backend-only 401 handling; do not treat a cancelled request as a lost session.
 - `src/store/globalStore.ts` authenticates before dependency setup. SignalR connects before the download and background-job snapshots are subscribed; these loads reconcile live events without gating page readiness. Do not put independent slow reads back into the blocking startup join. Check reset, reconnect and a second sign-in for stale data or duplicate listeners.
 - Keep localized copy in all configured `src/lang` catalogs. Use static keys and preserve interpolation arguments. The pre-Vue loading template reads its own messages from the catalogs; test that boundary separately when it changes.
 
