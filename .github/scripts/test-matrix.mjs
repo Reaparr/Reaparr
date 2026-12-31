@@ -36,9 +36,11 @@ for (const project of integration) {
   const name = basename(project, '.csproj');
   const suite = { kind: 'Integration', projects: [project] };
   if (name === 'IntegrationTests') {
-    const [media, other] = splitClasses(['*Download*', '*Plex*']);
-    backend.push({ ...suite, label: `${name}-download-plex`, filter: media },
-      { ...suite, label: `${name}-other`, filter: other });
+    backend.push(
+      { ...suite, label: `${name}-download`, filter: '/*/*/(*Download*)/*' },
+      { ...suite, label: `${name}-plex-torrent`, filter: '/*/*/(!*Download*)&((*Plex*)|(Torr*)|(Torznab*))/*' },
+      { ...suite, label: `${name}-other`, filter: '/*/*/(!*Download*)&(!*Plex*)&(!Torr*)&(!Torznab*)/*' },
+    );
   } else {
     backend.push({ ...suite, label: name });
   }

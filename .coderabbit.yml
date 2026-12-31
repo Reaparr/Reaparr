@@ -34,7 +34,8 @@ reviews:
         - ".github/workflows/**/*.yaml"
         - ".github/actions/**/*.yml"
         - ".github/actions/**/*.yaml"
-        - ".github/scripts/test-matrix*.mjs"
+        - ".github/scripts/test-*.mjs"
+        - ".skillshare/evaluations/*.mjs"
         - "docker/**"
 
         # Cypress suite replaced by Playwright in PR #806
