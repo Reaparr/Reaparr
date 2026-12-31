@@ -23,14 +23,14 @@
 					:download-schedule-status="plexServer.downloadScheduleStatus"
 					@edit-schedule="custom => $emit('edit-schedule', custom ? plexServer.id : null)">
 					<template #title>
-					<div class="download-server-header__name row items-center no-wrap">
-						<QStatus :value="serverConnectionStore.isServerConnected(plexServer.id)" />
-						<span
-							class="title q-ml-md ellipsis"
-							:class="{ 'inaccessible-item-text': !accountStore.getHasAccountServerAccess(plexServer.id) }">
-							{{ serverStore.getServerName(plexServer.id) }}
-						</span>
-					</div>
+						<div class="download-server-header__name row items-center no-wrap">
+							<QStatus :value="serverConnectionStore.isServerConnected(plexServer.id)" />
+							<span
+								class="title q-ml-md ellipsis"
+								:class="{ 'inaccessible-item-text': !accountStore.getHasAccountServerAccess(plexServer.id) }">
+								{{ serverStore.getServerName(plexServer.id) }}
+							</span>
+						</div>
 					</template>
 					<template #summary>
 						<ServerQueueSummary
