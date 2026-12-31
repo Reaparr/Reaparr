@@ -27,8 +27,8 @@ public sealed class SettingsAdvancedTests
         {
             await page.GotoAsync("/settings/advanced");
             var segmentSlider = page.Locator("[role=slider] [tabindex='0']").First;
-            await segmentSlider.FocusAsync();
-            var segmentResponse = await page.RunAndWaitForResponseAsync(() => page.Keyboard.PressAsync("ArrowRight"), response => response.Url.Contains("/api/Settings") && response.Request.Method == "PUT");
+            await Expect(segmentSlider).ToBeVisibleAsync();
+            var segmentResponse = await page.RunAndWaitForResponseAsync(() => segmentSlider.PressAsync("ArrowRight"), response => response.Url == app.Url("/api/Settings") && response.Request.Method == "PUT");
             segmentResponse.Status.ShouldBe(200);
             saves[^1].DownloadManagerSettings.DownloadSegments.ShouldBe(5);
             await page.GetByTestId("schedule-limit-mode").ClickAsync();
@@ -112,8 +112,8 @@ public sealed class SettingsAdvancedTests
                 await Expect(page.GetByTestId("alert-dialog")).ToHaveCountAsync(0);
                 (await page.GetByTestId("schedule-cell-0-19").GetAttributeAsync("aria-label"))!.ShouldContain("4,000 kB/s");
                 var slider = page.Locator("[role=slider] [tabindex='0']").First;
-                await slider.FocusAsync();
-                var pending = page.RunAndWaitForResponseAsync(() => page.Keyboard.PressAsync("ArrowRight"), response => response.Url.Contains("/api/Settings") && response.Request.Method == "PUT");
+                await Expect(slider).ToBeVisibleAsync();
+                var pending = page.RunAndWaitForResponseAsync(() => slider.PressAsync("ArrowRight"), response => response.Url == app.Url("/api/Settings") && response.Request.Method == "PUT");
                 await delayedSegmentsSave.Task.WaitAsync(TimeSpan.FromSeconds(10));
                 scheduleGate.SetResult();
                 var segmentResponse = await pending;
