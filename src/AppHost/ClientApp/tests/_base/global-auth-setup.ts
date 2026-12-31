@@ -18,6 +18,7 @@ vi.mock('@microsoft/signalr', async (importOriginal) => {
 				this.hub = url.slice(url.lastIndexOf('/') + 1);
 				return this;
 			}
+
 			configureLogging() { return this; }
 			withHubProtocol() { return this; }
 			withAutomaticReconnect() { return this; }
@@ -148,4 +149,3 @@ mock.onGet(settingsMatcher).reply(200, ok({
 		forwardedPathHeader: '',
 	},
 }));
-
