@@ -1061,6 +1061,7 @@
 			"validate": "Validate",
 			"validated": "Validated",
 			"inspect-server": "Inspect Server",
+			"inspection-requested": "Server inspection requested.",
 			"selection": "Selection",
 			"set-selection": "Set Selection",
 			"download": "Download",
