@@ -203,7 +203,10 @@ _app.Servers[1].Owned = !owned;
             _details.ShouldBe(0);
             await Expect(page.GetByTestId("music-media-list")).Not.ToContainTextAsync("1080p");
             await Expect(page.GetByTestId("music-media-list")).Not.ToContainTextAsync("Higher quality");
-            await page.GetByTestId("music-comparison-artist-100").ClickAsync();
+            var response = await page.RunAndWaitForResponseAsync(
+                () => page.GetByTestId("music-comparison-artist-100").ClickAsync(),
+                r => r.Request.Method == "GET" && new Uri(r.Url).AbsolutePath == "/api/PlexMedia/comparison-details/100");
+            response.Status.ShouldBe(200);
             await Expect(page.GetByTestId("media-comparison-details-dialog")).ToBeVisibleAsync();
             _details.ShouldBe(1);
         });
