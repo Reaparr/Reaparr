@@ -53,6 +53,15 @@ Error: Duplicate or unexpected test in shard`, 'check');
   assert.doesNotMatch(JSON.stringify(data), /private/);
 });
 
+test('retained jobs do not borrow fresh reports or count as missing evidence', () => {
+  const row = { name: 'Front-End-Unit-Tests (1)', conclusion: 'success', run_attempt: 1 };
+  const reports = new Map([['frontend-test-results-1', { failures: [] }]]);
+  const retained = summarize(row, reports, null, 2);
+  assert.equal(retained.evidence, 'retained');
+  assert.equal(retained.report, null);
+  assert.equal(summarize(row, new Map(), null, 2).evidence, 'retained');
+  assert.equal(summarize({ ...row, run_attempt: 2 }, new Map(), null, 2).evidence, 'missing');
+});
 test('missing reports do not count as clean tests, including after a compiler failure', () => {
   const row = { name: 'Back-End-Integration-Tests (IntegrationTests-other)', conclusion: 'failure', steps: [{ name: 'Build', conclusion: 'failure' }] };
   const result = summarize(row, new Map(), 'tests/Test.cs(1,1): error CS1111: failed');

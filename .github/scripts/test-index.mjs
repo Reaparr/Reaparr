@@ -41,14 +41,15 @@ function artifact(name) {
   return null;
 }
 
-export function summarize(job, reports, log) {
+export function summarize(job, reports, log, attempt) {
   const raw = artifact(job.name);
-  const report = raw ? reports.get(raw) : null;
+  const retained = job.run_attempt < attempt && job.conclusion === 'success';
+  const report = raw && !retained ? reports.get(raw) : null;
   const step = job.steps?.find(s => s.conclusion === 'failure')?.name;
   const failures = [...(report?.failures ?? [])];
   if (job.conclusion === 'failure' && !failures.length && log) failures.push(...diagnostics(log, step));
   return { id: job.id, name: job.name, url: job.html_url, conclusion: job.conclusion, status: job.status, failedStep: step,
-    artifact: raw, evidence: report ? 'available' : raw && job.conclusion !== 'skipped' ? 'missing' : failures.length ? 'diagnostic'
+    artifact: raw, evidence: retained ? 'retained' : report ? 'available' : raw && job.conclusion !== 'skipped' ? 'missing' : failures.length ? 'diagnostic'
       : job.conclusion === 'failure' ? 'unavailable' : 'not-applicable', report, failures };
 }
 
@@ -84,7 +85,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     if (data.suite) inventory[data.suite] = { total: data.total, shards: data.shards };
     else if (data.artifact) reports.set(data.artifact, data);
   }
-  const jobs = rows.map(job => summarize(job, reports, job.conclusion === 'failure' ? optional(() => api(`jobs/${job.id}/logs`).toString()) : null));
+  const jobs = rows.map(job => summarize(job, reports, job.conclusion === 'failure' ? optional(() => api(`jobs/${job.id}/logs`).toString()) : null, run.run_attempt));
   const timing = timings(run, rows);
   const setups = [...reports.values()].map(item => item.setup).filter(Boolean);
   if (timing) timing.measuredSetups = { samples: setups.length,
