@@ -6,13 +6,11 @@ on:
         types: [ opened, ready_for_review, reopened, synchronize ]
         paths-ignore:
             - '.ai/**'
-            - '.agents/**'
             - '.claude/**'
             - '.cursor/**'
             - '.idea/**'
             - '.junie/**'
             - '.opencode/**'
-            - '.skillshare/**'
             - '.slopwatch/**'
             - '.run/**'
             - '.vscode/**'
@@ -24,6 +22,9 @@ permissions:
 concurrency:
     group: dev-test-${{ github.event.pull_request.number || github.ref }}
     cancel-in-progress: true
+
+env:
+    TEST_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
 
 jobs:
     Pipeline-Deadline:
@@ -215,7 +216,29 @@ jobs:
                 with:
                     filters: |
                         github:
-                            - '.github/**'
+                            - '.github/workflows/**'
+                            - '.github/actions/**'
+                        agents:
+                            - 'AGENTS.md'
+                            - '.agents/**'
+                            - '.skillshare/**'
+                        coderabbit:
+                            - '.coderabbit.yml'
+
+            -   name: Check agent response contracts
+                if: steps.check_changes.outputs.agents == 'true' || github.event_name == 'workflow_dispatch'
+                run: node --test .skillshare/evaluations/*.test.mjs
+
+            -   name: Check CodeRabbit review settings
+                if: steps.check_changes.outputs.coderabbit == 'true' || github.event_name == 'workflow_dispatch'
+                run: |
+                    ruby -ryaml -e '
+                      reviews = YAML.safe_load_file(".coderabbit.yml").fetch("reviews")
+                      auto = reviews.fetch("auto_review")
+                      abort "Expected automatic incremental review without a pause" unless auto.fetch("enabled") == true && auto.fetch("auto_incremental_review") == true && auto.fetch("auto_pause_after_reviewed_commits") == 0
+                      filters = reviews.fetch("path_filters")
+                      abort "Invalid review filters" unless filters.is_a?(Array) && filters.all? { |path| path.is_a?(String) && !path.empty? }
+                    '
 
     # Check if front-end has changed
     Check-Frontend-Changes:
@@ -235,6 +258,13 @@ jobs:
                     filters: |
                         frontend:
                             - 'src/AppHost/ClientApp/**'
+                            - 'src/**/*{DTO,Endpoint,Request,Response}.cs'
+                            - 'src/**/*.Contracts/**'
+                            - 'Directory.Build.*'
+                            - 'global.json'
+                            - '.github/workflows/dev-test.yml'
+                            - '.github/actions/client-app-install/**'
+                            - '.github/scripts/test-{evidence,inventory}*.mjs'
 
     # Check if back-end has changed
     Check-Backend-Changes:
@@ -264,10 +294,11 @@ jobs:
                             - 'docker/Dockerfile'
                             - '.github/workflows/dev-test.yml'
                             - '.github/actions/dotnet-setup/**'
-                            - '.github/scripts/test-matrix*.mjs'
+                            - '.github/scripts/test-*.mjs'
 
-            -   name: Check test matrix selection
-                run: node --test .github/scripts/test-matrix.test.mjs
+            -   name: Check test matrix, inventories and diagnostics
+                if: steps.check_changes.outputs.backend == 'true' || github.event_name == 'workflow_dispatch'
+                run: node --test .github/scripts/test-*.test.mjs
 
             -   name: Discover test matrices
                 id: discover_tests
@@ -331,6 +362,10 @@ jobs:
     # Front-End-Unit-Tests:
     Front-End-Unit-Tests:
         needs: [ Check-Frontend-Changes, Check-PR-Status ]
+        strategy:
+            fail-fast: false
+            matrix:
+                shard: [1, 2]
         if: needs.Check-Frontend-Changes.outputs.should_run == 'true' && (needs.Check-PR-Status.result == 'success' || github.event_name == 'workflow_dispatch')
         runs-on: ubuntu-latest
         steps:
@@ -339,15 +374,26 @@ jobs:
                     persist-credentials: false
             -   name: Client App Install
                 uses: ./.github/actions/client-app-install/
-            -   name: Run Vitest tests
-                run: bun run unit-test
+            -   name: Discover unfiltered Vitest files
+                if: matrix.shard == 1
                 working-directory: src/AppHost/ClientApp/
+                run: |
+                    mkdir -p test-results
+                    bun run vitest list --config vitest.config.ts --filesOnly --json=test-results/discovery.json
+            -   name: Run Vitest tests
+                id: tests
+                run: bun run unit-test --shard=${{ matrix.shard }}/2 --reporter=default --reporter=json --outputFile.json=test-results/vitest.json
+                working-directory: src/AppHost/ClientApp/
+            -   name: Summarize Vitest results
+                if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
+                run: node .github/scripts/test-evidence.mjs frontend-test-results-${{ matrix.shard }} src/AppHost/ClientApp/test-results
             -   name: Upload test results
                 if: always()
                 uses: actions/upload-artifact@v7
                 with:
-                    name: frontend-test-results
+                    name: frontend-test-results-${{ matrix.shard }}
                     path: src/AppHost/ClientApp/test-results
+                    if-no-files-found: error
                     retention-days: 7
 
     Front-End-Eslint-Check:
@@ -364,13 +410,8 @@ jobs:
                 run: bun run lint
                 working-directory: src/AppHost/ClientApp/
 
-    Front-End-Integration-Tests:
-        name: Front-End-Integration-Tests (${{ matrix.shard }})
+    Prepare-Playwright:
         needs: [ Check-PR-Status, Check-Frontend-Changes, Check-Backend-Changes ]
-        strategy:
-            fail-fast: false
-            matrix:
-                include: ${{ fromJSON(needs.Check-Backend-Changes.outputs.browser_matrix) }}
         if: >-
             !cancelled() && needs.Check-Backend-Changes.result == 'success' &&
             (github.event_name == 'workflow_dispatch' || needs.Check-PR-Status.result == 'success') &&
@@ -391,22 +432,93 @@ jobs:
             -   uses: ./.github/actions/dotnet-setup/
                 with:
                     project-path: tests/EndToEndTests/EndToEndTests.csproj
+            -   name: Package client, test host and executable Playwright driver
+                env:
+                    TARGET_FRAMEWORK: ${{ needs.Check-Backend-Changes.outputs.target_framework }}
+                run: tar -cf playwright.tar src/AppHost/ClientApp/.output/public "tests/EndToEndTests/bin/Debug/$TARGET_FRAMEWORK"
+            -   uses: actions/upload-artifact@v7
+                with:
+                    name: playwright-build
+                    path: playwright.tar
+                    if-no-files-found: error
+                    retention-days: 1
+                    compression-level: 1
+
+    Front-End-Integration-Tests:
+        name: Front-End-Integration-Tests (${{ matrix.shard }})
+        needs: [ Prepare-Playwright, Check-Backend-Changes ]
+        strategy:
+            fail-fast: false
+            matrix:
+                include: ${{ fromJSON(needs.Check-Backend-Changes.outputs.browser_matrix) }}
+        runs-on: ubuntu-latest
+        timeout-minutes: 15
+        env:
+            TEST_BIN: tests/EndToEndTests/bin/Debug/${{ needs.Check-Backend-Changes.outputs.target_framework }}
+        steps:
+            -   uses: actions/checkout@v7
+                with:
+                    persist-credentials: false
+            -   uses: ./.github/actions/dotnet-setup/
+                with:
+                    project-path: tests/EndToEndTests/EndToEndTests.csproj
+                    restore: false
+                    build: false
+            -   uses: actions/download-artifact@v8
+                with:
+                    name: playwright-build
+            -   name: Restore shared browser build
+                run: tar -xf playwright.tar
             -   name: Install matching Chromium
                 shell: pwsh
-                run: ./tests/EndToEndTests/bin/Debug/${{ needs.Check-Backend-Changes.outputs.target_framework }}/playwright.ps1 install --with-deps --only-shell chromium
+                run: '& "$env:TEST_BIN/playwright.ps1" install --with-deps --only-shell chromium'
+            -   name: Discover unfiltered journeys
+                if: matrix.shard == 'full-stack'
+                run: |
+                    mkdir -p TestResults
+                    TUNIT_DISABLE_HTML_REPORTER=true "$TEST_BIN/Reaparr.EndToEndTests" --list-tests json > TestResults/discovery.json
             -   name: Run Playwright journeys
+                id: tests
                 env:
                     TEST_FILTER: ${{ matrix.filter }}
-                run: dotnet test --project tests/EndToEndTests/EndToEndTests.csproj --no-build --report-trx --maximum-parallel-tests 4 --treenode-filter "$TEST_FILTER"
+                run: '"$TEST_BIN/Reaparr.EndToEndTests" --results-directory "$GITHUB_WORKSPACE/TestResults" --report-trx --maximum-parallel-tests 4 --treenode-filter "$TEST_FILTER"'
+            -   name: Summarize Playwright results
+                if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
+                env:
+                    ARTIFACT: playwright-results-${{ matrix.shard }}
+                run: node .github/scripts/test-evidence.mjs "$ARTIFACT" TestResults
             -   name: Upload browser results and failure traces
                 if: always()
                 uses: actions/upload-artifact@v7
                 with:
                     name: playwright-results-${{ matrix.shard }}
+                    if-no-files-found: error
                     path: |
                         TestResults/
                         tests/EndToEndTests/bin/Debug/*/TestResults/
                     retention-days: 3
+
+    Front-End-Inventory:
+        needs: [ Front-End-Unit-Tests, Front-End-Integration-Tests, Check-Backend-Changes ]
+        if: >-
+            !cancelled() && (needs.Front-End-Unit-Tests.result != 'skipped' || needs.Front-End-Integration-Tests.result != 'skipped')
+        runs-on: ubuntu-latest
+        steps:
+            -   uses: actions/checkout@v7
+                with:
+                    persist-credentials: false
+            -   uses: actions/download-artifact@v8
+                with:
+                    pattern: '{playwright-results-*,frontend-test-results-*}'
+                    path: reports
+            -   name: Require each browser case exactly once
+                if: needs.Front-End-Integration-Tests.result != 'skipped'
+                env:
+                    MATRIX: ${{ needs.Check-Backend-Changes.outputs.browser_matrix }}
+                run: node .github/scripts/test-inventory.mjs browser reports "$MATRIX"
+            -   name: Require each Vitest file exactly once
+                if: ${{ !cancelled() && needs.Front-End-Unit-Tests.result != 'skipped' }}
+                run: node .github/scripts/test-inventory.mjs vitest reports
 
     Back-End-Build:
         needs: [ Check-Backend-Changes, Check-PR-Status ]
@@ -462,11 +574,13 @@ jobs:
                     project-path: ${{ steps.build.outputs.target }}
 
             -   name: Run ${{ matrix.kind }} Tests
+                id: tests
                 shell: bash
                 env:
                     TARGET_FRAMEWORK: ${{ needs.Check-Backend-Changes.outputs.target_framework }}
                     TEST_FILTER: ${{ matrix.filter }}
                     TUNIT_GITHUB_REPORTER_STYLE: collapsible
+                    DISCOVER: ${{ matrix.label == 'IntegrationTests-download' }}
                 run: |
                     filter=()
                     if [[ -n "$TEST_FILTER" ]]; then
@@ -481,6 +595,10 @@ jobs:
                         executable="${project%/*}/bin/Debug/$TARGET_FRAMEWORK/${assembly:-$name}"
                         results="$GITHUB_WORKSPACE/TestResults/$name"
                         echo "::group::$name"
+                        if [[ "$DISCOVER" == true ]]; then
+                            mkdir -p "$results"
+                            TUNIT_DISABLE_HTML_REPORTER=true "$executable" --list-tests json < /dev/null > "$results/discovery.json"
+                        fi
                         if ! "$executable" "${filter[@]}" \
                             --output Normal \
                             --results-directory "$results" \
@@ -493,6 +611,12 @@ jobs:
                         echo "::endgroup::"
                     done <<< "$projects"
                     exit "$failed"
+
+            -   name: Summarize backend results
+                if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
+                env:
+                    ARTIFACT: backend-test-output-${{ matrix.label }}
+                run: node .github/scripts/test-evidence.mjs "$ARTIFACT" TestResults
 
             -   name: Upload Test Outputs
                 if: always()
@@ -510,6 +634,9 @@ jobs:
         runs-on: ubuntu-latest
         timeout-minutes: 5
         steps:
+            -   uses: actions/checkout@v7
+                with:
+                    persist-credentials: false
             -   name: Download Coverage Reports
                 uses: actions/download-artifact@v8
                 with:
@@ -545,3 +672,9 @@ jobs:
                     path: coveragereport
                     if-no-files-found: error
                     retention-days: 7
+
+            -   name: Require each integration case exactly once
+                if: ${{ !cancelled() }}
+                env:
+                    MATRIX: ${{ needs.Check-Backend-Changes.outputs.backend_matrix }}
+                run: node .github/scripts/test-inventory.mjs integration coverage-reports "$MATRIX"
