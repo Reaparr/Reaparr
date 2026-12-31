@@ -92,8 +92,11 @@ public sealed class GetMediaOverviewMusicCommandHandler
         }
 
         if (
-            !await context.MediaOverviewMusicArtistSnapshots.AnyAsync(
-                x => allowedLibraryIds.Contains(x.PlexLibraryId),
+            await context.PlexLibraries.AnyAsync(
+                library =>
+                    allowedLibraryIds.Contains(library.Id)
+                    && !context.MediaOverviewMusicArtistSnapshots.Any(x => x.PlexLibraryId == library.Id)
+                    && context.PlexMusicArtists.Any(x => x.PlexLibraryId == library.Id),
                 cancellationToken
             )
         )

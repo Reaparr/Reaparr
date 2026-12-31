@@ -246,6 +246,31 @@ public class GetAllMediaByTypeEndpointIntegrationTests : BaseIntegrationTests
             var second = await GetPageAsync(type, 2, ids[0], apiClient);
             second.QueryHash.ShouldBe(first.QueryHash);
             second.MediaList.Single().PlexLibraryId.ShouldNotBe(first.MediaList.Single().PlexLibraryId);
+
+            var coldId = ids[0];
+            var removed = type switch
+            {
+                PlexMediaType.Movie => await context
+                    .MediaOverviewMovieSnapshots.Where(x => x.PlexMovieId == coldId)
+                    .ExecuteDeleteAsync(CancellationToken),
+                PlexMediaType.TvShow => await context
+                    .MediaOverviewTvShowSnapshots.Where(x => x.PlexTvShowId == coldId)
+                    .ExecuteDeleteAsync(CancellationToken),
+                PlexMediaType.MusicArtist => await context
+                    .MediaOverviewMusicArtistSnapshots.Where(x => x.PlexArtistId == coldId)
+                    .ExecuteDeleteAsync(CancellationToken),
+                PlexMediaType.OtherVideos => await context
+                    .MediaOverviewOtherVideoSnapshots.Where(x => x.PlexOtherVideoId == coldId)
+                    .ExecuteDeleteAsync(CancellationToken),
+                PlexMediaType.PhotoAlbum => await context
+                    .MediaOverviewPhotoAlbumSnapshots.Where(x => x.PlexPhotoAlbumId == coldId)
+                    .ExecuteDeleteAsync(CancellationToken),
+                _ => throw new ArgumentOutOfRangeException(nameof(type)),
+            };
+            removed.ShouldBe(1);
+            (await rankedIds.ToArrayAsync(CancellationToken)).ShouldBe([ids[1]]);
+            await GetPageAsync(type, 1, ids[1], apiClient);
+            await GetPageAsync(type, 2, coldId, apiClient);
         }
 
         async Task<PlexMediaStatisticsDTO> GetPageAsync(

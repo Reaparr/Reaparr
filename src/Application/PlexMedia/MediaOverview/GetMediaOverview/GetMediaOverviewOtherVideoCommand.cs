@@ -84,8 +84,11 @@ public sealed class GetMediaOverviewOtherVideoCommandHandler
         }
 
         if (
-            !await context.MediaOverviewOtherVideoSnapshots.AnyAsync(
-                x => allowedLibraryIds.Contains(x.PlexLibraryId),
+            await context.PlexLibraries.AnyAsync(
+                library =>
+                    allowedLibraryIds.Contains(library.Id)
+                    && !context.MediaOverviewOtherVideoSnapshots.Any(x => x.PlexLibraryId == library.Id)
+                    && context.PlexOtherVideos.Any(x => x.PlexLibraryId == library.Id),
                 cancellationToken
             )
         )
