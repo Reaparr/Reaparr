@@ -48,7 +48,7 @@ public class StopDownloadTaskCommandOtherVideoUnitTests : BaseCommandUnitTest<St
                     .Verifiable(Times.Once());
         }
         Mock.Mock<IDownloadTaskScheduler>()
-            .Setup(x => x.StopDownloadTaskJob(target.ToKey(), CancellationToken))
+            .Setup(x => x.StopDownloadTaskJob(target.ToKey(), CancellationToken, true, true))
             .ReturnsAsync(failStop ? Result.Fail(error) : Result.Ok())
             .Verifiable(Times.Once());
         if (!failStop)
@@ -87,7 +87,16 @@ public class StopDownloadTaskCommandOtherVideoUnitTests : BaseCommandUnitTest<St
                     Times.Never()
                 );
         Mock.Mock<IDownloadTaskScheduler>()
-            .Verify(x => x.StopDownloadTaskJob(control.ToKey(), It.IsAny<CancellationToken>()), Times.Never());
+            .Verify(
+                x =>
+                    x.StopDownloadTaskJob(
+                        control.ToKey(),
+                        It.IsAny<CancellationToken>(),
+                        It.IsAny<bool>(),
+                        It.IsAny<bool>()
+                    ),
+                Times.Never()
+            );
         Mock.Mock<ICommandExecutor>()
             .Verify(
                 x =>
@@ -125,7 +134,7 @@ public class StopDownloadTaskCommandOtherVideoUnitTests : BaseCommandUnitTest<St
             .ReturnsAsync(false)
             .Verifiable(Times.Once());
         Mock.Mock<IDownloadTaskScheduler>()
-            .Setup(x => x.StopDownloadTaskJob(files[0].ToKey(), CancellationToken))
+            .Setup(x => x.StopDownloadTaskJob(files[0].ToKey(), CancellationToken, true, true))
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
         foreach (var file in files)

@@ -38,6 +38,16 @@ public class DownloadTaskUpdateDispatcherMovieUnitTests : BaseUnitTest<DownloadT
     [Arguments(DownloadStatus.Queued, DownloadStatus.AutoMovePaused)]
     [Arguments(DownloadStatus.Stopped, DownloadStatus.MovePaused)]
     [Arguments(DownloadStatus.Stopped, DownloadStatus.AutoPaused)]
+    [Arguments(DownloadStatus.Restarting, DownloadStatus.AutoPaused)]
+    [Arguments(DownloadStatus.SourceUnavailable, DownloadStatus.AutoPaused)]
+    [Arguments(DownloadStatus.PlexPassRequired, DownloadStatus.AutoPaused)]
+    [Arguments(DownloadStatus.AuthError, DownloadStatus.AutoPaused)]
+    [Arguments(DownloadStatus.IntegrityError, DownloadStatus.AutoPaused)]
+    [Arguments(DownloadStatus.Error, DownloadStatus.AutoPaused)]
+    [Arguments(DownloadStatus.DownloadClientError, DownloadStatus.AutoPaused)]
+    [Arguments(DownloadStatus.StorageError, DownloadStatus.AutoPaused)]
+    [Arguments(DownloadStatus.ServerUnreachable, DownloadStatus.AutoPaused)]
+    [Arguments(DownloadStatus.MoveError, DownloadStatus.AutoMovePaused)]
     [Arguments(DownloadStatus.Paused, DownloadStatus.MovePaused)]
     [Arguments(DownloadStatus.Paused, DownloadStatus.AutoPaused)]
     [Arguments(DownloadStatus.MovePaused, DownloadStatus.AutoMovePaused)]
@@ -98,6 +108,7 @@ public class DownloadTaskUpdateDispatcherMovieUnitTests : BaseUnitTest<DownloadT
         var queuedRevision = dispatcher.GetLifecycleRevision(key.Id);
         var completion = new DownloadTaskProgress
         {
+            LifecycleRevision = queuedRevision,
             DataReceived = 1000,
             DataTotal = 1000,
             Percentage = 100,
@@ -106,10 +117,22 @@ public class DownloadTaskUpdateDispatcherMovieUnitTests : BaseUnitTest<DownloadT
         };
 
         // Act
-        var rollback = await dispatcher.RestoreQueuedTaskAsync(key, previous, queuedRevision);
-        var late = await dispatcher.PersistProgressAsync(key, completion, cancellationToken: CancellationToken);
+        var (restored, rollback) = await dispatcher.TryChangeStatusAsync(
+            key,
+            DownloadStatus.Queued,
+            queuedRevision,
+            previous,
+            CancellationToken.None
+        );
+        var (committed, late) = await dispatcher.PersistProgressAsync(
+            key,
+            completion,
+            cancellationToken: CancellationToken
+        );
 
         // Assert
+        committed.ShouldBeFalse();
+        restored.ShouldBeTrue();
         rollback.IsSuccess.ShouldBeTrue();
         rollback.Errors.ShouldBeEmpty();
         late.IsSuccess.ShouldBeTrue();
@@ -122,6 +145,160 @@ public class DownloadTaskUpdateDispatcherMovieUnitTests : BaseUnitTest<DownloadT
         var parent = await db.DownloadTaskMovie.AsNoTracking().SingleAsync(CancellationToken);
         (parent.Id, parent.DownloadStatus).ShouldBe((file.ParentId, previous));
         Mock.Mock<IDownloadHubService>().VerifyNoOtherCalls();
+    }
+
+    [Test]
+    public async Task ShouldResumeTheObservedPause_WhenItsNotificationIsStillPending()
+    {
+        // Arrange
+        await SetupDatabase(84359, config => config.MovieDownloadTasksCount = 1);
+        var db = IDbContext;
+        var file = await db.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        var key = file.ToKey();
+        (await db.SetDownloadStatus(key, DownloadStatus.Downloading, DownloadStatus.Queued)).ShouldBe(1);
+        var notifying = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var delivered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var notifications = Mock.Mock<INotificationIntegration>();
+        notifications
+            .Setup(x => x.TrackDownloadPausedAsync(key.Id, key.Type, DownloadStatus.AutoPaused))
+            .Returns(() =>
+            {
+                notifying.SetResult();
+                return delivered.Task;
+            })
+            .Verifiable(Times.Once());
+        using var dispatcher = Sut;
+        dispatcher.OnProgressUpdated(
+            key,
+            new DownloadTaskProgress
+            {
+                DataTotal = 1000,
+                DataReceived = 400,
+                Percentage = 40,
+                DownloadSpeed = 30,
+                TimeRemaining = 20,
+            }
+        );
+
+        // Act
+        var pause = dispatcher.OnStatusChangedAsync(key, DownloadStatus.AutoPaused, CancellationToken);
+        await notifying.Task.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
+        Task<(bool Committed, Result Outcome)> resume;
+        try
+        {
+            var observed = (await db.GetDownloadTaskFileAsync(key, CancellationToken)).ShouldNotBeNull();
+            (observed.DownloadStatus, observed.DataReceived, observed.DownloadSpeed, observed.TimeRemaining).ShouldBe(
+                (DownloadStatus.AutoPaused, 400L, 0L, 0)
+            );
+            resume = dispatcher.TryChangeStatusAsync(
+                key,
+                DownloadStatus.AutoPaused,
+                dispatcher.GetLifecycleRevision(key.Id),
+                DownloadStatus.Queued,
+                CancellationToken
+            );
+            resume.IsCompleted.ShouldBeFalse();
+        }
+        finally
+        {
+            delivered.TrySetResult(true);
+        }
+        await pause.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
+        var result = await resume.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
+
+        // Assert
+        result.Committed.ShouldBeTrue();
+        result.Outcome.IsSuccess.ShouldBeTrue();
+        result.Outcome.Errors.Count.ShouldBe(0);
+        (await db.GetDownloadStatusAsync(key)).ShouldBe(DownloadStatus.Queued);
+        (await db.DownloadTaskMovie.SingleAsync(CancellationToken)).DownloadStatus.ShouldBe(DownloadStatus.Queued);
+        notifications.Verify();
+        notifications.VerifyNoOtherCalls();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldKeepReplacementProgress_WhenOldWriterReportsAfterRequeue(bool started)
+    {
+        // Arrange
+        await SetupDatabase(84360, config => config.MovieDownloadTasksCount = 1);
+        using var db = IDbContext;
+        var file = await db.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        var key = file.ToKey();
+        (await db.SetDownloadStatus(key, DownloadStatus.Downloading, DownloadStatus.Queued)).ShouldBe(1);
+        var stale = new DownloadTaskProgress
+        {
+            DataTotal = 1000,
+            DataReceived = 900,
+            Percentage = 90,
+        };
+        var scheduler = Mock.Mock<IDownloadTaskScheduler>();
+        scheduler
+            .Setup(x => x.IsServerDownloading(key.PlexServerId))
+            .ReturnsAsync(false)
+            .Verifiable(started ? Times.Once() : Times.Never());
+        var notifications = Mock.Mock<INotificationIntegration>();
+        notifications
+            .Setup(x => x.TrackDownloadStartedAsync(key.Id, key.Type))
+            .ReturnsAsync(true)
+            .Verifiable(started ? Times.Once() : Times.Never());
+        using var dispatcher = Sut;
+        dispatcher.GetLifecycleRevision(key.Id).ShouldBe(stale.LifecycleRevision);
+        await dispatcher.OnStatusChangedAsync(key, DownloadStatus.Paused, CancellationToken);
+        await dispatcher.OnStatusChangedAsync(key, DownloadStatus.Queued, CancellationToken);
+        if (started)
+            await dispatcher.OnStatusChangedAsync(key, DownloadStatus.Downloading, CancellationToken);
+        var revision = dispatcher.GetLifecycleRevision(key.Id);
+        revision.ShouldBe(started ? 3L : 2L);
+        var status = started ? DownloadStatus.Downloading : DownloadStatus.Queued;
+        (await db.GetDownloadStatusAsync(key)).ShouldBe(status);
+        dispatcher.OnProgressUpdated(
+            key,
+            new DownloadTaskProgress
+            {
+                LifecycleRevision = revision,
+                DataTotal = 200,
+                DataReceived = 50,
+                Percentage = 25,
+            }
+        );
+
+        // Act
+        dispatcher.OnProgressUpdated(key, stale);
+        var (committed, late) = await dispatcher.PersistProgressAsync(
+            key,
+            stale with
+            {
+                DataReceived = 1000,
+                Percentage = 100,
+            },
+            cancellationToken: CancellationToken
+        );
+        var (paused, pause) = await dispatcher.TryChangeStatusAsync(
+            key,
+            status,
+            revision,
+            DownloadStatus.Paused,
+            CancellationToken
+        );
+
+        // Assert
+        committed.ShouldBeFalse();
+        late.IsSuccess.ShouldBeTrue();
+        late.Errors.ShouldBeEmpty();
+        paused.ShouldBeTrue();
+        pause.IsSuccess.ShouldBeTrue();
+        pause.Errors.ShouldBeEmpty();
+        var saved = (await db.GetDownloadTaskFileAsync(key, CancellationToken)).ShouldNotBeNull();
+        (saved.ToKey(), saved.DownloadStatus, saved.DataTotal, saved.DataReceived, saved.Percentage).ShouldBe(
+            (key, DownloadStatus.Paused, 200L, 50L, 25m)
+        );
+        (await db.GetDownloadStatusAsync(file.ToParentKey())).ShouldBe(DownloadStatus.Paused);
+        Mock.Mock<IDownloadHubService>().VerifyNoOtherCalls();
+        scheduler.Verify();
+        notifications.Verify();
+        notifications.VerifyNoOtherCalls();
     }
 
     [Test]
@@ -151,7 +328,13 @@ public class DownloadTaskUpdateDispatcherMovieUnitTests : BaseUnitTest<DownloadT
         dispatcher.GetLifecycleRevision(part.Id).ShouldBe(1L);
 
         // The resume captured revision 0 before the second pause; it must not re-queue the part.
-        var (staleCommitted, staleResume) = await dispatcher.QueuePausedPartAsync(part, 0L);
+        var (staleCommitted, staleResume) = await dispatcher.TryChangeStatusAsync(
+            part,
+            DownloadStatus.Paused,
+            0L,
+            DownloadStatus.Queued,
+            CancellationToken
+        );
 
         // Assert the stale resume was ignored, then prove a fresh revision still commits.
         staleCommitted.ShouldBeFalse();
@@ -160,7 +343,13 @@ public class DownloadTaskUpdateDispatcherMovieUnitTests : BaseUnitTest<DownloadT
         (await db.GetDownloadStatusAsync(part)).ShouldBe(DownloadStatus.Paused);
         dispatcher.GetLifecycleRevision(part.Id).ShouldBe(1L);
 
-        var (freshCommitted, freshResume) = await dispatcher.QueuePausedPartAsync(part, 1L);
+        var (freshCommitted, freshResume) = await dispatcher.TryChangeStatusAsync(
+            part,
+            DownloadStatus.Paused,
+            1L,
+            DownloadStatus.Queued,
+            CancellationToken
+        );
         freshCommitted.ShouldBeTrue();
         freshResume.IsSuccess.ShouldBeTrue();
         freshResume.Errors.Count.ShouldBe(0);
@@ -173,6 +362,81 @@ public class DownloadTaskUpdateDispatcherMovieUnitTests : BaseUnitTest<DownloadT
                 CancellationToken
             )
         ).ShouldBe(1);
+    }
+
+    [Test]
+    [Arguments(DownloadStatus.MoveFinished, DownloadStatus.MovePaused, true)]
+    [Arguments(DownloadStatus.MoveError, DownloadStatus.AutoMovePaused, true)]
+    [Arguments(DownloadStatus.MoveFinished, DownloadStatus.Queued, true)]
+    [Arguments(DownloadStatus.MoveError, DownloadStatus.Restarting, true)]
+    [Arguments(DownloadStatus.MoveFinished, DownloadStatus.Queued, false)]
+    [Arguments(DownloadStatus.MoveError, DownloadStatus.Restarting, false)]
+    [Arguments(DownloadStatus.MoveError, DownloadStatus.MoveFinished, false)]
+    [Arguments(DownloadStatus.Moving, DownloadStatus.MoveFinished, false)]
+    public async Task ShouldDiscardLateMoveResult_WhenTransferNoLongerOwnsFile(
+        DownloadStatus proposed,
+        DownloadStatus winner,
+        bool guarded
+    )
+    {
+        // Arrange
+        await SetupDatabase(84359, config => config.MovieDownloadTasksCount = 1);
+        using var db = IDbContext;
+        var file = await db.DownloadTaskMovieFile.AsTracking().SingleAsync(CancellationToken);
+        var key = file.ToKey();
+        file.DownloadStatus = DownloadStatus.Moving;
+        file.FileDataTransferred = file.CurrentFileTransferBytesOffset = 123;
+        await db.SaveChangesAsync(CancellationToken);
+        var dispatcher = Sut;
+        var revision = dispatcher.GetLifecycleRevision(key.Id);
+        (await db.SetDownloadStatus(key, winner)).ShouldBe(1);
+
+        // Act
+        var (committed, outcome) = guarded
+            ? await dispatcher.TryChangeStatusAsync(key, DownloadStatus.Moving, revision, proposed, CancellationToken)
+            : await dispatcher.TryChangeStatusAsync(key, proposed, CancellationToken);
+
+        // Assert
+        (committed, outcome.IsSuccess, outcome.Errors.Count).ShouldBe((false, true, 0));
+        dispatcher.GetLifecycleRevision(key.Id).ShouldBe(revision);
+        var saved = (await db.GetDownloadTaskFileAsync(key, CancellationToken)).ShouldNotBeNull();
+        (saved.ToKey(), saved.DownloadStatus, saved.FileDataTransferred, saved.CurrentFileTransferBytesOffset).ShouldBe(
+            (key, winner, 123L, 123L)
+        );
+        (
+            await db.DownloadTaskMovieFileLogs.Where(x => x.DownloadTaskFileId == key.Id).ToListAsync(CancellationToken)
+        ).ShouldBeEmpty();
+        Mock.Mock<INotificationIntegration>().VerifyNoOtherCalls();
+    }
+
+    [Test]
+    public async Task ShouldClearSpeedAndEta_WhenTransitioningOutOfDownloadingToStopped()
+    {
+        // Arrange
+        await SetupDatabase(84360, config => config.MovieDownloadTasksCount = 1);
+        using var db = IDbContext;
+        var file = await db.DownloadTaskMovieFile.AsTracking().SingleAsync(CancellationToken);
+        var key = file.ToKey();
+        file.DownloadStatus = DownloadStatus.Downloading;
+        file.DownloadSpeed = 500_000;
+        file.TimeRemaining = 42;
+        await db.SaveChangesAsync(CancellationToken);
+        var dispatcher = Sut;
+        var revision = dispatcher.GetLifecycleRevision(key.Id);
+
+        // Act
+        var (committed, outcome) = await dispatcher.TryChangeStatusAsync(
+            key,
+            DownloadStatus.Downloading,
+            revision,
+            DownloadStatus.Stopped,
+            CancellationToken
+        );
+
+        // Assert
+        (committed, outcome.IsSuccess, outcome.Errors.Count).ShouldBe((true, true, 0));
+        var saved = (await db.GetDownloadTaskFileAsync(key, CancellationToken)).ShouldNotBeNull();
+        (saved.DownloadStatus, saved.DownloadSpeed, saved.TimeRemaining).ShouldBe((DownloadStatus.Stopped, 0L, 0));
     }
 
     [Test]
@@ -516,6 +780,7 @@ public class DownloadTaskUpdateDispatcherMovieUnitTests : BaseUnitTest<DownloadT
             key,
             new DownloadTaskProgress
             {
+                LifecycleRevision = sut.GetLifecycleRevision(key.Id),
                 DataTotal = 1_000,
                 DataReceived = 500,
                 Percentage = 50,
@@ -795,19 +1060,42 @@ public class DownloadTaskUpdateDispatcherMovieUnitTests : BaseUnitTest<DownloadT
     [Test]
     [Arguments(DownloadStatus.Paused, 750, 75)]
     [Arguments(DownloadStatus.DownloadFinished, 1000, 100)]
+    [Arguments(DownloadStatus.Error, 400, 40)]
+    [Arguments(DownloadStatus.StorageError, 400, 40)]
+    [Arguments(DownloadStatus.DownloadClientError, 400, 40)]
+    [Arguments(DownloadStatus.ServerUnreachable, 400, 40)]
+    [Arguments(DownloadStatus.AuthError, 400, 40)]
+    [Arguments(DownloadStatus.PlexPassRequired, 400, 40)]
+    [Arguments(DownloadStatus.SourceUnavailable, 400, 40)]
+    [Arguments(DownloadStatus.IntegrityError, 400, 40)]
+    [Arguments(DownloadStatus.Queued, 400, 40)]
     public async Task ShouldPersistBufferedProgressBeforeStatusChanges(
         DownloadStatus status,
         long received,
         int percentage
     )
     {
+        // Arrange
         await SetupDatabase(84327, config => config.MovieDownloadTasksCount = 1);
-        var movieFile = await IDbContext.DownloadTaskMovieFile.AsNoTracking().FirstAsync(CancellationToken);
-        Mock.Mock<IDownloadTaskScheduler>()
-            .Setup(x => x.IsServerDownloading(movieFile.PlexServerId))
-            .ReturnsAsync(true);
-
-        var sut = Sut;
+        using var db = IDbContext;
+        var movieFile = await db.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        var key = movieFile.ToKey();
+        movieFile.DownloadStatus.ShouldBe(DownloadStatus.Queued);
+        if (status is not (DownloadStatus.Paused or DownloadStatus.DownloadFinished))
+            (await db.SetDownloadStatus(key, DownloadStatus.Downloading)).ShouldBe(1);
+        var notifications = Mock.Mock<INotificationIntegration>();
+        if (
+            status
+            is DownloadStatus.AuthError
+                or DownloadStatus.PlexPassRequired
+                or DownloadStatus.SourceUnavailable
+                or DownloadStatus.IntegrityError
+        )
+            notifications
+                .Setup(x => x.TrackDownloadFailedAsync(key.Id, key.Type, status))
+                .ReturnsAsync(true)
+                .Verifiable(Times.Once());
+        using var sut = Sut;
         sut.OnProgressUpdated(
             movieFile.ToKey(),
             new DownloadTaskProgress
@@ -815,17 +1103,28 @@ public class DownloadTaskUpdateDispatcherMovieUnitTests : BaseUnitTest<DownloadT
                 DataTotal = 1000,
                 DataReceived = received,
                 Percentage = percentage,
-                DownloadSpeed = status == DownloadStatus.Paused ? 10 : 0,
+                DownloadSpeed = status == DownloadStatus.DownloadFinished ? 0 : 10,
+                TimeRemaining = status == DownloadStatus.DownloadFinished ? 0 : 25,
             }
         );
 
-        await sut.OnStatusChangedAsync(movieFile.ToKey(), status, CancellationToken);
+        // Act
+        var (committed, outcome) = await sut.TryChangeStatusAsync(key, status, CancellationToken);
 
-        var updatedMovieFile = await IDbContext.DownloadTaskMovieFile.AsNoTracking().FirstAsync(CancellationToken);
-        updatedMovieFile.DownloadStatus.ShouldBe(status);
-        updatedMovieFile.DataReceived.ShouldBe(received);
-        updatedMovieFile.DataTotal.ShouldBe(1000);
-        updatedMovieFile.DownloadSpeed.ShouldBe(0);
+        // Assert
+        committed.ShouldBeTrue();
+        outcome.IsSuccess.ShouldBeTrue();
+        outcome.Errors.ShouldBeEmpty();
+        var updatedMovieFile = await IDbContext.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        (updatedMovieFile.ToKey(), updatedMovieFile.DownloadStatus).ShouldBe((key, status));
+        (updatedMovieFile.DataReceived, updatedMovieFile.DataTotal, updatedMovieFile.Percentage).ShouldBe(
+            (received, 1000L, (decimal)percentage)
+        );
+        (updatedMovieFile.DownloadSpeed, updatedMovieFile.FileTransferSpeed, updatedMovieFile.TimeRemaining).ShouldBe(
+            (0L, 0L, 0)
+        );
+        notifications.Verify();
+        notifications.VerifyNoOtherCalls();
     }
 
     [Test]
@@ -862,6 +1161,7 @@ public class DownloadTaskUpdateDispatcherMovieUnitTests : BaseUnitTest<DownloadT
             movieFile.ToKey(),
             new DownloadTaskProgress
             {
+                LifecycleRevision = sut.GetLifecycleRevision(movieFile.Id),
                 DataTotal = 2000,
                 DataReceived = 1200,
                 Percentage = 60,

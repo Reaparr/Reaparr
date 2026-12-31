@@ -50,7 +50,8 @@ public sealed class DownloadOutputPaths
         IReaparrDbContext db,
         DownloadTaskFileBase task,
         string? stagingPath,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        bool keepInDownloads = false
     )
     {
         var paths = new HashSet<string>(_active.Comparer);
@@ -70,7 +71,7 @@ public sealed class DownloadOutputPaths
             if (released is not null)
                 await released.WaitAsync(cancellationToken);
         }
-        if (!string.IsNullOrWhiteSpace(task.DestinationFilePath))
+        if (!keepInDownloads && !string.IsNullOrWhiteSpace(task.DestinationFilePath))
             paths.Add(GetIdentity(task.DestinationFilePath));
         if (stagingPath is not null)
         {
@@ -83,11 +84,14 @@ public sealed class DownloadOutputPaths
     internal Task<IDisposable?> TryReserveAsync(
         IReaparrDbContext db,
         DownloadTaskFileBase task,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        string? originalPartial = null
     )
     {
         var partial = GetIdentity(task.DownloadFilePath);
         var paths = new HashSet<string>(_active.Comparer) { partial, partial.RemoveReapTempSuffix() };
+        if (originalPartial is not null)
+            paths.Add(GetIdentity(originalPartial));
         if (task.DirectDownloadSnapshot is { FileName.Length: > 0 } snapshot)
         {
             paths.Add(GetIdentity(snapshot.FileName));
@@ -166,6 +170,19 @@ public sealed class DownloadOutputPaths
                 if (owner.Status == DownloadStatus.MovePaused && deleting?.Contains(owner.Key) == true)
                     continue;
                 var directory = owner.Directory.GetDownloadDirectory(owner.Key.Type);
+                if (PartialDownloadStatuses.Contains(owner.Status))
+                {
+                    // A released writer can leave saved ranges at a different path from today's clamped name.
+                    if (owner.Snapshot is { Chunks.Count: > 0, FileName.Length: > 0 } snapshot)
+                    {
+                        if (Exists(snapshot.FileName + snapshot.DownloadingFileExtension))
+                            return null;
+                    }
+                    else if (owner.HasProgress && HasRetainedFile(directory, owner.Name, partial: true))
+                        return null;
+                    if (!_retainedStatuses.Contains(owner.Status))
+                        continue;
+                }
                 if (writer && HasRetainedFile(owner.Directory.GetDestinationDirectory(owner.Key.Type), owner.Name))
                     return null;
                 if (_retainedStatuses.Contains(owner.Status))
@@ -190,21 +207,23 @@ public sealed class DownloadOutputPaths
                 reservation.Dispose();
         }
 
-        bool HasRetainedFile(string directory, string name)
+        bool HasRetainedFile(string directory, string name, bool partial = false)
         {
             if (string.IsNullOrEmpty(directory))
                 return false;
+            var suffix = partial ? FilePathExtensions.TempDownloadFileSuffix : string.Empty;
             var original = Path.GetFileName(name);
-            if (Exists(original))
+            if (Exists(Path.Combine(directory, original + suffix)))
                 return true;
-            return name.TryClampDownloadFileName(directory) is { } clamped && clamped != original && Exists(clamped);
-
-            bool Exists(string candidate)
-            {
-                var path = GetIdentity(Path.Combine(directory, candidate));
-                return paths.Contains(path) && _file.Exists(path);
-            }
+            return name.TryClampDownloadFileName(directory) is { } clamped
+                && clamped != original
+                && Exists(Path.Combine(directory, clamped + suffix));
         }
+
+        bool Exists(string path) =>
+            (names is null || names.Contains(Path.GetFileName(path)))
+            && paths.Contains(GetIdentity(path))
+            && _file.Exists(path);
 
         IQueryable<TransferSource> Transfers<T>(IQueryable<T> files, DownloadTaskType type)
             where T : DownloadTaskFileBase =>
@@ -216,13 +235,22 @@ public sealed class DownloadOutputPaths
                         _transferStatuses.Contains(x.DownloadStatus)
                         || (
                             writer
-                            && _retainedStatuses.Contains(x.DownloadStatus)
+                            && (
+                                _retainedStatuses.Contains(x.DownloadStatus)
+                                || (PartialDownloadStatuses.Contains(x.DownloadStatus) && x.DataReceived > 0)
+                            )
                             // Longer UTF-8 filenames can clamp to a matching name.
                             && (
                                 names == null
                                 || names.Contains(x.FileName)
+                                || names.Contains(x.FileName + FilePathExtensions.TempDownloadFileSuffix)
                                 || x.FileName.Length > FilePathExtensions.MaxDownloadFileNameLength / 4
                             )
+                        )
+                        || (
+                            writer
+                            && PartialDownloadStatuses.Contains(x.DownloadStatus)
+                            && x.DirectDownloadSnapshot != null
                         )
                     )
                 )
@@ -238,8 +266,31 @@ public sealed class DownloadOutputPaths
                     Status = x.DownloadStatus,
                     Directory = x.DirectoryMeta,
                     Name = x.FileName,
+                    HasProgress = x.DataReceived > 0,
+                    Snapshot = PartialDownloadStatuses.Contains(x.DownloadStatus) ? x.DirectDownloadSnapshot : null,
                 });
     }
+
+    // Group Stop skips idle children. The path and progress checks still decide which files they own.
+    internal static IReadOnlyCollection<DownloadStatus> IdlePartialStatuses { get; } =
+    [
+        DownloadStatus.Queued,
+        DownloadStatus.Paused,
+        DownloadStatus.AutoPaused,
+        DownloadStatus.Error,
+        DownloadStatus.ServerUnreachable,
+        DownloadStatus.AuthError,
+        DownloadStatus.PlexPassRequired,
+        DownloadStatus.StorageError,
+        DownloadStatus.SourceUnavailable,
+        DownloadStatus.DownloadClientError,
+        DownloadStatus.IntegrityError,
+        DownloadStatus.DownloadFinished,
+        DownloadStatus.MovePaused,
+        DownloadStatus.AutoMovePaused,
+        DownloadStatus.MoveError,
+        DownloadStatus.Stopped,
+    ];
 
     private static readonly DownloadStatus[] _retainedStatuses =
     [
@@ -255,12 +306,17 @@ public sealed class DownloadOutputPaths
         )
         .ToArray();
 
+    internal static IReadOnlyCollection<DownloadStatus> PartialDownloadStatuses { get; } =
+    [.. IdlePartialStatuses.Except(_transferStatuses), DownloadStatus.Downloading, DownloadStatus.Restarting];
+
     private sealed record TransferSource
     {
         public required DownloadTaskKey Key { get; init; }
         public required DownloadStatus Status { get; init; }
         public required DownloadTaskDirectory Directory { get; init; }
         public required string Name { get; init; }
+        public required bool HasProgress { get; init; }
+        public required DirectDownloadSnapshot? Snapshot { get; init; }
     }
 
     // Keep an interrupted first copy separate from the existing replacement and legacy resume paths.
@@ -358,6 +414,12 @@ public sealed class DownloadOutputPaths
         // Photo cleanup reconciles every selected owner after an unlink. Grouped TV/music cleanup
         // can reset only one owner per path, so it must leave ambiguous partials alone.
         var names = candidates.Keys.Select(path => Path.GetFileName(path)).ToHashSet(_active.Comparer);
+        var queryNames = OperatingSystem.IsWindows()
+            ? null
+            : names
+                .SelectMany(name => new[] { name, name.RemoveReapTempSuffix() })
+                .Distinct(StringComparer.Ordinal)
+                .ToArray();
         var selectedPhotos = files.OfType<DownloadTaskPhotoImageFile>().Select(x => x.Id).ToHashSet();
         if (firstCopyOnly is not null)
             selectedPhotos.ExceptWith(firstCopyOnly);
@@ -373,13 +435,26 @@ public sealed class DownloadOutputPaths
         {
             if (candidates.Count == 0)
                 return;
-            var owners = await query
-                .IgnoreQueryFilters()
+            var filtered = query.IgnoreQueryFilters().Where(x => x.DownloadStatus != DownloadStatus.Deleted);
+            if (queryNames is not null)
+            {
+                var alwaysFits = FilePathExtensions.MaxDownloadFileNameLength / 4;
+                filtered = filtered.Where(x =>
+                    EF.Parameter(queryNames).Contains(x.FileName)
+                    || x.FileName.Length > alwaysFits
+                    || x.FileName.Contains("/")
+                    || x.FileName.Contains("\\")
+                    || x.DirectDownloadSnapshot != null
+                );
+            }
+            var owners = await filtered
                 .Select(x => new
                 {
                     x.Id,
                     x.DirectoryMeta,
                     x.FileName,
+                    x.DownloadStatus,
+                    x.DataReceived,
                     x.DirectDownloadSnapshot,
                 })
                 .ToListAsync(token);
@@ -387,23 +462,33 @@ public sealed class DownloadOutputPaths
             {
                 // Even a selected row's published name can itself end in .reaptemp.
                 var sharedPhoto = type == DownloadTaskType.PhotoAsset && selectedPhotos.Contains(owner.Id);
+                var canOwnPartial =
+                    !sharedPhoto
+                    && owner.DownloadStatus
+                        is not (DownloadStatus.Completed or DownloadStatus.MoveFinished or DownloadStatus.Stopped)
+                    && (
+                        owner.DownloadStatus == DownloadStatus.Downloading
+                        || owner.DownloadStatus.ToDownloadTaskPhase() == DownloadTaskPhase.FileTransfer
+                        || owner.DataReceived > 0
+                        || owner.DirectDownloadSnapshot is { Chunks.Count: > 0 }
+                    );
                 var directory = owner.DirectoryMeta.GetDownloadDirectory(type);
-                if (!string.IsNullOrEmpty(directory))
+                if (!string.IsNullOrEmpty(directory) && !string.IsNullOrEmpty(owner.FileName))
                 {
                     var original = Path.Combine(directory, Path.GetFileName(owner.FileName));
                     Protect(original);
-                    if (!sharedPhoto)
+                    if (canOwnPartial)
                         Protect(original + FilePathExtensions.TempDownloadFileSuffix, owner.Id);
                     if (owner.FileName.TryClampDownloadFileName(directory) is { } name)
                     {
                         var plain = Path.Combine(directory, name);
                         Protect(plain);
-                        if (!sharedPhoto)
+                        if (canOwnPartial)
                             Protect(plain + FilePathExtensions.TempDownloadFileSuffix, owner.Id);
                     }
                 }
                 var destination = owner.DirectoryMeta.GetDestinationDirectory(type);
-                if (!string.IsNullOrEmpty(destination))
+                if (!string.IsNullOrEmpty(destination) && !string.IsNullOrEmpty(owner.FileName))
                 {
                     Protect(Path.Combine(destination, owner.FileName));
                     if (owner.FileName.TryClampDownloadFileName(destination) is { } destinationName)
@@ -412,7 +497,11 @@ public sealed class DownloadOutputPaths
                 if (owner.DirectDownloadSnapshot is { FileName.Length: > 0 } snapshot)
                 {
                     Protect(snapshot.FileName);
-                    if (!sharedPhoto)
+                    if (
+                        !sharedPhoto
+                        && owner.DownloadStatus
+                            is not (DownloadStatus.Completed or DownloadStatus.MoveFinished or DownloadStatus.Stopped)
+                    )
                         Protect(snapshot.FileName + snapshot.DownloadingFileExtension, owner.Id);
                 }
             }

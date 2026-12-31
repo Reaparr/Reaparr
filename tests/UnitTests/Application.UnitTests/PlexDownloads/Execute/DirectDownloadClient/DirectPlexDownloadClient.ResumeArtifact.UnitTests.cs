@@ -47,23 +47,46 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
             .Setup(x => x.Send(It.IsAny<EnsureDownloadDirectoryCommand>(), CancellationToken))
             .ReturnsAsync(Result.Ok());
         var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+        dispatcher.Setup(x => x.GetLifecycleRevision(owner.Id)).Returns(3L).Verifiable(Times.Once());
+        dispatcher.Setup(x => x.GetLifecycleRevision(rejected.Id)).Returns(6L).Verifiable(Times.Once());
         dispatcher
-            .Setup(x => x.OnStatusChangedAsync(owner.ToKey(), DownloadStatus.Downloading, CancellationToken.None))
-            .Returns(Task.CompletedTask);
-        dispatcher
-            .Setup(x => x.OnStatusChangedAsync(owner.ToKey(), DownloadStatus.DownloadFinished, CancellationToken.None))
-            .Returns(Task.CompletedTask)
+            .Setup(x =>
+                x.TryChangeStatusAsync(
+                    owner.ToKey(),
+                    DownloadStatus.Queued,
+                    3L,
+                    DownloadStatus.Downloading,
+                    CancellationToken.None,
+                    null
+                )
+            )
+            .ReturnsAsync((true, Result.Ok()))
             .Verifiable(Times.Once());
         dispatcher
             .Setup(x =>
-                x.OnStatusChangedAsync(
-                    rejected.ToKey(),
-                    DownloadStatus.StorageError,
-                    It.IsAny<Result>(),
-                    CancellationToken.None
+                x.TryChangeStatusAsync(
+                    owner.ToKey(),
+                    DownloadStatus.Downloading,
+                    4L,
+                    DownloadStatus.DownloadFinished,
+                    CancellationToken.None,
+                    null
                 )
             )
-            .Returns(Task.CompletedTask)
+            .ReturnsAsync((true, Result.Ok()))
+            .Verifiable(Times.Once());
+        dispatcher
+            .Setup(x =>
+                x.TryChangeStatusAsync(
+                    rejected.ToKey(),
+                    DownloadStatus.Queued,
+                    6L,
+                    DownloadStatus.StorageError,
+                    CancellationToken.None,
+                    It.Is<Result>(r => r.HasStorageError())
+                )
+            )
+            .ReturnsAsync((true, Result.Ok()))
             .Verifiable(Times.Once());
         dispatcher.Setup(x =>
             x.OnProgressUpdated(owner.ToKey(), It.IsAny<DownloadTaskProgress>(), It.IsAny<DirectDownloadSnapshot?>())
@@ -112,6 +135,111 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
         result.IsSuccess.ShouldBeTrue(result.ToString());
         (await file.ReadAllBytesAsync(path, CancellationToken)).ShouldBe(bytes);
         dispatcher.Verify();
+    }
+
+    [Test]
+    public async Task ShouldRejectWriterAndPreserveSavedRangesDuringCleanup_WhenAnotherLibraryHasPaused()
+    {
+        // Arrange
+        await SetupDatabase(51003, config =>
+        {
+            config.MovieDownloadTasksCount = 1;
+            config.PlexOtherVideoLibraryCount = 1;
+            config.OtherVideoDownloadTasksCount = 1;
+            config.OtherVideoFileDownloadTasksCount = 1;
+        });
+        using var db = IDbContext;
+        var task = await db.DownloadTaskMovieFile.AsTracking().SingleAsync(CancellationToken);
+        var owner = await db.DownloadTaskOtherVideoFiles.AsTracking().SingleAsync(CancellationToken);
+        task.DownloadStatus = DownloadStatus.Queued;
+        task.FileName = "original.mkv";
+        task.DataReceived = 0;
+        task.DataTotal = 4;
+        task.DirectDownloadSnapshot = null;
+        var partial = task.DownloadFilePath;
+        var plain = partial.RemoveReapTempSuffix();
+        owner.FileName = "renamed.mkv";
+        owner.DownloadStatus = DownloadStatus.Paused;
+        owner.DataReceived = 2;
+        owner.DataTotal = 4;
+        owner.DirectDownloadSnapshot = new DownloadPackage
+        {
+            FileName = plain,
+            DownloadingFileExtension = FilePathExtensions.TempDownloadFileSuffix,
+            TotalFileSize = 4,
+            IsSupportDownloadInRange = true,
+            Chunks = [new Chunk(0, 3) { Id = "first", Position = 2 }],
+        }.ToSnapshot();
+        await db.SaveChangesAsync(CancellationToken);
+        owner.DownloadFilePath.ShouldNotBe(partial);
+        owner.PlexLibraryId.ShouldNotBe(task.PlexLibraryId);
+        (
+            await db
+                .PlexLibraries.Where(x => x.Id == owner.PlexLibraryId)
+                .ExecuteUpdateAsync(p => p.SetProperty(x => x.IsEnabled, false), CancellationToken)
+        ).ShouldBe(1);
+        byte[] bytes = [11, 22, 0, 0];
+        SetupFileSystem(fs =>
+        {
+            fs.AddFile(partial, new MockFileData(bytes));
+            fs.AddFile(plain, new MockFileData(new byte[] { 9 }));
+        });
+        SetupDependencies(b =>
+            b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>().SingleInstance()
+        );
+        Mock.Mock<IDownloadManagerSettings>().Setup(x => x.DownloadSegments).Returns(1);
+        var commands = Mock.Mock<ICommandExecutor>();
+        commands
+            .Setup(x => x.Send(It.IsAny<GetDirectDownloadUrlCommand>(), CancellationToken))
+            .ReturnsAsync(
+                Result.Ok(new GetDirectDownloadUrlResult("http://plex/movie", new PlexServerToken("token", 1, "Test")))
+            )
+            .Verifiable(Times.Once());
+        commands
+            .Setup(x => x.Send(new EnsureDownloadDirectoryCommand(task.DownloadDirectory, 4), CancellationToken))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        var writer = new Mock<IDownloadService>(MockBehavior.Strict);
+        writer
+            .As<IAsyncDisposable>()
+            .Setup(x => x.DisposeAsync())
+            .Returns(ValueTask.CompletedTask)
+            .Verifiable(Times.Once());
+        var client = Mock.Create<DirectPlexDownloadClient>(
+            new NamedParameter(
+                "downloadServiceFactory",
+                (Func<DownloadConfiguration, IDownloadService>)(_ => writer.Object)
+            )
+        );
+
+        // Act
+        Result result;
+        await using (client)
+            result = await client.Start(task.ToKey(), CancellationToken);
+
+        // Assert
+        (result.IsFailed, result.IsCancelled, result.HasStorageError()).ShouldBe((true, false, true));
+        result.Errors.ShouldHaveSingleItem().ShouldBeOfType<ExceptionalError>().Exception.ShouldBeOfType<IOException>();
+        (await db.GetDownloadStatusAsync(task.ToKey())).ShouldBe(DownloadStatus.StorageError);
+        var cleanup = await Mock.Create<DeleteDownloadTaskFilesCommandHandler>()
+            .ExecuteAsync(new DeleteDownloadTaskFilesCommand([task.ToKey()]), CancellationToken);
+        (cleanup.IsSuccess, cleanup.Errors.Count).ShouldBe((true, 0));
+        var file = Mock.Container.Resolve<IFile>();
+        (await file.ReadAllBytesAsync(partial, CancellationToken)).ShouldBe(bytes);
+        file.Exists(plain).ShouldBeFalse();
+        using var after = IDbContext;
+        var saved = await after.DownloadTaskOtherVideoFiles.IgnoreQueryFilters().SingleAsync(CancellationToken);
+        (saved.ToKey(), saved.DownloadStatus, saved.DataReceived).ShouldBe((owner.ToKey(), DownloadStatus.Paused, 2L));
+        var snapshot = saved.DirectDownloadSnapshot.ShouldNotBeNull();
+        (snapshot.FileName + snapshot.DownloadingFileExtension, snapshot.Chunks.Single().Position).ShouldBe(
+            (partial, 2L)
+        );
+        writer.As<IAsyncDisposable>().Verify();
+        writer.VerifyNoOtherCalls();
+        commands.Verify();
+        commands.VerifyNoOtherCalls();
+        Mock.Mock<IDownloadSpeedLimitProvider>().VerifyNoOtherCalls();
+        Mock.Mock<INotificationIntegration>().VerifyNoOtherCalls();
     }
 
     [Test]
@@ -164,20 +292,33 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
             .Setup(x => x.GetEffectiveDownloadSpeedLimitObservable(It.IsAny<string>()))
             .Returns(Observable.Return(0L))
             .Verifiable(Times.Never());
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x => x.OnStatusChangedAsync(key, DownloadStatus.Downloading, CancellationToken.None))
-            .Returns(Task.CompletedTask)
-            .Verifiable(Times.Never());
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+        var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+        dispatcher.Setup(x => x.GetLifecycleRevision(key.Id)).Returns(3L).Verifiable(Times.Once());
+        dispatcher
             .Setup(x =>
-                x.OnStatusChangedAsync(
+                x.TryChangeStatusAsync(
                     key,
-                    DownloadStatus.StorageError,
-                    It.Is<Result>(r => r.IsFailed && r.Errors.Count == 1),
-                    CancellationToken.None
+                    It.IsAny<DownloadStatus>(),
+                    It.IsAny<long>(),
+                    DownloadStatus.Downloading,
+                    It.IsAny<CancellationToken>(),
+                    It.IsAny<Result?>()
                 )
             )
-            .Returns(Task.CompletedTask)
+            .ReturnsAsync((true, Result.Ok()))
+            .Verifiable(Times.Never());
+        dispatcher
+            .Setup(x =>
+                x.TryChangeStatusAsync(
+                    key,
+                    DownloadStatus.Queued,
+                    3L,
+                    DownloadStatus.StorageError,
+                    CancellationToken.None,
+                    It.Is<Result>(r => r.IsFailed && r.Errors.Count == 1)
+                )
+            )
+            .ReturnsAsync((true, Result.Ok()))
             .Verifiable(Times.Once());
         await using var sut = Mock.Create<DirectPlexDownloadClient>(
             new NamedParameter(
@@ -223,12 +364,353 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
         );
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Verify(
-                x => x.OnStatusChangedAsync(key, DownloadStatus.DownloadFinished, It.IsAny<CancellationToken>()),
+                x =>
+                    x.TryChangeStatusAsync(
+                        key,
+                        It.IsAny<DownloadStatus>(),
+                        It.IsAny<long>(),
+                        DownloadStatus.DownloadFinished,
+                        It.IsAny<CancellationToken>(),
+                        It.IsAny<Result?>()
+                    ),
                 Times.Never()
             );
         Mock.Mock<ICommandExecutor>().Verify();
         Mock.Mock<IDownloadSpeedLimitProvider>().Verify();
         Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
+    }
+
+    [Test]
+    [Arguments(DownloadStatus.Paused)]
+    [Arguments(DownloadStatus.Queued)]
+    [Arguments(DownloadStatus.Downloading)]
+    public async Task ShouldNotStartOver_WhenShortArtifactResetIsInterrupted(DownloadStatus expectedStatus)
+    {
+        // Arrange
+        var (task, snapshot, fs) = await CreateScenario(19);
+        var key = task.ToKey();
+        var db = IDbContext;
+        var partial = snapshot.FileName + snapshot.DownloadingFileExtension;
+        var bytes = await fs.File.ReadAllBytesAsync(partial, CancellationToken);
+        bytes.Length.ShouldBe(19);
+        (await db.GetDownloadStatusAsync(key)).ShouldBe(DownloadStatus.Queued);
+        var resetting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancellation = new TaskCanceledException("Reset persistence was cancelled");
+        var cancelledWrite = expectedStatus == DownloadStatus.Downloading;
+        var downloader = new Mock<IDownloadService>(MockBehavior.Strict);
+        downloader.As<IAsyncDisposable>().Setup(x => x.DisposeAsync()).Returns(ValueTask.CompletedTask);
+        Mock.Mock<IDownloadManagerSettings>().Setup(x => x.DownloadSegments).Returns(1).Verifiable(Times.Once());
+        var commands = Mock.Mock<ICommandExecutor>();
+        commands
+            .Setup(x =>
+                x.Send(
+                    new GetDirectDownloadUrlCommand(key.PlexServerId, key.PlexLibraryId, task.FileLocationUrl),
+                    CancellationToken
+                )
+            )
+            .ReturnsAsync(
+                Result.Ok(
+                    new GetDirectDownloadUrlResult("http://plex/resume.mkv", new PlexServerToken("token", 1, "Test"))
+                )
+            )
+            .Verifiable(Times.Once());
+        commands
+            .Setup(x => x.Send(new EnsureDownloadDirectoryCommand(task.DownloadDirectory, 32), CancellationToken))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        Mock.Mock<IDownloadSpeedLimitProvider>()
+            .Setup(x => x.GetEffectiveDownloadSpeedLimitObservable(It.IsAny<string>()))
+            .Returns(Observable.Return(0L))
+            .Verifiable(Times.Once());
+        Mock.Mock<IDownloadTaskScheduler>()
+            .Setup(x => x.IsServerDownloading(key.PlexServerId))
+            .ReturnsAsync(false)
+            .Verifiable(Times.Once());
+        Mock.Mock<INotificationIntegration>()
+            .Setup(x => x.TrackDownloadStartedAsync(key.Id, key.Type))
+            .ReturnsAsync(true)
+            .Verifiable(Times.Once());
+        using var real = Mock.Create<DownloadTaskUpdateDispatcher>();
+        var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+        dispatcher
+            .Setup(x => x.GetLifecycleRevision(key.Id))
+            .Returns(() => real.GetLifecycleRevision(key.Id))
+            .Verifiable(Times.Once());
+        dispatcher
+            .Setup(x =>
+                x.TryChangeStatusAsync(
+                    key,
+                    DownloadStatus.Queued,
+                    0L,
+                    DownloadStatus.Downloading,
+                    CancellationToken.None,
+                    null
+                )
+            )
+            .Returns(() =>
+                real.TryChangeStatusAsync(
+                    key,
+                    DownloadStatus.Queued,
+                    0L,
+                    DownloadStatus.Downloading,
+                    CancellationToken.None
+                )
+            )
+            .Verifiable(Times.Once());
+        dispatcher
+            .Setup(x => x.ResetProgressAsync(key, 1L, 32, CancellationToken))
+            .Returns(async () =>
+            {
+                resetting.SetResult();
+                await release.Task.WaitAsync(CancellationToken);
+                if (cancelledWrite)
+                    return Result.Fail(new ExceptionalError(cancellation));
+                return await real.ResetProgressAsync(key, 1L, 32, CancellationToken);
+            })
+            .Verifiable(Times.Once());
+        await using var sut = Mock.Create<DirectPlexDownloadClient>(
+            new NamedParameter(
+                "downloadServiceFactory",
+                (Func<DownloadConfiguration, IDownloadService>)(_ => downloader.Object)
+            )
+        );
+
+        sut.RetryTimeProvider = new RetryClock();
+
+        // Act
+        var pending = sut.Start(key, CancellationToken);
+        try
+        {
+            await resetting.Task.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
+            if (expectedStatus == DownloadStatus.Queued)
+            {
+                await real.OnStatusChangedAsync(key, DownloadStatus.Paused, CancellationToken);
+                await real.OnStatusChangedAsync(key, DownloadStatus.Queued, CancellationToken);
+                real.GetLifecycleRevision(key.Id).ShouldBe(3L);
+            }
+            else if (!cancelledWrite)
+            {
+                (await db.SetDownloadStatus(key, DownloadStatus.Paused, DownloadStatus.Downloading)).ShouldBe(1);
+                await db.DetermineDownloadStatus(key, CancellationToken);
+            }
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+        var result = await pending.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(1);
+        result.Has503ServiceUnavailableError().ShouldBeFalse();
+        if (cancelledWrite)
+            result.Errors.Single().ShouldBeOfType<ExceptionalError>().Exception.ShouldBeSameAs(cancellation);
+        else
+            result.Errors.Single().ShouldBeOfType<DownloadSupersededError>();
+        real.GetLifecycleRevision(key.Id).ShouldBe(expectedStatus == DownloadStatus.Queued ? 3L : 1L);
+        result.Reasons.OfType<VerifiedDownload>().ShouldBeEmpty();
+        var saved = (await db.GetDownloadTaskFileAsync(key, CancellationToken)).ShouldNotBeNull();
+        (saved.ToKey(), saved.DownloadStatus, saved.DataReceived, saved.DataTotal).ShouldBe(
+            (key, expectedStatus, task.DataReceived, 32L)
+        );
+        (await db.GetDownloadStatusAsync(task.ToParentKey())).ShouldBe(expectedStatus);
+        JsonSerializer.Serialize(saved.DirectDownloadSnapshot).ShouldBe(JsonSerializer.Serialize(snapshot));
+        (await fs.File.ReadAllBytesAsync(partial, CancellationToken)).ShouldBe(bytes);
+        fs.File.Exists(snapshot.FileName).ShouldBeFalse();
+        downloader.Verify(
+            x => x.DownloadFileTaskAsync(It.IsAny<DownloadPackage>(), It.IsAny<CancellationToken>()),
+            Times.Never()
+        );
+        downloader.Verify(
+            x => x.DownloadFileTaskAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never()
+        );
+        dispatcher.Verify();
+        dispatcher.VerifyNoOtherCalls();
+        commands.Verify();
+        commands.VerifyNoOtherCalls();
+        Mock.Mock<IDownloadSpeedLimitProvider>().Verify();
+        Mock.Mock<IDownloadManagerSettings>().Verify();
+        Mock.Mock<IDownloadTaskScheduler>().Verify();
+        Mock.Mock<INotificationIntegration>().Verify();
+    }
+
+    [Test]
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    [Arguments(true, true)]
+    public async Task ShouldPreserveConfirmedRanges_WhenResumedTransferFailsBeforeProgressFlush(
+        bool advanced,
+        bool storageFailure
+    )
+    {
+        // Arrange
+        var (task, snapshot, fs) = await CreateScenario(32);
+        var key = task.ToKey();
+        task.DownloadStatus.ShouldBe(DownloadStatus.Queued);
+        var bytes = await fs.File.ReadAllBytesAsync(task.DownloadFilePath, CancellationToken);
+        bytes.Length.ShouldBe(32);
+        var scheduler = new System.Reactive.Concurrency.HistoricalScheduler();
+        var clock = new RetryClock();
+        Exception failure = storageFailure ? new IOException("Disk full") : new TaskCanceledException("Read timed out");
+        var expectedAttempts = storageFailure ? 1 : 3;
+        var expectedStatus = storageFailure ? DownloadStatus.StorageError : DownloadStatus.ServerUnreachable;
+        var attempts = new List<(long First, long Second)>();
+        var downloader = new Mock<IDownloadService>(MockBehavior.Strict);
+        downloader.As<IAsyncDisposable>().Setup(x => x.DisposeAsync()).Returns(ValueTask.CompletedTask);
+        Mock.Mock<IDownloadManagerSettings>().Setup(x => x.DownloadSegments).Returns(2).Verifiable(Times.Once());
+        Mock.Mock<IDownloadSpeedLimitProvider>()
+            .Setup(x => x.GetEffectiveDownloadSpeedLimitObservable(It.IsAny<string>()))
+            .Returns(Observable.Return(0L))
+            .Verifiable(Times.Once());
+        Mock.Mock<IDownloadTaskScheduler>()
+            .Setup(x => x.IsServerDownloading(key.PlexServerId))
+            .ReturnsAsync(false)
+            .Verifiable(Times.Once());
+        Mock.Mock<INotificationIntegration>()
+            .Setup(x => x.TrackDownloadStartedAsync(key.Id, key.Type))
+            .ReturnsAsync(true)
+            .Verifiable(Times.Once());
+        var commands = Mock.Mock<ICommandExecutor>();
+        commands
+            .Setup(x =>
+                x.Send(
+                    new GetDirectDownloadUrlCommand(key.PlexServerId, key.PlexLibraryId, task.FileLocationUrl),
+                    CancellationToken
+                )
+            )
+            .ReturnsAsync(
+                Result.Ok(
+                    new GetDirectDownloadUrlResult("http://plex/resume.mkv", new PlexServerToken("token", 1, "Test"))
+                )
+            )
+            .Verifiable(Times.Exactly(expectedAttempts));
+        commands
+            .Setup(x => x.Send(new EnsureDownloadDirectoryCommand(task.DownloadDirectory, 20), CancellationToken))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        void Report(long written, bool sample)
+        {
+            downloader.Raise(
+                x => x.DownloadProgressChanged += null,
+                downloader.Object,
+                new DownloadProgressChangedEventArgs("Main")
+                {
+                    TotalBytesToReceive = 32,
+                    ReceivedBytesSize = written,
+                    BytesPerSecondSpeed = 4,
+                }
+            );
+            if (sample)
+                scheduler.AdvanceBy(TimeSpan.FromMilliseconds(300));
+        }
+        downloader
+            .Setup(x =>
+                x.DownloadFileTaskAsync(
+                    It.Is<DownloadPackage>(p => p.Urls.Single() == "http://plex/resume.mkv"),
+                    CancellationToken
+                )
+            )
+            .Returns<DownloadPackage, CancellationToken>(
+                (package, _) =>
+                {
+                    attempts.Add((package.Chunks[0].Position, package.Chunks[1].Position));
+                    if (attempts.Count == 1)
+                    {
+                        downloader
+                            .SetupGet(x => x.Package)
+                            .Returns(package)
+                            .Verifiable(Times.Exactly(advanced ? 2 : 1));
+                        if (advanced)
+                        {
+                            package.SaveProgress = 50;
+                            package.Chunks[0].Position = 12;
+                            Report(16, sample: true);
+                        }
+                        package.Chunks[0].Position = 16;
+                        package.Chunks[1].Position = 12;
+                        package.SaveProgress = 62.5;
+                        Report(20, sample: false);
+                    }
+                    if (!storageFailure)
+                        return Task.FromException<Stream>(failure);
+                    downloader.Raise(
+                        x => x.DownloadFileCompleted += null,
+                        downloader.Object,
+                        new AsyncCompletedEventArgs(failure, false, package)
+                    );
+                    return Task.FromResult(Stream.Null);
+                }
+            )
+            .Verifiable(Times.Exactly(expectedAttempts));
+        using var dispatcher = Mock.Create<DownloadTaskUpdateDispatcher>();
+        await using var sut = Mock.Create<DirectPlexDownloadClient>(
+            new NamedParameter("downloadTaskUpdateDispatcher", dispatcher),
+            new NamedParameter(
+                "downloadServiceFactory",
+                (Func<DownloadConfiguration, IDownloadService>)(_ => downloader.Object)
+            )
+        );
+        sut.RetryTimeProvider = clock;
+        sut.ProgressScheduler = scheduler;
+
+        // Act
+        var pending = sut.Start(key, CancellationToken);
+        for (var i = 1; i < expectedAttempts; i++)
+        {
+            var delay = await clock.NextTimerAsync(CancellationToken);
+            delay.DueTime.ShouldBe(TimeSpan.FromSeconds(3));
+            delay.Advance(delay.DueTime);
+        }
+        var result = await pending.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        result.Has503ServiceUnavailableError().ShouldBe(!storageFailure);
+        var exception = result
+            .Errors.ShouldHaveSingleItem()
+            .ShouldBeOfType<ExceptionalError>()
+            .Exception.ShouldBeOfType<IOException>();
+        if (storageFailure)
+            exception.ShouldBeSameAs(failure);
+        else
+            exception.InnerException.ShouldBeSameAs(failure);
+        result.Successes.ShouldBeEmpty();
+        var first = advanced ? 12L : 8L;
+        attempts.ShouldBe(storageFailure ? [(8L, 4L)] : [(8L, 4L), (first, 4L), (first, 4L)]);
+        var saved = (await IDbContext.GetDownloadTaskFileAsync(key, CancellationToken)).ShouldNotBeNull();
+        (saved.ToKey(), saved.DownloadStatus, saved.DataReceived, saved.DataTotal, saved.Percentage).ShouldBe(
+            (key, expectedStatus, 20L, 32L, 62.5m)
+        );
+        (saved.DownloadSpeed, saved.TimeRemaining).ShouldBe((0L, 0));
+        (await IDbContext.GetDownloadStatusAsync(task.ToParentKey())).ShouldBe(expectedStatus);
+        dispatcher.GetLifecycleRevision(key.Id).ShouldBe(2L);
+        var checkpoint = saved.DirectDownloadSnapshot.ShouldNotBeNull();
+        (checkpoint.FileName, checkpoint.SaveProgress).ShouldBe(
+            (snapshot.FileName, advanced ? 50 : snapshot.SaveProgress)
+        );
+        checkpoint
+            .Chunks.Select(x => (x.Id, x.Start, x.End, x.Position))
+            .ShouldBe([("first", 0L, 15L, first), ("second", 16L, 31L, 4L)]);
+        (await fs.File.ReadAllBytesAsync(task.DownloadFilePath, CancellationToken)).ShouldBe(bytes);
+        fs.File.Exists(snapshot.FileName).ShouldBeFalse();
+        downloader.Verify();
+        downloader.Verify(
+            x => x.DownloadFileTaskAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()),
+            Times.Never()
+        );
+        commands.Verify();
+        commands.VerifyNoOtherCalls();
+        Mock.Mock<IDownloadManagerSettings>().Verify();
+        Mock.Mock<IDownloadSpeedLimitProvider>().Verify();
+        Mock.Mock<IDownloadTaskScheduler>().Verify();
+        Mock.Mock<INotificationIntegration>().Verify();
+        Mock.Mock<INotificationIntegration>().VerifyNoOtherCalls();
     }
 
     [Test]
@@ -239,6 +721,8 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
     [Arguments(-1, 32, 8, 4, true)]
     [Arguments(-1, 32, 8, 4)]
     [Arguments(19, 32, 8, 4)]
+    [Arguments(20, 32, 8, 4)]
+    [Arguments(31, 32, 8, 4)]
     [Arguments(32, 20, 8, 4, false, true)]
     [Arguments(32, 20, 8, 4, false, false, true)]
     [Arguments(32, 20, 8, 4, false, false, true, true)]
@@ -269,7 +753,7 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
                 [.. Enumerable.Repeat((byte)91, 32)],
                 CancellationToken
             );
-        var restart = partialLength < 16 + secondPosition;
+        var restart = partialLength < snapshot.TotalFileSize;
         var remainingBytes = restart ? 32 : 32 - firstPosition - secondPosition;
         var directoryHandler = Mock.Create<EnsureDownloadDirectoryCommandHandler>();
         Mock.Mock<IDownloadManagerSettings>().Setup(x => x.DownloadSegments).Returns(1);
@@ -308,13 +792,24 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
             .Setup(x => x.GetEffectiveDownloadSpeedLimitObservable(It.IsAny<string>()))
             .Returns(Observable.Return(0L))
             .Verifiable(Times.Once());
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x => x.OnStatusChangedAsync(key, DownloadStatus.Downloading, CancellationToken.None))
-            .Returns(Task.CompletedTask)
+        var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+        dispatcher.Setup(x => x.GetLifecycleRevision(key.Id)).Returns(3L).Verifiable(Times.Once());
+        dispatcher
+            .Setup(x =>
+                x.TryChangeStatusAsync(
+                    key,
+                    DownloadStatus.Queued,
+                    3L,
+                    DownloadStatus.Downloading,
+                    CancellationToken.None,
+                    null
+                )
+            )
+            .ReturnsAsync((true, Result.Ok()))
             .Verifiable(Times.Once());
         var resetCompleted = false;
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x => x.ResetProgressAsync(key, 32, CancellationToken))
+            .Setup(x => x.ResetProgressAsync(key, 4L, 32, CancellationToken))
             .Callback(() => resetCompleted = true)
             .ReturnsAsync(Result.Ok())
             .Verifiable(restart ? Times.Once() : Times.Never());
@@ -324,40 +819,63 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
         {
             Mock.Mock<IDownloadTaskUpdateDispatcher>()
                 .Setup(x =>
-                    x.OnStatusChangedAsync(key, DownloadStatus.Error, It.IsAny<Result>(), CancellationToken.None)
+                    x.TryChangeStatusAsync(
+                        key,
+                        DownloadStatus.Downloading,
+                        4L,
+                        DownloadStatus.Error,
+                        CancellationToken.None,
+                        It.IsAny<Result>()
+                    )
                 )
-                .Callback<DownloadTaskKey, DownloadStatus, Result, CancellationToken>(
-                    (_, _, failure, _) => reported = failure
+                .Callback<DownloadTaskKey, DownloadStatus, long, DownloadStatus, CancellationToken, Result?>(
+                    (_, _, _, _, _, failure) => reported = failure
                 )
-                .Returns(Task.CompletedTask)
+                .ReturnsAsync((true, Result.Ok()))
                 .Verifiable(Times.Once());
         }
         else if (interrupted)
         {
             Mock.Mock<IDownloadTaskUpdateDispatcher>()
                 .Setup(x =>
-                    x.OnStatusChangedAsync(
+                    x.TryChangeStatusAsync(
                         key,
+                        DownloadStatus.Downloading,
+                        4L,
                         DownloadStatus.ServerUnreachable,
-                        It.Is<Result>(r => r.Errors.OfType<ExceptionalError>().Single().Exception == interruption),
-                        CancellationToken.None
+                        CancellationToken.None,
+                        It.Is<Result>(r => r.Errors.OfType<ExceptionalError>().Single().Exception == interruption)
                     )
                 )
-                .Returns(Task.CompletedTask)
+                .ReturnsAsync((true, Result.Ok()))
                 .Verifiable(Times.Once());
         }
         else
         {
             Mock.Mock<IDownloadTaskUpdateDispatcher>()
-                .Setup(x => x.OnStatusChangedAsync(key, DownloadStatus.DownloadFinished, CancellationToken.None))
-                .Returns(Task.CompletedTask)
+                .Setup(x =>
+                    x.TryChangeStatusAsync(
+                        key,
+                        DownloadStatus.Downloading,
+                        restart ? 5L : 4L,
+                        DownloadStatus.DownloadFinished,
+                        CancellationToken.None,
+                        null
+                    )
+                )
+                .ReturnsAsync((true, Result.Ok()))
                 .Verifiable(Times.Once());
         }
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
                 x.OnProgressUpdated(
                     key,
-                    It.Is<DownloadTaskProgress>(p => p.DataTotal == 32 && p.DataReceived == 32 && p.Percentage == 100),
+                    It.Is<DownloadTaskProgress>(p =>
+                        p.LifecycleRevision == (restart ? 5L : 4L)
+                        && p.DataTotal == 32
+                        && p.DataReceived == 32
+                        && p.Percentage == 100
+                    ),
                     It.Is<DirectDownloadSnapshot>(s => s.FileName == task.DownloadFilePath.RemoveReapTempSuffix())
                 )
             )
@@ -446,7 +964,15 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
                 );
             Mock.Mock<IDownloadTaskUpdateDispatcher>()
                 .Verify(
-                    x => x.OnStatusChangedAsync(key, DownloadStatus.DownloadFinished, It.IsAny<CancellationToken>()),
+                    x =>
+                        x.TryChangeStatusAsync(
+                            key,
+                            It.IsAny<DownloadStatus>(),
+                            It.IsAny<long>(),
+                            DownloadStatus.DownloadFinished,
+                            It.IsAny<CancellationToken>(),
+                            It.IsAny<Result?>()
+                        ),
                     Times.Never()
                 );
         }
@@ -472,7 +998,15 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
             );
             Mock.Mock<IDownloadTaskUpdateDispatcher>()
                 .Verify(
-                    x => x.OnStatusChangedAsync(key, DownloadStatus.DownloadFinished, CancellationToken.None),
+                    x =>
+                        x.TryChangeStatusAsync(
+                            key,
+                            It.IsAny<DownloadStatus>(),
+                            It.IsAny<long>(),
+                            DownloadStatus.DownloadFinished,
+                            It.IsAny<CancellationToken>(),
+                            It.IsAny<Result?>()
+                        ),
                     Times.Never()
                 );
         }
@@ -499,11 +1033,13 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Verify(
                 x =>
-                    x.OnStatusChangedAsync(
+                    x.TryChangeStatusAsync(
                         key,
+                        It.IsAny<DownloadStatus>(),
+                        It.IsAny<long>(),
                         DownloadStatus.StorageError,
-                        It.IsAny<Result>(),
-                        It.IsAny<CancellationToken>()
+                        It.IsAny<CancellationToken>(),
+                        It.IsAny<Result?>()
                     ),
                 Times.Never()
             );
@@ -565,6 +1101,8 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
                 )
             )
             .Verifiable(Times.Once());
+        var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+        dispatcher.Setup(x => x.GetLifecycleRevision(key.Id)).Returns(3L).Verifiable(Times.Once());
         if (shrunk)
         {
             before.Length.ShouldBe(32);
@@ -583,9 +1121,18 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
             Mock.Mock<IDownloadSpeedLimitProvider>()
                 .Setup(x => x.GetEffectiveDownloadSpeedLimitObservable(It.IsAny<string>()))
                 .Returns(Observable.Return(0L));
-            Mock.Mock<IDownloadTaskUpdateDispatcher>()
-                .Setup(x => x.OnStatusChangedAsync(key, DownloadStatus.Downloading, CancellationToken.None))
-                .Returns(Task.CompletedTask);
+            dispatcher
+                .Setup(x =>
+                    x.TryChangeStatusAsync(
+                        key,
+                        DownloadStatus.Queued,
+                        3L,
+                        DownloadStatus.Downloading,
+                        CancellationToken.None,
+                        null
+                    )
+                )
+                .ReturnsAsync((true, Result.Ok()));
         }
         Mock.Mock<ICommandExecutor>()
             .Setup(x =>
@@ -601,16 +1148,18 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
                     directoryHandler.ExecuteAsync(command, ct)
             )
             .Verifiable(Times.Once());
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+        dispatcher
             .Setup(x =>
-                x.OnStatusChangedAsync(
+                x.TryChangeStatusAsync(
                     key,
+                    shrunk ? DownloadStatus.Downloading : DownloadStatus.Queued,
+                    shrunk ? 4L : 3L,
                     DownloadStatus.StorageError,
-                    It.Is<Result>(r => r.IsFailed && r.Errors.Count == 1),
-                    CancellationToken.None
+                    CancellationToken.None,
+                    It.Is<Result>(r => r.IsFailed && r.Errors.Count == 1)
                 )
             )
-            .Returns(Task.CompletedTask)
+            .ReturnsAsync((true, Result.Ok()))
             .Verifiable(Times.Once());
         await using var sut = Mock.Create<DirectPlexDownloadClient>(
             new NamedParameter(
@@ -649,14 +1198,33 @@ public class DirectPlexDownloadClientResumeArtifactUnitTests : BaseUnitTest<Dire
         );
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Verify(
-                x => x.OnStatusChangedAsync(key, DownloadStatus.Downloading, It.IsAny<CancellationToken>()),
+                x =>
+                    x.TryChangeStatusAsync(
+                        key,
+                        It.IsAny<DownloadStatus>(),
+                        It.IsAny<long>(),
+                        DownloadStatus.Downloading,
+                        It.IsAny<CancellationToken>(),
+                        It.IsAny<Result?>()
+                    ),
                 shrunk ? Times.Once() : Times.Never()
             );
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Verify(x => x.ResetProgressAsync(key, It.IsAny<long>(), It.IsAny<CancellationToken>()), Times.Never());
+            .Verify(
+                x => x.ResetProgressAsync(key, It.IsAny<long>(), It.IsAny<long>(), It.IsAny<CancellationToken>()),
+                Times.Never()
+            );
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Verify(
-                x => x.OnStatusChangedAsync(key, DownloadStatus.DownloadFinished, It.IsAny<CancellationToken>()),
+                x =>
+                    x.TryChangeStatusAsync(
+                        key,
+                        It.IsAny<DownloadStatus>(),
+                        It.IsAny<long>(),
+                        DownloadStatus.DownloadFinished,
+                        It.IsAny<CancellationToken>(),
+                        It.IsAny<Result?>()
+                    ),
                 Times.Never()
             );
         Mock.Mock<ICommandExecutor>().Verify();

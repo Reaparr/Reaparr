@@ -349,16 +349,34 @@ public class DeleteDownloadTaskFilesCommandUnitTests : BaseCommandUnitTest<Delet
     }
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task ShouldOnlyDiscardResumeDataAfterSourceDeletion_WhenMoveCleanupFails(bool sourceLocked)
+    [Arguments(false, DownloadStatus.AutoMovePaused)]
+    [Arguments(true, DownloadStatus.AutoMovePaused)]
+    [Arguments(false, DownloadStatus.Downloading)]
+    [Arguments(true, DownloadStatus.Downloading)]
+    [Arguments(false, DownloadStatus.Queued)]
+    [Arguments(false, DownloadStatus.Moving)]
+    [Arguments(false, DownloadStatus.ServerUnreachable)]
+    [Arguments(true, DownloadStatus.ServerUnreachable)]
+    [Arguments(false, DownloadStatus.StorageError, true)]
+    [Arguments(true, DownloadStatus.StorageError, true)]
+    [Arguments(false, DownloadStatus.Queued, true)]
+    public async Task ShouldOnlyDiscardResumeDataAfterSourceDeletion_WhenCleanupFails(
+        bool sourceLocked,
+        DownloadStatus status,
+        bool snapshotOnly = false
+    )
     {
+        // Arrange
         await SetupDatabase(84021, config => config.MovieDownloadTasksCount = 1);
         var db = IDbContext;
         var task = await db.DownloadTaskMovieFile.AsTracking().SingleAsync(CancellationToken);
-        task.DownloadStatus = DownloadStatus.AutoMovePaused;
-        task.DataReceived = task.DataTotal = 4;
-        task.FileDataTransferred = task.CurrentFileTransferBytesOffset = 2;
+        task.DownloadStatus = status;
+        task.DataTotal = 4;
+        task.DataReceived = snapshotOnly ? 0 : 4;
+        task.DirectDownloadSnapshot = snapshotOnly
+            ? CreateSnapshot(task.DownloadFilePath.RemoveReapTempSuffix())
+            : null;
+        task.FileDataTransferred = task.CurrentFileTransferBytesOffset = snapshotOnly ? 0 : 2;
         await db.SaveChangesAsync(CancellationToken);
         var key = task.ToKey();
         var source = task.DownloadFilePath;
@@ -382,8 +400,10 @@ public class DeleteDownloadTaskFilesCommandUnitTests : BaseCommandUnitTest<Delet
             .Returns(Task.CompletedTask)
             .Verifiable(sourceLocked ? Times.Never() : Times.Once());
 
+        // Act
         var result = await TestHandlerExecuteAsync(new DeleteDownloadTaskFilesCommand([key]));
 
+        // Assert
         result.IsFailed.ShouldBeTrue();
         result.Errors.Count.ShouldBe(2);
         result.HasException<IOException>().ShouldBeTrue();
@@ -399,8 +419,19 @@ public class DeleteDownloadTaskFilesCommandUnitTests : BaseCommandUnitTest<Delet
             saved.FileDataTransferred,
             saved.CurrentFileTransferBytesOffset
         ).ShouldBe(
-            sourceLocked ? (key, DownloadStatus.AutoMovePaused, 4L, 2L, 2L) : (key, DownloadStatus.Stopped, 0L, 0L, 0L)
+            sourceLocked
+                ? (key, status, task.DataReceived, task.FileDataTransferred, task.CurrentFileTransferBytesOffset)
+                : (key, DownloadStatus.Stopped, 0L, 0L, 0L)
         );
+        if (sourceLocked && snapshotOnly)
+        {
+            var snapshot = saved.DirectDownloadSnapshot.ShouldNotBeNull();
+            (snapshot.FileName + snapshot.DownloadingFileExtension, snapshot.Chunks.Single().Position).ShouldBe(
+                (source, 2L)
+            );
+        }
+        else
+            saved.DirectDownloadSnapshot.ShouldBeNull();
         dispatcher.Verify();
         dispatcher.VerifyNoOtherCalls();
     }
@@ -1062,6 +1093,70 @@ public class DeleteDownloadTaskFilesCommandUnitTests : BaseCommandUnitTest<Delet
     }
 
     [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldResetOnlyTheRemovedSnapshot_WhenCurrentAndLegacyPartialsCoexist(bool savedLegacy)
+    {
+        // Arrange
+        await SetupDatabase(84036, config => config.MovieDownloadTasksCount = 1);
+        using var db = IDbContext;
+        var task = await db.DownloadTaskMovieFile.AsTracking().SingleAsync(CancellationToken);
+        task.FileName = new string('あ', 90) + ".mkv";
+        task.DownloadStatus = DownloadStatus.StorageError;
+        task.DataTotal = 4;
+        task.DataReceived = 2;
+        var current = task.DownloadFilePath;
+        var legacy = task.GetLegacyPartialPath();
+        current.ShouldNotBe(legacy);
+        task.DirectDownloadSnapshot = CreateSnapshot((savedLegacy ? legacy : current).RemoveReapTempSuffix());
+        await db.SaveChangesAsync(CancellationToken);
+        byte[] retained = [7, 9];
+        SetupFileSystem(fs =>
+        {
+            fs.AddFile(current, new MockFileData(new byte[] { 1, 2 }));
+            fs.AddFile(legacy, new MockFileData(retained));
+        });
+        var file = Mock.Container.Resolve<IFile>();
+        var locked = new Mock<IFile>(MockBehavior.Strict);
+        locked.Setup(x => x.Exists(It.IsAny<string>())).Returns<string>(path => file.Exists(path));
+        locked.Setup(x => x.Delete(current)).Callback(() => file.Delete(current)).Verifiable(Times.Once());
+        locked.Setup(x => x.Delete(legacy)).Throws(new IOException("Source locked")).Verifiable(Times.Once());
+        SetupDependencies(b => b.RegisterInstance(locked.Object).As<IFile>());
+        var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+        dispatcher
+            .Setup(x => x.OnStatusChangedAsync(task.ToKey(), DownloadStatus.Stopped, CancellationToken.None))
+            .Returns(Task.CompletedTask)
+            .Verifiable(savedLegacy ? Times.Never() : Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new DeleteDownloadTaskFilesCommand([task.ToKey()]));
+
+        // Assert
+        (result.IsFailed, result.IsCancelled, result.Errors.Count).ShouldBe((true, false, 2));
+        result.HasException<IOException>().ShouldBeTrue();
+        result.Errors[1].Message.ShouldContain(legacy);
+        file.Exists(current).ShouldBeFalse();
+        (await file.ReadAllBytesAsync(legacy, CancellationToken)).ShouldBe(retained);
+        using var after = IDbContext;
+        var saved = await after.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        (saved.ToKey(), saved.DownloadStatus, saved.DataReceived).ShouldBe(
+            savedLegacy ? (task.ToKey(), DownloadStatus.StorageError, 2L) : (task.ToKey(), DownloadStatus.Stopped, 0L)
+        );
+        if (savedLegacy)
+        {
+            var snapshot = saved.DirectDownloadSnapshot.ShouldNotBeNull();
+            (snapshot.FileName + snapshot.DownloadingFileExtension, snapshot.Chunks.Single().Position).ShouldBe(
+                (legacy, 2L)
+            );
+        }
+        else
+            saved.DirectDownloadSnapshot.ShouldBeNull();
+        locked.Verify();
+        dispatcher.Verify();
+        dispatcher.VerifyNoOtherCalls();
+    }
+
+    [Test]
     [Arguments(false)]
     [Arguments(true)]
     public async Task ShouldDeleteLegacyPartialOnlyWhenUnshared_WhenPhotoNameIsClamped(bool shared)
@@ -1656,7 +1751,9 @@ public class DeleteDownloadTaskFilesCommandUnitTests : BaseCommandUnitTest<Delet
     }
 
     [Test]
-    public async Task ShouldRetryRemovingPhotoSource_WhenFirstCopyStageWasAlreadyDeleted()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldRetryRemovingPhotoSource_WhenFirstCopyStageWasAlreadyDeleted(bool renamed)
     {
         // Arrange
         await SetupDatabase(88120, config =>
@@ -1672,11 +1769,12 @@ public class DeleteDownloadTaskFilesCommandUnitTests : BaseCommandUnitTest<Delet
         photo.FileDataTransferred = 2;
         await db.SaveChangesAsync(CancellationToken);
         var stage = Path.Combine(photo.DestinationDirectory, $".{photo.Id:N}.new.reaptemp");
+        var sourcePath = renamed ? photo.DownloadFilePath.RemoveReapTempSuffix() : photo.DownloadFilePath;
         byte[] source = [1, 2, 3, 4];
         SetupFileSystem(fs =>
         {
             fs.AddFile(stage, new MockFileData(source[..2]));
-            fs.AddFile(photo.DownloadFilePath, new MockFileData(source));
+            fs.AddFile(sourcePath, new MockFileData(source));
         });
         var file = Mock.Container.Resolve<IFile>();
         var sourceDeleteAttempts = 0;
@@ -1684,12 +1782,12 @@ public class DeleteDownloadTaskFilesCommandUnitTests : BaseCommandUnitTest<Delet
         failingFile.Setup(x => x.Exists(It.IsAny<string>())).Returns<string>(path => file.Exists(path));
         failingFile.Setup(x => x.Delete(stage)).Callback(() => file.Delete(stage)).Verifiable(Times.Once());
         failingFile
-            .Setup(x => x.Delete(photo.DownloadFilePath))
+            .Setup(x => x.Delete(sourcePath))
             .Callback(() =>
             {
                 if (++sourceDeleteAttempts == 1)
                     throw new IOException("Source locked");
-                file.Delete(photo.DownloadFilePath);
+                file.Delete(sourcePath);
             })
             .Verifiable(Times.Exactly(2));
         SetupDependencies(builder => builder.RegisterInstance(failingFile.Object).As<IFile>());
@@ -1697,7 +1795,7 @@ public class DeleteDownloadTaskFilesCommandUnitTests : BaseCommandUnitTest<Delet
             .Setup(x => x.OnStatusChangedAsync(photo.ToKey(), DownloadStatus.Stopped, CancellationToken.None))
             .Returns(Task.CompletedTask)
             .Verifiable(Times.Once());
-        var command = new DeleteDownloadTaskFilesCommand([photo.ToKey()]) { PartialsOnly = true };
+        var command = new DeleteDownloadTaskFilesCommand([photo.ToKey()]) { PartialsOnly = !renamed };
 
         // Act
         var failed = await TestHandlerExecuteAsync(command);
@@ -1705,11 +1803,14 @@ public class DeleteDownloadTaskFilesCommandUnitTests : BaseCommandUnitTest<Delet
         // Assert
         (failed.IsFailed, failed.Errors.Count).ShouldBe((true, 2));
         file.Exists(stage).ShouldBeFalse();
-        (await file.ReadAllBytesAsync(photo.DownloadFilePath, CancellationToken)).ShouldBe(source);
-        (await db.GetDownloadStatusAsync(photo.ToKey())).ShouldBe(DownloadStatus.MovePaused);
+        (await file.ReadAllBytesAsync(sourcePath, CancellationToken)).ShouldBe(source);
+        var retained = await db.DownloadTaskPhotoImageFiles.AsNoTracking().SingleAsync(CancellationToken);
+        (retained.ToKey(), retained.DownloadStatus, retained.DataReceived, retained.FileDataTransferred).ShouldBe(
+            (photo.ToKey(), DownloadStatus.MovePaused, photo.DataTotal, 2L)
+        );
         var retry = await TestHandlerExecuteAsync(command);
         (retry.IsSuccess, retry.Errors.Count).ShouldBe((true, 0));
-        file.Exists(photo.DownloadFilePath).ShouldBeFalse();
+        file.Exists(sourcePath).ShouldBeFalse();
         (await db.GetDownloadStatusAsync(photo.ToKey())).ShouldBe(DownloadStatus.Stopped);
         failingFile.Verify();
         Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();

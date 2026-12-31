@@ -345,7 +345,9 @@ public class DbContextExtensionsDownloadTasksUnitTests : BaseUnitTest
 
         // Act
         await dbContext.UpdateDownloadProgress(key, target, snapshot, CancellationToken);
-        await dbContext.UpdateDownloadFileTransferProgress(key, target, CancellationToken);
+        (
+            await dbContext.UpdateDownloadFileTransferProgress(key, target, DownloadStatus.Queued, CancellationToken)
+        ).ShouldBe(1);
         await dbContext.SetDownloadStatus(key, DownloadStatus.Error);
         var changed = await dbContext.DetermineDownloadStatus(key, CancellationToken);
 
@@ -394,6 +396,9 @@ public class DbContextExtensionsDownloadTasksUnitTests : BaseUnitTest
         var reset = await dbContext.ResetDownloadTaskProgress(key, DownloadStatus.Stopped, CancellationToken);
         reset.IsSuccess.ShouldBeTrue();
         reset.Errors.Count.ShouldBe(0);
+        (
+            await dbContext.UpdateDownloadFileTransferProgress(key, target, DownloadStatus.Moving, CancellationToken)
+        ).ShouldBe(0);
         persisted = (await dbContext.GetDownloadTaskFileAsync(key, CancellationToken))!;
         (persisted.DataReceived, persisted.DownloadSpeed, persisted.Percentage, persisted.TimeRemaining).ShouldBe(
             (0L, 0L, 0m, 0)
@@ -969,7 +974,12 @@ public class DbContextExtensionsDownloadTasksUnitTests : BaseUnitTest
         var fileLocationUrl = "/library/parts/123/file.mkv";
 
         // Act
-        var result = await db.GetDownloadUrl(server.Id, db.PlexLibraries.Single().Id, fileLocationUrl, CancellationToken);
+        var result = await db.GetDownloadUrl(
+            server.Id,
+            db.PlexLibraries.Single().Id,
+            fileLocationUrl,
+            CancellationToken
+        );
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
@@ -1033,7 +1043,11 @@ public class DbContextExtensionsDownloadTasksUnitTests : BaseUnitTest
 
         // Assert
         result.IsFailed.ShouldBeTrue();
-        result.Errors.Single().Message.ShouldContain($"No authorized Plex account for library {library.Id} on server {target.PlexServerId}");
+        result
+            .Errors.Single()
+            .Message.ShouldContain(
+                $"No authorized Plex account for library {library.Id} on server {target.PlexServerId}"
+            );
         result.HasPlex401UnauthorizedError().ShouldBeTrue();
         result.Has401UnauthorizedError().ShouldBeFalse();
         var remaining = await db.PlexAccountServers.SingleAsync(CancellationToken);

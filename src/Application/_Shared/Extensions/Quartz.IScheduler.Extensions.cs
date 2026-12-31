@@ -236,21 +236,25 @@ public static partial class QuartzExtensions
     {
         var isRunning = await scheduler.IsJobExecuting(key, cancellationToken);
         var isCancellable = await scheduler.IsCancellable(key, cancellationToken);
+        var verificationToken = cancellationToken;
         if (isCancellable)
         {
             var deleted = await scheduler.DeleteJob(key, cancellationToken);
             if (!deleted && await scheduler.IsCancellable(key, cancellationToken))
                 return Result.Fail("Failed to cancel queued Quartz job {JobKey}", key);
+            // After deletion the caller owns settlement, even if the trigger fired during the delete.
+            if (deleted && completeAfterInterrupt)
+                verificationToken = CancellationToken.None;
         }
 
         // A queued trigger can start between the first execution check and the trigger query.
-        if (!isRunning && !await scheduler.IsJobExecuting(key, cancellationToken))
+        if (!isRunning && !await scheduler.IsJobExecuting(key, verificationToken))
             return isCancellable ? Result.Ok() : Result.Fail(new QuartzJobNotScheduledError(key));
 
-        var interrupted = await scheduler.Interrupt(key, cancellationToken);
+        var interrupted = await scheduler.Interrupt(key, verificationToken);
         if (!waitForCompletion)
         {
-            if (!interrupted && await scheduler.IsJobExecuting(key, cancellationToken))
+            if (!interrupted && await scheduler.IsJobExecuting(key, verificationToken))
                 return Result.Fail("Failed to interrupt running Quartz job {JobKey}", key);
 
             return Result.Ok();
@@ -259,7 +263,7 @@ public static partial class QuartzExtensions
         // Quartz removes the interruptible context before completion listeners run. The job store
         // still reports that firing as executing until the listeners finish and Quartz clears it.
         // Once interrupted, a pause owns the final status. Keep the completion timeout, not the request lifetime.
-        var completionToken = interrupted && completeAfterInterrupt ? CancellationToken.None : cancellationToken;
+        var completionToken = interrupted && completeAfterInterrupt ? CancellationToken.None : verificationToken;
         var completionResult = interrupted
             ? await scheduler.AwaitJobCompletion(key, completionToken)
             : await scheduler.AwaitJobCompletion(key, completionToken, timeoutSeconds: 2);

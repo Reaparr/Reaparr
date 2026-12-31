@@ -69,7 +69,7 @@ public class MoveDownloadFileJobScheduler : IMoveDownloadFileScheduler
             return schedulingResult.ToResult();
         });
 
-        async Task<Result> ResumeExistingAsync()
+        async Task<Result> ResumeExistingAsync(bool allowRetry = true)
         {
             if (resumeRevision is null)
                 return Result.Ok();
@@ -77,7 +77,10 @@ public class MoveDownloadFileJobScheduler : IMoveDownloadFileScheduler
             // A queued automatic firing cannot resume a manual pause. Authorize only this firing,
             // with one trigger per pause so competing Starts cannot queue duplicate resumes.
             var detail = await _scheduler.GetJobDetail(jobKey, cancellationToken);
-            if (detail?.JobDataMap.GetPayload<MoveDownloadFileJobPayload>() == payload)
+            if (detail is null)
+                return await ScheduleFreshAsync(allowRetry);
+
+            if (detail.JobDataMap.GetPayload<MoveDownloadFileJobPayload>() == payload)
             {
                 // Retries inherit the job payload but cannot authorize a manual resume.
                 var initial = new TriggerKey(jobKey.Name, jobKey.Group);
@@ -96,7 +99,37 @@ public class MoveDownloadFileJobScheduler : IMoveDownloadFileScheduler
             {
                 await _scheduler.ScheduleJob(trigger, cancellationToken: cancellationToken);
             });
-            return scheduled.HasException<ObjectAlreadyExistsException>() ? Result.Ok() : scheduled.LogIfFailed();
+            if (scheduled.HasException<ObjectAlreadyExistsException>())
+                return Result.Ok();
+            // A non-durable job can finish and be deleted by Quartz between GetJobDetail and ScheduleJob.
+            if (
+                scheduled.HasException<JobPersistenceException>() && !await _scheduler.Exists(jobKey, cancellationToken)
+            )
+                return await ScheduleFreshAsync(allowRetry);
+
+            return scheduled.LogIfFailed();
+        }
+
+        async Task<Result> ScheduleFreshAsync(bool allowRetry)
+        {
+            var freshResult = await _scheduler.ExecuteJob<MoveDownloadFileJob, MoveDownloadFileJobPayload>(
+                jobKey,
+                payload,
+                cancellationToken: cancellationToken
+            );
+            var freshSkipped = freshResult.IsSuccess && freshResult.Value == DateTimeOffset.MinValue;
+            if (freshSkipped || freshResult.HasException<ObjectAlreadyExistsException>())
+            {
+                if (!await _scheduler.IsJobScheduledOrExecuting(jobKey, cancellationToken))
+                    return freshSkipped
+                        ? Result.Fail("Quartz job {JobKey} exists but is not queued or executing", jobKey).LogWarning()
+                        : freshResult.LogIfFailed().ToResult();
+
+                return allowRetry ? await ResumeExistingAsync(allowRetry: false) : Result.Ok();
+            }
+
+            freshResult.LogIfFailed();
+            return freshResult.ToResult();
         }
     }
 
@@ -116,7 +149,7 @@ public class MoveDownloadFileJobScheduler : IMoveDownloadFileScheduler
             );
 
         var jobKey = MoveDownloadFileJob.GetJobKey(downloadTaskKey.Id);
-        var cancelResult = await _scheduler.CancelJob(jobKey, cancellationToken: cancellationToken);
+        var cancelResult = await _scheduler.CancelJob(jobKey, cancellationToken, completeAfterInterrupt: true);
         if (cancelResult.IsCancelled)
             return ResultExtensions.TaskIsCancelled(nameof(StopMoveDownloadFileJob)).LogWarning();
 

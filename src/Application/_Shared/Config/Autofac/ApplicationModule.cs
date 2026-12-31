@@ -16,6 +16,7 @@ public class ApplicationModule : Module
         builder.RegisterInstance(TimeProvider.System).As<TimeProvider>();
         builder.RegisterType<NotificationDispatcher>().As<INotificationIntegration>().SingleInstance();
         builder.RegisterType<DownloadQueue>().As<IDownloadQueue>().SingleInstance();
+        builder.RegisterType<DownloadAdmission>().SingleInstance();
         builder.RegisterType<DownloadOutputPaths>().SingleInstance();
         builder.RegisterType<DownloadTaskScheduler>().As<IDownloadTaskScheduler>().SingleInstance();
         builder.RegisterType<MoveDownloadFileJobScheduler>().As<IMoveDownloadFileScheduler>().SingleInstance();

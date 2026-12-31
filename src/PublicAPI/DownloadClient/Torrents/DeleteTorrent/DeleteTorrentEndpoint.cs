@@ -37,18 +37,24 @@ public sealed class DeleteTorrentEndpoint : Endpoint<DeleteTorrentRequest>
     private readonly IReaparrDbContext _dbContext;
     private readonly ICommandExecutor _commandExecutor;
     private readonly ITelemetry _telemetry;
+    private readonly IDownloadQueue _downloadQueue;
+    private readonly IMoveDownloadFileQueue _moveDownloadFileQueue;
 
     public DeleteTorrentEndpoint(
         ILogger log,
         IReaparrDbContext dbContext,
         ICommandExecutor commandExecutor,
-        ITelemetry telemetry
+        ITelemetry telemetry,
+        IDownloadQueue downloadQueue,
+        IMoveDownloadFileQueue moveDownloadFileQueue
     )
     {
         _log = log.ForContext<DeleteTorrentEndpoint>();
         _dbContext = dbContext;
         _commandExecutor = commandExecutor;
         _telemetry = telemetry;
+        _downloadQueue = downloadQueue;
+        _moveDownloadFileQueue = moveDownloadFileQueue;
     }
 
     public override void Configure()
@@ -91,6 +97,8 @@ public sealed class DeleteTorrentEndpoint : Endpoint<DeleteTorrentRequest>
             return;
         }
 
+        using var deferred = _downloadQueue.DeferChecks(allKeys.Select(x => x.PlexServerId));
+        await using var moveDeferred = _moveDownloadFileQueue.DeferChecks();
         var keysToDelete = new List<DownloadTaskKey>();
 
         foreach (var key in activeKeys)
@@ -156,6 +164,8 @@ public sealed class DeleteTorrentEndpoint : Endpoint<DeleteTorrentRequest>
         }
 
         report.EligibleCount = keysToDelete.Count;
+        // Resolve root keys before deleting leaves so completed siblings under those roots can still be cleared.
+        var rootKeys = await GetRootKeysAsync(keysToDelete, integration, ct);
         var deleteResult = await _commandExecutor.Send(new DeleteDownloadTasksByKeyCommand(keysToDelete), ct);
         if (deleteResult.IsCancelledOrFailed)
         {
@@ -168,7 +178,6 @@ public sealed class DeleteTorrentEndpoint : Endpoint<DeleteTorrentRequest>
         else
         {
             report.DeletedCount = keysToDelete.Count;
-            var rootKeys = await GetRootKeysAsync(keysToDelete, integration, ct);
             if (rootKeys.Count > 0)
             {
                 var clearResult = await _commandExecutor.Send(
@@ -234,16 +243,25 @@ public sealed class DeleteTorrentEndpoint : Endpoint<DeleteTorrentRequest>
         CancellationToken ct
     )
     {
-        var movieFileIds = leafKeys.Where(k => k.Type is DownloadTaskType.MovieData).Select(k => k.Id).ToList();
+        var movieFileIds = leafKeys
+            .Where(k => k.Type is DownloadTaskType.MovieData)
+            .Select(k => k.Id)
+            .Distinct()
+            .ToArray();
 
-        var episodeFileIds = leafKeys.Where(k => k.Type is DownloadTaskType.EpisodeData).Select(k => k.Id).ToList();
+        var episodeFileIds = leafKeys
+            .Where(k => k.Type is DownloadTaskType.EpisodeData)
+            .Select(k => k.Id)
+            .Distinct()
+            .ToArray();
 
         var rootKeys = new List<DownloadTaskKey>();
 
-        if (movieFileIds.Count > 0)
+        if (movieFileIds.Length > 0)
         {
             var movieRoots = await _dbContext
-                .DownloadTaskMovieFile.Where(x => movieFileIds.Contains(x.Id))
+                .DownloadTaskMovieFile.WhereIntegrationIs(integration)
+                .Where(x => EF.Parameter(movieFileIds).Contains(x.Id))
                 .Select(x => new DownloadTaskKey
                 {
                     Id = x.ParentId,
@@ -256,17 +274,21 @@ public sealed class DeleteTorrentEndpoint : Endpoint<DeleteTorrentRequest>
             rootKeys.AddRange(movieRoots.Distinct());
         }
 
-        if (episodeFileIds.Count > 0)
+        if (episodeFileIds.Length > 0)
         {
-            var episodeLeafKeys = leafKeys.Where(k => k.Type is DownloadTaskType.EpisodeData);
-            foreach (var episodeLeafKey in episodeLeafKeys)
-            {
-                var rootKey = await _dbContext.GetRootDownloadTaskKeyAsync(episodeLeafKey, integration, ct);
-                if (rootKey is not null && rootKey.Type == DownloadTaskType.TvShow)
+            var episodeRoots = await _dbContext
+                .DownloadTaskTvShowEpisodeFile.WhereIntegrationIs(integration)
+                .Where(x => EF.Parameter(episodeFileIds).Contains(x.Id))
+                .Select(x => new DownloadTaskKey
                 {
-                    rootKeys.Add(rootKey);
-                }
-            }
+                    Id = x.Parent!.Parent!.ParentId,
+                    Type = DownloadTaskType.TvShow,
+                    PlexServerId = x.PlexServerId,
+                    PlexLibraryId = x.PlexLibraryId,
+                })
+                .ToListAsync(ct);
+
+            rootKeys.AddRange(episodeRoots.Distinct());
         }
 
         return rootKeys;
@@ -287,6 +309,10 @@ public sealed class DeleteTorrentEndpoint : Endpoint<DeleteTorrentRequest>
             status
                 is DownloadStatus.Downloading
                     or DownloadStatus.Queued
+                    or DownloadStatus.ServerUnreachable
+                    or DownloadStatus.DownloadClientError
+                    or DownloadStatus.Error
+                    or DownloadStatus.StorageError
                     or DownloadStatus.DownloadFinished
                     or DownloadStatus.Moving
                     or DownloadStatus.MoveError
@@ -295,9 +321,14 @@ public sealed class DeleteTorrentEndpoint : Endpoint<DeleteTorrentRequest>
                     or DownloadStatus.AutoPaused
                     or DownloadStatus.Restarting;
 
-        var movieTask = _dbContext
+        var hashArray = normalizedHashes?.ToArray();
+        var movieQuery = _dbContext
             .DownloadTaskMovieFile.WhereIntegrationOwnershipMatches(integration)
-            .Where(x => x.HashId != null && (normalizedHashes == null || normalizedHashes.Contains(x.HashId.ToLower())))
+            .Where(x => x.HashId != null);
+        if (hashArray is not null)
+            movieQuery = movieQuery.Where(x => EF.Parameter(hashArray).Contains(x.HashId!.ToLower()));
+
+        var movieFiles = await movieQuery
             .Select(x => new
             {
                 Key = new DownloadTaskKey
@@ -311,9 +342,13 @@ public sealed class DeleteTorrentEndpoint : Endpoint<DeleteTorrentRequest>
             })
             .ToListAsync(ct);
 
-        var episodeTask = _dbContext
+        var episodeQuery = _dbContext
             .DownloadTaskTvShowEpisodeFile.WhereIntegrationOwnershipMatches(integration)
-            .Where(x => x.HashId != null && (normalizedHashes == null || normalizedHashes.Contains(x.HashId.ToLower())))
+            .Where(x => x.HashId != null);
+        if (hashArray is not null)
+            episodeQuery = episodeQuery.Where(x => EF.Parameter(hashArray).Contains(x.HashId!.ToLower()));
+
+        var episodeFiles = await episodeQuery
             .Select(x => new
             {
                 Key = new DownloadTaskKey
@@ -327,10 +362,6 @@ public sealed class DeleteTorrentEndpoint : Endpoint<DeleteTorrentRequest>
             })
             .ToListAsync(ct);
 
-        await Task.WhenAll(movieTask, episodeTask);
-
-        var movieFiles = await movieTask;
-        var episodeFiles = await episodeTask;
         var all = movieFiles.Concat(episodeFiles).ToList();
         return (
             all.Where(x => IsActive(x.DownloadStatus)).Select(x => x.Key).ToList(),

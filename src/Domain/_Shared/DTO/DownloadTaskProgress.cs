@@ -2,6 +2,9 @@ namespace Reaparr.Domain;
 
 public record DownloadTaskProgress : IDownloadTaskProgress
 {
+    /// <summary>The writer's claim, advanced after a successful reset. Zero is a valid revision.</summary>
+    public long LifecycleRevision { get; init; }
+
     /// <inheritdoc/>
     public long DataTotal { get; set; }
 

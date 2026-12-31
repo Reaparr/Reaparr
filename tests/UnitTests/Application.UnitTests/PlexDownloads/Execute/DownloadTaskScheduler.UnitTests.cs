@@ -215,6 +215,82 @@ public class DownloadTaskSchedulerUnitTests : BaseUnitTest<DownloadTaskScheduler
     }
 
     [Test]
+    [Arguments(false, false)]
+    [Arguments(true, true)]
+    [Arguments(true, false)]
+    public async Task ShouldConfirmQueuedJobRemoval_WhenCallerDisconnectsDuringDeletion(bool fired, bool interrupted)
+    {
+        // Arrange
+        using var request = new CancellationTokenSource();
+        var token = request.Token;
+        var key = new DownloadTaskKey
+        {
+            Type = DownloadTaskType.MovieData,
+            Id = Guid.Parse("0191ef20-286f-723d-8ed2-849b28b58fe8"),
+            PlexServerId = 1,
+            PlexLibraryId = 1,
+        };
+        var jobKey = DownloadJob.GetJobKey(key.Id);
+        var trigger = CreateTriggerHeader(
+            new TriggerKey(jobKey.Name, jobKey.Group),
+            jobKey,
+            "SIMPLE",
+            TriggerState.Normal
+        );
+        var scheduler = Mock.Mock<IScheduler>();
+        scheduler
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync(SCHEDULER_INSTANCE_ID)
+            .Verifiable(Times.Exactly(fired ? 3 : 2));
+        scheduler
+            .Setup(x => x.QueryFireInstances(It.Is<FireInstanceQuery>(q => IsRunningQuery(q, 0)), token))
+            .ReturnsAsync(new PagedResult<FireInstance>([], false))
+            .Verifiable(Times.Once());
+        scheduler.Setup(x => x.Exists(jobKey, token)).ReturnsAsync(true).Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.QueryTriggers(It.Is<TriggerQuery>(q => IsTriggerQuery(q, jobKey)), token))
+            .ReturnsAsync(new PagedResult<TriggerHeader>([trigger], false))
+            .Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.DeleteJob(jobKey, token))
+            .Callback(request.Cancel)
+            .ReturnsAsync(true)
+            .Verifiable(Times.Once());
+        scheduler
+            .Setup(x =>
+                x.QueryFireInstances(It.Is<FireInstanceQuery>(q => IsRunningQuery(q, 0)), CancellationToken.None)
+            )
+            .ReturnsAsync(new PagedResult<FireInstance>(fired ? [CreateFireInstance(key)] : [], false))
+            .Verifiable(Times.Once());
+        if (fired)
+        {
+            scheduler
+                .Setup(x => x.Interrupt(jobKey, CancellationToken.None))
+                .ReturnsAsync(interrupted)
+                .Verifiable(Times.Once());
+            scheduler
+                .Setup(x =>
+                    x.QueryFireInstances(
+                        It.Is<FireInstanceQuery>(q => IsRunningQuery(q, 0)),
+                        It.Is<CancellationToken>(ct => ct.CanBeCanceled && !ct.IsCancellationRequested && ct != token)
+                    )
+                )
+                .ReturnsAsync(new PagedResult<FireInstance>([], false))
+                .Verifiable(Times.Once());
+        }
+
+        // Act
+        var result = await Sut.StopDownloadTaskJob(key, token, completeAfterInterrupt: true);
+
+        // Assert
+        request.IsCancellationRequested.ShouldBeTrue();
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        scheduler.Verify();
+        scheduler.VerifyNoOtherCalls();
+    }
+
+    [Test]
     [Arguments(true)]
     [Arguments(false)]
     public async Task ShouldFinishPauseDespiteCallerCancellation_OnlyAfterConfirmedInterrupt(bool interrupted)

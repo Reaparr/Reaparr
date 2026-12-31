@@ -329,7 +329,13 @@ public class MoveDownloadFileJobQueueUnitTests : BaseUnitTest<MoveDownloadFileJo
     [Arguments(PlexServerDeletionState.Pending)]
     [Arguments(PlexServerDeletionState.Deleting)]
     [Arguments(PlexServerDeletionState.Failed)]
-    public async Task ShouldSkipOlderMove_WhenItsServerIsClaimedForDeletion(PlexServerDeletionState state)
+    [Arguments(PlexServerDeletionState.Active, false, true)]
+    [Arguments(PlexServerDeletionState.Active, true, false)]
+    public async Task ShouldSkipOlderMove_WhenItsFileIsHiddenFromTheWorker(
+        PlexServerDeletionState state,
+        bool serverEnabled = true,
+        bool libraryEnabled = true
+    )
     {
         // Arrange
         await SetupDatabase(88334, config =>
@@ -355,17 +361,29 @@ public class MoveDownloadFileJobQueueUnitTests : BaseUnitTest<MoveDownloadFileJo
             new[] { movies[i] }.SetRelationshipIds(libraries[i].PlexServerId, libraries[i].Id);
             var file = movies[i].Children.Single();
             file.DownloadStatus = i == 0 ? DownloadStatus.DownloadFinished : DownloadStatus.AutoMovePaused;
+            file.CurrentFileTransferBytesOffset = file.FileDataTransferred = 12 + i;
             db.Entry(file).Property(nameof(file.CreatedAt)).CurrentValue = DateTime.UnixEpoch.AddMinutes(i);
         }
         await db.SaveChangesAsync(CancellationToken);
         var hidden = movies[0].Children.Single().ToKey();
         var eligible = movies[1].Children.Single().ToKey();
         hidden.PlexServerId.ShouldNotBe(eligible.PlexServerId);
+        if (!libraryEnabled)
+            (
+                await db
+                    .PlexLibraries.Where(x => x.Id == hidden.PlexLibraryId)
+                    .ExecuteUpdateAsync(u => u.SetProperty(x => x.IsEnabled, false), CancellationToken)
+            ).ShouldBe(1);
         (
             await db
                 .PlexServers.Where(x => x.Id == hidden.PlexServerId)
-                .ExecuteUpdateAsync(u => u.SetProperty(x => x.DeletionState, state), CancellationToken)
+                .ExecuteUpdateAsync(
+                    u => u.SetProperty(x => x.DeletionState, state).SetProperty(x => x.IsEnabled, serverEnabled),
+                    CancellationToken
+                )
         ).ShouldBe(1);
+        (await db.GetDownloadTaskFileAsync(hidden, CancellationToken)).ShouldBeNull();
+        (await db.GetDownloadTaskFileAsync(eligible, CancellationToken)).ShouldNotBeNull().ToKey().ShouldBe(eligible);
         Mock.Mock<IHostApplicationLifetime>().SetupGet(x => x.ApplicationStopping).Returns(CancellationToken.None);
         var scheduler = Mock.Mock<IMoveDownloadFileScheduler>();
         scheduler
@@ -379,8 +397,64 @@ public class MoveDownloadFileJobQueueUnitTests : BaseUnitTest<MoveDownloadFileJo
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.ShouldBeEmpty();
-        (await db.GetDownloadStatusAsync(hidden)).ShouldBe(DownloadStatus.DownloadFinished);
-        (await db.GetDownloadStatusAsync(eligible)).ShouldBe(DownloadStatus.AutoMovePaused);
+        var saved = await db
+            .DownloadTaskMovieFile.AsNoTracking()
+            .OrderBy(x => x.CreatedAt)
+            .ToArrayAsync(CancellationToken);
+        saved
+            .Select(x => (x.ToKey(), x.DownloadStatus, x.CurrentFileTransferBytesOffset, x.FileDataTransferred))
+            .ShouldBe([
+                (hidden, DownloadStatus.DownloadFinished, 12L, 12L),
+                (eligible, DownloadStatus.AutoMovePaused, 13L, 13L),
+            ]);
+        scheduler.Verify();
+        scheduler.VerifyNoOtherCalls();
+    }
+
+    [Test]
+    [Arguments(PlexServerDeletionState.Active)]
+    [Arguments(PlexServerDeletionState.Pending)]
+    public async Task ShouldMoveDisabledPhotosOnlyWhileServerIsActive_WhenCheckingMoveQueue(
+        PlexServerDeletionState state
+    )
+    {
+        // Arrange
+        await SetupDatabase(88335, config =>
+        {
+            config.PlexPhotoLibraryCount = 1;
+            config.PhotoFolderDownloadTasksCount = 1;
+            config.PhotoImageDownloadTasksCount = 1;
+        });
+        var db = IDbContext;
+        var photo = await db.DownloadTaskPhotoImageFiles.AsTracking().SingleAsync(CancellationToken);
+        var server = await db.PlexServers.AsTracking().SingleAsync(CancellationToken);
+        var library = await db.PlexLibraries.AsTracking().SingleAsync(CancellationToken);
+        var key = photo.ToKey();
+        (key.PlexServerId, key.PlexLibraryId).ShouldBe((server.Id, library.Id));
+        photo.DownloadStatus = DownloadStatus.AutoMovePaused;
+        photo.FileDataTransferred = photo.CurrentFileTransferBytesOffset = 23;
+        server.IsEnabled = library.IsEnabled = false;
+        server.DeletionState = state;
+        await db.SaveChangesAsync(CancellationToken);
+        var visible = state == PlexServerDeletionState.Active;
+        ((await db.GetDownloadTaskFileAsync(key, CancellationToken))?.ToKey()).ShouldBe(visible ? key : null);
+        Mock.Mock<IHostApplicationLifetime>().SetupGet(x => x.ApplicationStopping).Returns(CancellationToken.None);
+        var scheduler = Mock.Mock<IMoveDownloadFileScheduler>();
+        scheduler
+            .Setup(x => x.StartMoveDownloadFileJob(key, CancellationToken, null))
+            .ReturnOk()
+            .Verifiable(visible ? Times.Once() : Times.Never());
+
+        // Act
+        var result = await Sut.CheckMoveDownloadFileJobQueue(CancellationToken);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
+        var saved = await db.DownloadTaskPhotoImageFiles.AsNoTracking().SingleAsync(CancellationToken);
+        (saved.ToKey(), saved.DownloadStatus, saved.FileDataTransferred, saved.CurrentFileTransferBytesOffset).ShouldBe(
+            (key, DownloadStatus.AutoMovePaused, 23L, 23L)
+        );
         scheduler.Verify();
         scheduler.VerifyNoOtherCalls();
     }
@@ -555,5 +629,55 @@ public class MoveDownloadFileJobQueueUnitTests : BaseUnitTest<MoveDownloadFileJo
             );
         Mock.Mock<IHostApplicationLifetime>()
             .VerifyGet(x => x.ApplicationStopping, Times.Exactly(stopsDuringSelection ? 2 : 1));
+    }
+
+    [Test]
+    public async Task ShouldSkipExecutingFileIdAndDeferChecksUntilLastDeferralReleases()
+    {
+        // Arrange
+        await SetupDatabase(88410, config => config.MovieDownloadTasksCount = 2);
+        var dbContext = IDbContext;
+        var files = await dbContext
+            .DownloadTaskMovieFile.AsTracking()
+            .OrderBy(x => x.Id)
+            .ToArrayAsync(CancellationToken);
+        var now = new DateTime(2026, 10, 5, 10, 0, 0, DateTimeKind.Utc);
+        files[0].DownloadStatus = DownloadStatus.DownloadFinished;
+        dbContext.Entry(files[0]).Property(nameof(DownloadTaskBase.CreatedAt)).CurrentValue = now;
+        files[1].DownloadStatus = DownloadStatus.DownloadFinished;
+        dbContext.Entry(files[1]).Property(nameof(DownloadTaskBase.CreatedAt)).CurrentValue = now.AddMinutes(5);
+        await dbContext.SaveChangesAsync(CancellationToken);
+        Mock.Mock<IHostApplicationLifetime>().SetupGet(x => x.ApplicationStopping).Returns(CancellationToken.None);
+        var scheduler = Mock.Mock<IMoveDownloadFileScheduler>();
+        scheduler
+            .Setup(x => x.StartMoveDownloadFileJob(files[1].ToKey(), CancellationToken, null))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.StartMoveDownloadFileJob(files[0].ToKey(), CancellationToken.None, null))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+
+        // Act: skipping executingFileId selects the next oldest task.
+        var skipped = await Sut.CheckMoveDownloadFileJobQueue(CancellationToken, executingFileId: files[0].Id);
+
+        // Act: while deferred, checks do not schedule until the last deferral disposes.
+        await using (Sut.DeferChecks())
+        {
+            await using (Sut.DeferChecks())
+            {
+                var deferred = await Sut.CheckMoveDownloadFileJobQueue(CancellationToken);
+                (deferred.IsSuccess, deferred.Errors.Count).ShouldBe((true, 0));
+            }
+            scheduler.Verify(
+                x => x.StartMoveDownloadFileJob(files[0].ToKey(), It.IsAny<CancellationToken>(), It.IsAny<long?>()),
+                Times.Never()
+            );
+        }
+
+        // Assert
+        (skipped.IsSuccess, skipped.Errors.Count).ShouldBe((true, 0));
+        scheduler.Verify();
+        scheduler.VerifyNoOtherCalls();
     }
 }

@@ -55,7 +55,7 @@ public class DirectPlexDownloadClientStopAsyncUnitTests : BaseUnitTest<DirectPle
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var mock = new Mock<IDownloadService>();
-        mock.Setup(x => x.Clear()).Returns(Task.CompletedTask);
+        mock.SetupGet(x => x.IsCancelled).Returns(() => stopped.Task.IsCompleted).Verifiable(Times.Once());
         mock.Setup(x => x.CancelTaskAsync())
             .Returns(() =>
             {
@@ -73,7 +73,7 @@ public class DirectPlexDownloadClientStopAsyncUnitTests : BaseUnitTest<DirectPle
                     mock.Raise(
                         x => x.DownloadFileCompleted += null,
                         mock.Object,
-                        new AsyncCompletedEventArgs(null, true, null)
+                        new AsyncCompletedEventArgs(new TaskCanceledException("Stopped by user"), true, null)
                     );
                 }
             );
@@ -103,26 +103,35 @@ public class DirectPlexDownloadClientStopAsyncUnitTests : BaseUnitTest<DirectPle
         SetupSpeedLimitMocks(serverMachineIdentifier);
         SetupCommandExecutor();
 
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+        var key = downloadTask.ToKey();
+        var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+        dispatcher.Setup(x => x.GetLifecycleRevision(key.Id)).Returns(3L).Verifiable(Times.Once());
+        dispatcher
             .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.Is<DownloadTaskKey>(k => k.Id == downloadTask.Id),
+                x.TryChangeStatusAsync(
+                    key,
+                    DomainDownloadStatus.Queued,
+                    3L,
                     DomainDownloadStatus.Downloading,
-                    It.IsAny<CancellationToken>()
+                    CancellationToken.None,
+                    null
                 )
             )
-            .Returns(Task.CompletedTask)
+            .ReturnsAsync((true, Result.Ok()))
             .Verifiable(Times.Once());
 
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+        dispatcher
             .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.Is<DownloadTaskKey>(k => k.Id == downloadTask.Id),
+                x.TryChangeStatusAsync(
+                    key,
+                    DomainDownloadStatus.Downloading,
+                    4L,
                     DomainDownloadStatus.Paused,
-                    It.IsAny<CancellationToken>()
+                    CancellationToken.None,
+                    null
                 )
             )
-            .Returns(Task.CompletedTask)
+            .ReturnsAsync((true, Result.Ok()))
             .Verifiable(Times.Once());
 
         var (downloadServiceMock, entered) = BuildInProgressDownloadServiceMock();
@@ -137,27 +146,13 @@ public class DirectPlexDownloadClientStopAsyncUnitTests : BaseUnitTest<DirectPle
 
         // Assert
         startResult.IsSuccess.ShouldBeTrue();
+        startResult.Errors.Count.ShouldBe(0);
         stopResult.IsSuccess.ShouldBeTrue();
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Verify(
-                x =>
-                    x.OnStatusChangedAsync(
-                        It.Is<DownloadTaskKey>(k => k.Id == downloadTask.Id),
-                        DomainDownloadStatus.Downloading,
-                        It.IsAny<CancellationToken>()
-                    ),
-                Times.Once()
-            );
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Verify(
-                x =>
-                    x.OnStatusChangedAsync(
-                        It.Is<DownloadTaskKey>(k => k.Id == downloadTask.Id),
-                        DomainDownloadStatus.Paused,
-                        It.IsAny<CancellationToken>()
-                    ),
-                Times.Once()
-            );
+        stopResult.Errors.Count.ShouldBe(0);
+        downloadServiceMock.Verify();
+        downloadServiceMock.Verify(x => x.CancelTaskAsync(), Times.Once());
+        dispatcher.Verify();
+        dispatcher.VerifyNoOtherCalls();
         Mock.Mock<ICommandExecutor>()
             .Verify(
                 m =>
@@ -190,26 +185,35 @@ public class DirectPlexDownloadClientStopAsyncUnitTests : BaseUnitTest<DirectPle
         SetupSpeedLimitMocks(serverMachineIdentifier);
         SetupCommandExecutor();
 
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+        var key = downloadTask.ToKey();
+        var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+        dispatcher.Setup(x => x.GetLifecycleRevision(key.Id)).Returns(3L).Verifiable(Times.Once());
+        dispatcher
             .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.Is<DownloadTaskKey>(k => k.Id == downloadTask.Id),
+                x.TryChangeStatusAsync(
+                    key,
+                    DomainDownloadStatus.Queued,
+                    3L,
                     DomainDownloadStatus.Downloading,
-                    It.IsAny<CancellationToken>()
+                    CancellationToken.None,
+                    null
                 )
             )
-            .Returns(Task.CompletedTask)
+            .ReturnsAsync((true, Result.Ok()))
             .Verifiable(Times.Once());
 
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+        dispatcher
             .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.Is<DownloadTaskKey>(k => k.Id == downloadTask.Id),
+                x.TryChangeStatusAsync(
+                    key,
+                    DomainDownloadStatus.Downloading,
+                    4L,
                     expected,
-                    CancellationToken.None
+                    CancellationToken.None,
+                    null
                 )
             )
-            .Returns(Task.CompletedTask)
+            .ReturnsAsync((true, Result.Ok()))
             .Verifiable(Times.Once());
 
         var (downloadServiceMock, entered) = BuildInProgressDownloadServiceMock();
@@ -224,31 +228,17 @@ public class DirectPlexDownloadClientStopAsyncUnitTests : BaseUnitTest<DirectPle
                 p => p.SetProperty(x => x.IsDownloadsPausedByUser, true),
                 CancellationToken
             );
-        (await sut.StopAsync()).Errors.ShouldBeEmpty();
-        (await startTask).Errors.ShouldBeEmpty();
+        var stopResult = await sut.StopAsync();
+        var startResult = await startTask;
 
         // Assert
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Verify(
-                x =>
-                    x.OnStatusChangedAsync(
-                        It.Is<DownloadTaskKey>(k => k.Id == downloadTask.Id),
-                        DomainDownloadStatus.Downloading,
-                        It.IsAny<CancellationToken>()
-                    ),
-                Times.Once()
-            );
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Verify(
-                x =>
-                    x.OnStatusChangedAsync(
-                        It.Is<DownloadTaskKey>(k => k.Id == downloadTask.Id),
-                        expected,
-                        CancellationToken.None
-                    ),
-                Times.Once()
-            );
-        Mock.Mock<IDownloadTaskUpdateDispatcher>().VerifyNoOtherCalls();
+        stopResult.IsSuccess.ShouldBeTrue();
+        stopResult.Errors.Count.ShouldBe(0);
+        startResult.IsSuccess.ShouldBeTrue();
+        startResult.Errors.Count.ShouldBe(0);
+        downloadServiceMock.Verify();
+        dispatcher.Verify();
+        dispatcher.VerifyNoOtherCalls();
         Mock.Mock<ICommandExecutor>()
             .Verify(
                 m =>
@@ -278,26 +268,35 @@ public class DirectPlexDownloadClientStopAsyncUnitTests : BaseUnitTest<DirectPle
         SetupSpeedLimitMocks(serverMachineIdentifier);
         SetupCommandExecutor();
 
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+        var key = downloadTask.ToKey();
+        var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+        dispatcher.Setup(x => x.GetLifecycleRevision(key.Id)).Returns(3L).Verifiable(Times.Once());
+        dispatcher
             .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.Is<DownloadTaskKey>(k => k.Id == downloadTask.Id),
+                x.TryChangeStatusAsync(
+                    key,
+                    DomainDownloadStatus.Queued,
+                    3L,
                     DomainDownloadStatus.Downloading,
-                    It.IsAny<CancellationToken>()
+                    CancellationToken.None,
+                    null
                 )
             )
-            .Returns(Task.CompletedTask)
+            .ReturnsAsync((true, Result.Ok()))
             .Verifiable(Times.Once());
 
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+        dispatcher
             .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.Is<DownloadTaskKey>(k => k.Id == downloadTask.Id),
+                x.TryChangeStatusAsync(
+                    key,
+                    DomainDownloadStatus.Downloading,
+                    4L,
                     DomainDownloadStatus.Paused,
-                    It.IsAny<CancellationToken>()
+                    CancellationToken.None,
+                    null
                 )
             )
-            .Returns(Task.CompletedTask)
+            .ReturnsAsync((true, Result.Ok()))
             .Verifiable(Times.Once());
 
         var (downloadServiceMock, entered) = BuildInProgressDownloadServiceMock();
@@ -308,32 +307,19 @@ public class DirectPlexDownloadClientStopAsyncUnitTests : BaseUnitTest<DirectPle
 
         // Act — stop twice
         var firstStop = await sut.StopAsync();
-        await startTask;
+        var startResult = await startTask;
         var secondStop = await sut.StopAsync();
 
         // Assert — both calls must succeed without throwing
         firstStop.IsSuccess.ShouldBeTrue();
+        firstStop.Errors.Count.ShouldBe(0);
         secondStop.IsSuccess.ShouldBeTrue();
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Verify(
-                x =>
-                    x.OnStatusChangedAsync(
-                        It.Is<DownloadTaskKey>(k => k.Id == downloadTask.Id),
-                        DomainDownloadStatus.Downloading,
-                        It.IsAny<CancellationToken>()
-                    ),
-                Times.Once()
-            );
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Verify(
-                x =>
-                    x.OnStatusChangedAsync(
-                        It.Is<DownloadTaskKey>(k => k.Id == downloadTask.Id),
-                        DomainDownloadStatus.Paused,
-                        It.IsAny<CancellationToken>()
-                    ),
-                Times.Once()
-            );
+        secondStop.Errors.Count.ShouldBe(0);
+        startResult.IsSuccess.ShouldBeTrue();
+        startResult.Errors.Count.ShouldBe(0);
+        downloadServiceMock.Verify();
+        dispatcher.Verify();
+        dispatcher.VerifyNoOtherCalls();
         Mock.Mock<ICommandExecutor>()
             .Verify(
                 m =>
@@ -363,26 +349,35 @@ public class DirectPlexDownloadClientStopAsyncUnitTests : BaseUnitTest<DirectPle
         SetupSpeedLimitMocks(serverMachineIdentifier);
         SetupCommandExecutor();
 
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+        var key = downloadTask.ToKey();
+        var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+        dispatcher.Setup(x => x.GetLifecycleRevision(key.Id)).Returns(3L).Verifiable(Times.Once());
+        dispatcher
             .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.Is<DownloadTaskKey>(k => k.Id == downloadTask.Id),
+                x.TryChangeStatusAsync(
+                    key,
+                    DomainDownloadStatus.Queued,
+                    3L,
                     DomainDownloadStatus.Downloading,
-                    It.IsAny<CancellationToken>()
+                    CancellationToken.None,
+                    null
                 )
             )
-            .Returns(Task.CompletedTask)
+            .ReturnsAsync((true, Result.Ok()))
             .Verifiable(Times.Once());
 
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+        dispatcher
             .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.Is<DownloadTaskKey>(k => k.Id == downloadTask.Id),
+                x.TryChangeStatusAsync(
+                    key,
+                    DomainDownloadStatus.Downloading,
+                    4L,
                     DomainDownloadStatus.Paused,
-                    It.IsAny<CancellationToken>()
+                    CancellationToken.None,
+                    null
                 )
             )
-            .Returns(Task.CompletedTask)
+            .ReturnsAsync((true, Result.Ok()))
             .Verifiable(Times.Once());
 
         var (downloadServiceMock, entered) = BuildInProgressDownloadServiceMock();
@@ -392,30 +387,18 @@ public class DirectPlexDownloadClientStopAsyncUnitTests : BaseUnitTest<DirectPle
         await entered.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
 
         // Act
-        await sut.StopAsync();
-        await startTask;
+        var stopResult = await sut.StopAsync();
+        var startResult = await startTask;
 
+        // Assert
+        stopResult.IsSuccess.ShouldBeTrue();
+        stopResult.Errors.Count.ShouldBe(0);
+        startResult.IsSuccess.ShouldBeTrue();
+        startResult.Errors.Count.ShouldBe(0);
         downloadServiceMock.Verify(x => x.CancelTaskAsync(), Times.Once());
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Verify(
-                x =>
-                    x.OnStatusChangedAsync(
-                        It.Is<DownloadTaskKey>(k => k.Id == downloadTask.Id),
-                        DomainDownloadStatus.Downloading,
-                        It.IsAny<CancellationToken>()
-                    ),
-                Times.Once()
-            );
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Verify(
-                x =>
-                    x.OnStatusChangedAsync(
-                        It.Is<DownloadTaskKey>(k => k.Id == downloadTask.Id),
-                        DomainDownloadStatus.Paused,
-                        It.IsAny<CancellationToken>()
-                    ),
-                Times.Once()
-            );
+        downloadServiceMock.Verify();
+        dispatcher.Verify();
+        dispatcher.VerifyNoOtherCalls();
         Mock.Mock<ICommandExecutor>()
             .Verify(
                 m =>

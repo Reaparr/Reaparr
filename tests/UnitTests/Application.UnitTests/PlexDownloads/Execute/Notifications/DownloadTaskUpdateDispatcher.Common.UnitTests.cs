@@ -50,8 +50,13 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
             .Returns(Task.CompletedTask)
             .Verifiable(Times.AtLeastOnce());
         var sut = Sut;
-        (await sut.PersistProgressAsync(target.ToKey(), progress)).IsSuccess.ShouldBeTrue();
-        (await sut.PersistProgressAsync(control.ToKey(), progress)).IsSuccess.ShouldBeTrue();
+        foreach (var file in new[] { target, control })
+        {
+            var (committed, outcome) = await sut.PersistProgressAsync(file.ToKey(), progress);
+            committed.ShouldBeTrue();
+            outcome.IsSuccess.ShouldBeTrue();
+            outcome.Errors.ShouldBeEmpty();
+        }
 
         // Act
         await dbContext.DownloadTaskMovie.Where(x => x.Id == roots[0].Id).ExecuteDeleteAsync(CancellationToken);
@@ -65,9 +70,10 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
                 .GetValue(sut)!;
         retainedAfterDeletion.Contains(target.Id).ShouldBeFalse();
         sut.OnProgressUpdated(target.ToKey(), progress);
-        var lateResult = await sut.PersistProgressAsync(target.ToKey(), progress);
+        var (applied, lateResult) = await sut.PersistProgressAsync(target.ToKey(), progress);
 
         // Assert
+        applied.ShouldBeFalse();
         lateResult.IsSuccess.ShouldBeTrue();
         lateResult.Errors.Count.ShouldBe(0);
         (await dbContext.DownloadTaskMovieFile.AnyAsync(x => x.Id == target.Id, CancellationToken)).ShouldBeFalse();
@@ -266,9 +272,10 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
                     .GetValue(sut)!;
             scopes.Contains(key.Id).ShouldBeTrue();
             release.TrySetResult();
-            var result = await persistence.WaitAsync(TimeSpan.FromSeconds(10));
+            var (committed, result) = await persistence.WaitAsync(TimeSpan.FromSeconds(10));
             await deletion.WaitAsync(TimeSpan.FromSeconds(10));
 
+            committed.ShouldBeTrue();
             result.IsSuccess.ShouldBeTrue();
             result.Errors.Count.ShouldBe(0);
             scopes.Contains(key.Id).ShouldBeFalse();
@@ -380,12 +387,15 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
 
         await gate.WaitAsync(CancellationToken);
         Task<Result> reset;
+        Task<(bool Committed, Result Outcome)> lateCompletion;
         Task flush;
         try
         {
-            var first = resetFirst ? sut.ResetProgressAsync(key, 100, CancellationToken) : null;
+            var first = resetFirst ? sut.ResetProgressAsync(key, 0L, 100, CancellationToken) : null;
             flush = Flush();
-            reset = first ?? sut.ResetProgressAsync(key, 100, CancellationToken);
+            reset = first ?? sut.ResetProgressAsync(key, 0L, 100, CancellationToken);
+            lateCompletion = sut.PersistProgressAsync(key, estimate, old, CancellationToken);
+            lateCompletion.IsCompleted.ShouldBeFalse();
             flush.IsCompleted.ShouldBeFalse();
             reset.IsCompleted.ShouldBeFalse();
         }
@@ -393,7 +403,11 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
         {
             gate.Release();
         }
-        await Task.WhenAll(reset, flush).WaitAsync(TimeSpan.FromSeconds(10));
+        await Task.WhenAll(reset, flush, lateCompletion).WaitAsync(TimeSpan.FromSeconds(10));
+        var (committed, outcome) = await lateCompletion;
+        committed.ShouldBeFalse();
+        outcome.IsSuccess.ShouldBeTrue();
+        outcome.Errors.ShouldBeEmpty();
         (await reset).IsSuccess.ShouldBeTrue();
         (await reset).Errors.Count.ShouldBe(0);
         await Flush();
@@ -405,6 +419,7 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
             key,
             new DownloadTaskProgress
             {
+                LifecycleRevision = 1,
                 DataTotal = 100,
                 DataReceived = 3,
                 Percentage = 3,
@@ -414,6 +429,7 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
                 SaveProgress = 3,
             }
         );
+        sut.OnProgressUpdated(key, estimate, old);
         await Flush();
         var fresh = (await db.GetDownloadTaskFileAsync(key, CancellationToken)).ShouldNotBeNull();
         fresh.DataReceived.ShouldBe(3);
@@ -423,6 +439,7 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
     [Test]
     [Arguments(DownloadStatus.Stopped)]
     [Arguments(DownloadStatus.Restarting)]
+    [Arguments(DownloadStatus.Paused)]
     [Arguments(DownloadStatus.AutoPaused)]
     [Arguments(DownloadStatus.DownloadFinished)]
     [Arguments(DownloadStatus.Moving)]
@@ -499,7 +516,7 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
         {
             await sut.StopAsync(CancellationToken.None);
         }
-        var late = await sut.PersistProgressAsync(
+        var (committed, late) = await sut.PersistProgressAsync(
             key,
             estimate with
             {
@@ -510,9 +527,18 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
             CancellationToken
         );
 
+        var revision = sut.GetLifecycleRevision(key.Id);
+        var replacement = await sut.ResetProgressAsync(key, revision, 2000, CancellationToken);
+
         // Assert
+        committed.ShouldBeFalse();
         late.IsSuccess.ShouldBeTrue();
         late.Errors.Count.ShouldBe(0);
+        replacement.IsFailed.ShouldBeTrue();
+        replacement.IsCancelled.ShouldBeTrue();
+        replacement.HasError<DownloadSupersededError>().ShouldBeTrue();
+        replacement.Errors.Count.ShouldBe(1);
+        sut.GetLifecycleRevision(key.Id).ShouldBe(revision);
         batch.Select(x => x.Id).Order().ShouldBe(new[] { control.ParentId, control.Id }.Order());
         batch.Single(x => x.Id == control.Id).DataReceived.ShouldBe(500);
         var after = await db.DownloadTaskMovieFile.AsNoTracking().SingleAsync(x => x.Id == key.Id, CancellationToken);
@@ -530,6 +556,33 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
         ).ShouldBeFalse();
         hub.Verify();
         hub.VerifyNoOtherCalls();
+    }
+
+    [Test]
+    public async Task ShouldRetireDeletedFileWithoutAuthorizingReplacement_WhenResetLosesItsRow()
+    {
+        // Arrange
+        await SetupDatabase(84411, config => config.MovieDownloadTasksCount = 1);
+        var db = IDbContext;
+        var key = (await db.DownloadTaskMovieFile.SingleAsync(CancellationToken)).ToKey();
+        using var dispatcher = Sut;
+        var initial = await dispatcher.ResetProgressAsync(key, 0L, 1000, CancellationToken);
+        initial.IsSuccess.ShouldBeTrue();
+        initial.Errors.Count.ShouldBe(0);
+        dispatcher.GetLifecycleRevision(key.Id).ShouldBe(1L);
+        (await db.DownloadTaskMovieFile.Where(x => x.Id == key.Id).ExecuteDeleteAsync(CancellationToken)).ShouldBe(1);
+
+        // Act
+        var result = await dispatcher.ResetProgressAsync(key, 1L, 2000, CancellationToken);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        result.Has404NotFoundError().ShouldBeTrue();
+        result.Errors.Count.ShouldBe(1);
+        dispatcher.GetLifecycleRevision(key.Id).ShouldBe(0L);
+        (await db.GetDownloadStatusAsync(key)).ShouldBeNull();
+        Mock.Mock<IDownloadHubService>().VerifyNoOtherCalls();
     }
 
     [Test]
@@ -563,7 +616,12 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
         }
         else
         {
-            var rejected = await dispatcher.PersistProgressAsync(key, terminal, cancellationToken: CancellationToken);
+            var (committed, rejected) = await dispatcher.PersistProgressAsync(
+                key,
+                terminal,
+                cancellationToken: CancellationToken
+            );
+            committed.ShouldBeFalse();
             rejected.IsSuccess.ShouldBeTrue();
             rejected.Errors.ShouldBeEmpty();
             var stopped = (await db.GetDownloadTaskFileAsync(key, CancellationToken))!;
@@ -578,6 +636,61 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
         (saved.Id, saved.DownloadStatus, saved.DataTotal, saved.DataReceived, saved.Percentage).ShouldBe(
             (file.Id, DownloadStatus.Paused, 1000L, 370L, 37m)
         );
+        Mock.Mock<IDownloadHubService>().VerifyNoOtherCalls();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldKeepPendingAndFreshProgress_WhenTerminalPersistenceThrows(bool freshTick)
+    {
+        // Arrange
+        await SetupDatabase(84412, config => config.MovieDownloadTasksCount = 1);
+        using var db = IDbContext;
+        var file = await db.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        var key = file.ToKey();
+        (file.DownloadStatus, file.DataReceived).ShouldBe((DownloadStatus.Queued, 0L));
+        var estimate = new DownloadTaskProgress
+        {
+            DataTotal = 100,
+            DataReceived = 25,
+            Percentage = 25,
+        };
+        var failure = new IOException("Database unavailable");
+        var factory = new Mock<IReaparrDbContextFactory>(MockBehavior.Strict);
+        factory.SetupSequence(x => x.CreateAsync()).ThrowsAsync(failure).ReturnsAsync(IDbContext);
+        using var dispatcher = Mock.Create<DownloadTaskUpdateDispatcher>(
+            new NamedParameter("dbContextFactory", factory.Object)
+        );
+        dispatcher.OnProgressUpdated(key, estimate);
+
+        // Act
+        var (committed, outcome) = await dispatcher.PersistProgressAsync(
+            key,
+            estimate with
+            {
+                DataReceived = 100,
+                Percentage = 100,
+            },
+            cancellationToken: CancellationToken
+        );
+        if (freshTick)
+            dispatcher.OnProgressUpdated(key, estimate with { DataReceived = 40, Percentage = 40 });
+        var (paused, pause) = await dispatcher.TryChangeStatusAsync(key, DownloadStatus.Paused, CancellationToken);
+
+        // Assert
+        committed.ShouldBeFalse();
+        outcome.IsFailed.ShouldBeTrue();
+        outcome.IsCancelled.ShouldBeFalse();
+        outcome.Errors.ShouldHaveSingleItem().ShouldBeOfType<ExceptionalError>().Exception.ShouldBeSameAs(failure);
+        paused.ShouldBeTrue();
+        pause.IsSuccess.ShouldBeTrue();
+        pause.Errors.ShouldBeEmpty();
+        var saved = (await db.GetDownloadTaskFileAsync(key, CancellationToken)).ShouldNotBeNull();
+        (saved.ToKey(), saved.DownloadStatus, saved.DataTotal, saved.DataReceived, saved.Percentage).ShouldBe(
+            (key, DownloadStatus.Paused, 100L, freshTick ? 40L : 25L, freshTick ? 40m : 25m)
+        );
+        factory.Verify(x => x.CreateAsync(), Times.Exactly(2));
         Mock.Mock<IDownloadHubService>().VerifyNoOtherCalls();
     }
 
@@ -634,7 +747,12 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
         );
 
         // Act
-        var result = await sut.PersistProgressAsync(key, finalProgress, cancellationToken: CancellationToken.None);
+        var (committed, result) = await sut.PersistProgressAsync(
+            key,
+            finalProgress,
+            cancellationToken: CancellationToken.None
+        );
+        committed.ShouldBeTrue();
         sut.OnProgressUpdated(
             key,
             new DownloadTaskProgress
@@ -708,7 +826,12 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
         };
 
         // Act
-        var result = await sut.PersistProgressAsync(key, finalProgress, cancellationToken: CancellationToken.None);
+        var (committed, result) = await sut.PersistProgressAsync(
+            key,
+            finalProgress,
+            cancellationToken: CancellationToken.None
+        );
+        committed.ShouldBeTrue();
         sut.OnProgressUpdated(
             key,
             new DownloadTaskProgress
@@ -737,6 +860,7 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
         var persisted = await IDbContext.GetDownloadTaskFileAsync(key, CancellationToken);
         persisted.ShouldNotBeNull();
         persisted.DataTotal.ShouldBe(4_321);
@@ -794,9 +918,10 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
             snapshotTask = sut.GetSnapshotAsync(CancellationToken.None);
             var snapshot = await snapshotTask.WaitAsync(TimeSpan.FromSeconds(1), CancellationToken);
             releasePatch.TrySetResult();
-            var persistResult = await persistTask.WaitAsync(TimeSpan.FromSeconds(10), CancellationToken);
+            var (committed, persistResult) = await persistTask.WaitAsync(TimeSpan.FromSeconds(10), CancellationToken);
 
             // Assert
+            committed.ShouldBeTrue();
             persistResult.IsSuccess.ShouldBeTrue();
             persistResult.Errors.Count.ShouldBe(0);
             snapshot.PatchSequenceByServer.ShouldBe(new Dictionary<int, long> { [key.PlexServerId] = 1 });
@@ -1180,7 +1305,7 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
 
         // Act
         Task<DownloadSnapshotDTO>? snapshotTask = null;
-        Task<Result>? patchTask = null;
+        Task<(bool Committed, Result Outcome)>? patchTask = null;
         try
         {
             snapshotTask = sut.GetSnapshotAsync(CancellationToken.None);
@@ -1193,7 +1318,7 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
             );
             await patchRootReadEntered.Task.WaitAsync(TimeSpan.FromSeconds(1), CancellationToken);
             releasePatchRootRead.TrySetResult();
-            var patchResult = await patchTask.WaitAsync(TimeSpan.FromSeconds(1), CancellationToken);
+            var (committed, patchResult) = await patchTask.WaitAsync(TimeSpan.FromSeconds(1), CancellationToken);
             snapshotTask.IsCompleted.ShouldBeFalse();
             releaseSnapshotRead.TrySetResult();
             await snapshotDisposed.Task.WaitAsync(TimeSpan.FromSeconds(10), CancellationToken);
@@ -1203,6 +1328,7 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
             // Assert
             snapshot.PatchSequenceByServer.ShouldBeEmpty();
             snapshot.Downloads.Select(x => x.Id).ShouldBe([key.PlexServerId]);
+            committed.ShouldBeTrue();
             patchResult.IsSuccess.ShouldBeTrue();
             patchResult.Errors.Count.ShouldBe(0);
             published.Count.ShouldBe(1);
@@ -1361,7 +1487,7 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
         var sut = Sut;
 
         // Act
-        var result = await sut.PersistProgressAsync(
+        var (committed, result) = await sut.PersistProgressAsync(
             key,
             new DownloadTaskProgress
             {
@@ -1372,6 +1498,9 @@ public class DownloadTaskUpdateDispatcherCommonUnitTests : BaseUnitTest<Download
             },
             cancellationToken: CancellationToken.None
         );
+        committed.ShouldBeTrue();
+        var saved = (await db.GetDownloadTaskFileAsync(key, CancellationToken)).ShouldNotBeNull();
+        (saved.ToKey(), saved.DataReceived, saved.DataTotal, saved.Percentage).ShouldBe((key, 25L, 100L, 25m));
         (await db.DownloadTaskMovie.Where(x => x.Id == root.Id).ExecuteDeleteAsync(CancellationToken)).ShouldBe(1);
         await sut.OnTasksDeletedAsync([root], [], CancellationToken)
             .WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);

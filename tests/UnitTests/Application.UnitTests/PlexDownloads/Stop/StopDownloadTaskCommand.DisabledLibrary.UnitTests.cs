@@ -5,14 +5,23 @@ public class StopDownloadTaskCommandDisabledLibraryUnitTests : BaseCommandUnitTe
     [Test]
     [Arguments(false)]
     [Arguments(true)]
-    public async Task ShouldPublishStoppedOnceAndContinueMoveQueue_WhenDisabledLibrarySourceWasRemoved(bool stageLocked)
+    [Arguments(false, DownloadStatus.StorageError)]
+    [Arguments(true, DownloadStatus.StorageError)]
+    [Arguments(false, DownloadStatus.ServerUnreachable)]
+    public async Task ShouldPublishStoppedOnceAndContinueOnlyTransfers_WhenDisabledLibrarySourceWasRemoved(
+        bool stageLocked,
+        DownloadStatus status = DownloadStatus.MovePaused
+    )
     {
+        // Arrange
         await SetupDatabase(33007, config => config.MovieDownloadTasksCount = 1);
         var db = IDbContext;
         var task = await db.DownloadTaskMovieFile.AsTracking().SingleAsync(CancellationToken);
-        task.DownloadStatus = DownloadStatus.MovePaused;
-        task.DataReceived = task.DataTotal = 4;
-        task.FileDataTransferred = task.CurrentFileTransferBytesOffset = 2;
+        var transfer = status == DownloadStatus.MovePaused;
+        task.DownloadStatus = status;
+        task.DataTotal = 4;
+        task.DataReceived = transfer ? 4 : 2;
+        task.FileDataTransferred = task.CurrentFileTransferBytesOffset = transfer ? 2 : 0;
         await db.SaveChangesAsync(CancellationToken);
         var key = task.ToKey();
         (
@@ -62,10 +71,13 @@ public class StopDownloadTaskCommandDisabledLibraryUnitTests : BaseCommandUnitTe
         Mock.Mock<IMoveDownloadFileQueue>()
             .Setup(x => x.CheckMoveDownloadFileJobQueue(CancellationToken.None))
             .ReturnsAsync(Result.Ok())
-            .Verifiable(Times.Once());
+            .Verifiable(transfer ? Times.Once() : Times.Never());
 
+        // Act
         var result = await TestHandlerExecuteAsync(new StopDownloadTaskCommand(key));
 
+        // Assert
+        result.IsCancelled.ShouldBeFalse();
         result.IsFailed.ShouldBe(stageLocked);
         result.Errors.Count.ShouldBe(stageLocked ? 2 : 0);
         if (stageLocked)
@@ -117,13 +129,16 @@ public class StopDownloadTaskCommandDisabledLibraryUnitTests : BaseCommandUnitTe
         dispatcher
             .Setup(x => x.OnStatusChangedAsync(key, DownloadStatus.Stopped, CancellationToken))
             .Returns(Task.CompletedTask)
-            .Verifiable(Times.Exactly(pauseBeforeWriting ? 1 : 2));
+            .Verifiable(Times.Once());
+        dispatcher
+            .Setup(x => x.GetLifecycleRevision(key.Id))
+            .Returns(0L)
+            .Verifiable(scheduled ? Times.Once() : Times.Never());
+        dispatcher
+            .Setup(x => x.OnStatusChangedAsync(key, DownloadStatus.Stopped, CancellationToken.None))
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
         var executor = Mock.Mock<ICommandExecutor>();
-        if (pauseBeforeWriting)
-            dispatcher
-                .Setup(x => x.OnStatusChangedAsync(key, DownloadStatus.Stopped, CancellationToken.None))
-                .Returns(Task.CompletedTask)
-                .Verifiable(Times.Once());
         executor
             .Setup(x =>
                 x.Send(
@@ -158,7 +173,7 @@ public class StopDownloadTaskCommandDisabledLibraryUnitTests : BaseCommandUnitTe
         var scheduler = Mock.Mock<IDownloadTaskScheduler>();
         scheduler.Setup(x => x.IsDownloading(key, CancellationToken)).ReturnsAsync(scheduled);
         scheduler
-            .Setup(x => x.StopDownloadTaskJob(key, CancellationToken, true))
+            .Setup(x => x.StopDownloadTaskJob(key, CancellationToken, true, true))
             .Returns(async () =>
             {
                 if (pauseBeforeWriting)
@@ -202,7 +217,7 @@ public class StopDownloadTaskCommandDisabledLibraryUnitTests : BaseCommandUnitTe
         var scheduler = Mock.Mock<IDownloadTaskScheduler>();
         scheduler.Setup(x => x.IsDownloading(key, CancellationToken)).ReturnsAsync(true).Verifiable(Times.Once());
         scheduler
-            .Setup(x => x.StopDownloadTaskJob(key, CancellationToken, true))
+            .Setup(x => x.StopDownloadTaskJob(key, CancellationToken, true, true))
             .Returns(async () =>
             {
                 await file.WriteAllBytesAsync(plain, [1, 2], CancellationToken);
@@ -237,8 +252,9 @@ public class StopDownloadTaskCommandDisabledLibraryUnitTests : BaseCommandUnitTe
             )
             .Verifiable(Times.Once());
         var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+        dispatcher.Setup(x => x.GetLifecycleRevision(key.Id)).Returns(0L).Verifiable(Times.Once());
         dispatcher
-            .Setup(x => x.OnStatusChangedAsync(key, DownloadStatus.Stopped, CancellationToken))
+            .Setup(x => x.OnStatusChangedAsync(key, DownloadStatus.Stopped, CancellationToken.None))
             .Returns(Task.CompletedTask)
             .Verifiable(Times.Once());
 

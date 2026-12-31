@@ -76,7 +76,7 @@ public class StopDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<StopDow
                     .Verifiable(Times.Once());
         }
         Mock.Mock<IDownloadTaskScheduler>()
-            .Setup(x => x.StopDownloadTaskJob(target.ToKey(), CancellationToken))
+            .Setup(x => x.StopDownloadTaskJob(target.ToKey(), CancellationToken, true, true))
             .ReturnsAsync(failStop ? Result.Fail(error) : Result.Ok())
             .Verifiable(Times.Once());
         if (!failStop)
@@ -115,7 +115,16 @@ public class StopDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<StopDow
                     Times.Never()
                 );
         Mock.Mock<IDownloadTaskScheduler>()
-            .Verify(x => x.StopDownloadTaskJob(control.ToKey(), It.IsAny<CancellationToken>()), Times.Never());
+            .Verify(
+                x =>
+                    x.StopDownloadTaskJob(
+                        control.ToKey(),
+                        It.IsAny<CancellationToken>(),
+                        It.IsAny<bool>(),
+                        It.IsAny<bool>()
+                    ),
+                Times.Never()
+            );
         Mock.Mock<ICommandExecutor>()
             .Verify(
                 x =>
@@ -173,7 +182,7 @@ public class StopDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<StopDow
                 .Verifiable(Times.Once());
         }
         Mock.Mock<IDownloadTaskScheduler>()
-            .Setup(x => x.StopDownloadTaskJob(target.ToKey(), CancellationToken))
+            .Setup(x => x.StopDownloadTaskJob(target.ToKey(), CancellationToken, true, true))
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
         Mock.Mock<IMoveDownloadFileScheduler>()
@@ -182,6 +191,10 @@ public class StopDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<StopDow
             .Verifiable(Times.Once());
         foreach (var key in new[] { target.ToKey(), moveTarget.ToKey() })
         {
+            Mock.Mock<IDownloadTaskUpdateDispatcher>()
+                .Setup(x => x.GetLifecycleRevision(key.Id))
+                .Returns(0L)
+                .Verifiable(Times.Once());
             Mock.Mock<ICommandExecutor>()
                 .Setup(x =>
                     x.Send(
@@ -192,7 +205,7 @@ public class StopDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<StopDow
                 .ReturnsAsync(Result.Ok())
                 .Verifiable(Times.Once());
             Mock.Mock<IDownloadTaskUpdateDispatcher>()
-                .Setup(x => x.OnStatusChangedAsync(key, DownloadStatus.Stopped, CancellationToken))
+                .Setup(x => x.OnStatusChangedAsync(key, DownloadStatus.Stopped, CancellationToken.None))
                 .Returns(Task.CompletedTask)
                 .Verifiable(Times.Once());
         }

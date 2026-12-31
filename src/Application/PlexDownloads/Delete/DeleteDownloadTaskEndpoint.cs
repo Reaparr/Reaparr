@@ -23,6 +23,8 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
     private readonly IFile _file;
     private readonly IDownloadTaskUpdateDispatcher _dispatcher;
     private readonly DownloadOutputPaths _outputs;
+    private readonly IDownloadQueue _downloadQueue;
+    private readonly IMoveDownloadFileQueue _moveDownloadFileQueue;
 
     public DeleteDownloadTaskEndpoint(
         ILogger log,
@@ -31,7 +33,9 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
         ITelemetry telemetry,
         IFile file,
         IDownloadTaskUpdateDispatcher dispatcher,
-        DownloadOutputPaths outputs
+        DownloadOutputPaths outputs,
+        IDownloadQueue downloadQueue,
+        IMoveDownloadFileQueue moveDownloadFileQueue
     )
     {
         _log = log.ForContext<DeleteDownloadTaskEndpoint>();
@@ -41,6 +45,8 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
         _file = file;
         _dispatcher = dispatcher;
         _outputs = outputs;
+        _downloadQueue = downloadQueue;
+        _moveDownloadFileQueue = moveDownloadFileQueue;
     }
 
     public override void Configure()
@@ -68,6 +74,8 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
             return;
         }
 
+        using var deferred = _downloadQueue.DeferChecks(keys.Select(x => x.PlexServerId));
+        await using var moveDeferred = _moveDownloadFileQueue.DeferChecks();
         var descendants = new HashSet<Guid>();
         var selectedFiles = new List<DownloadTaskKey>();
         var expanded = new HashSet<Guid>();
@@ -124,9 +132,10 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
         // Different destinations can share a staging path. Clean them together after all stops have settled.
         if (photoIds.Count > 0)
         {
+            var photoIdArray = photoIds.ToArray();
             var photos = await _dbContext
                 .DownloadTaskPhotoImageFiles.IgnoreQueryFilters(["IsEnabled"])
-                .Where(x => photoIds.Contains(x.Id))
+                .Where(x => EF.Parameter(photoIdArray).Contains(x.Id))
                 .Select(x => new
                 {
                     x.DownloadStatus,
@@ -179,7 +188,7 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
         // Stop handles individual titles and photo cleanup ran above. Only grouped selections skip idle parts.
         if (keys.Any(x => x.Type.IsParent() && x.Type != DownloadTaskType.PhotoFolder))
         {
-            var cleanup = await DeletePausedPartials(
+            var cleanup = await DeleteIdlePartials(
                 selectedFiles.FindAll(x => x.Type is DownloadTaskType.EpisodeData or DownloadTaskType.MusicTrackData),
                 ct
             );
@@ -223,90 +232,140 @@ public class DeleteDownloadTaskEndpoint : Endpoint<DeleteDownloadTaskEndpointReq
         }
     }
 
-    private async Task<Result> DeletePausedPartials(List<DownloadTaskKey> selectedFiles, CancellationToken ct)
+    private async Task<Result> DeleteIdlePartials(List<DownloadTaskKey> selectedFiles, CancellationToken ct)
     {
-        DownloadStatus[] statuses =
-        [
-            DownloadStatus.Paused,
-            DownloadStatus.AutoPaused,
-            DownloadStatus.MovePaused,
-            DownloadStatus.AutoMovePaused,
-            DownloadStatus.MoveError,
-            DownloadStatus.Stopped,
-        ];
+        if (selectedFiles.Count == 0)
+            return Result.Ok();
+
+        // A concurrent manual Start or transfer can activate a selected child after Stop finishes.
+        var active = await _dbContext.GetDownloadTaskKeysByStatusAsync(
+            selectedFiles,
+            [DownloadStatus.Downloading, DownloadStatus.Moving],
+            ct
+        );
+        if (active.Count > 0)
+            return Result
+                .Fail("Cannot delete download tasks while a download or file transfer is still active.")
+                .LogError();
+
+        var statuses = DownloadOutputPaths.IdlePartialStatuses;
         var candidates = await _dbContext.GetDownloadTaskKeysByStatusAsync(selectedFiles, statuses, ct);
         if (candidates.Count == 0)
             return Result.Ok();
 
-        var removed = new List<(DownloadTaskFileBase File, string Path)>();
-        // Serialize the ownership check with queue changes. Never replay a filesystem operation on a DB retry.
-        var transaction = await _dbContext.ExecuteTransactionOnceAsync(
-            async (db, token) =>
-            {
-                var files = await db.GetDownloadTaskFilesAsync(candidates, includeDisabledLibraries: true, token);
-                files.RemoveAll(x => !statuses.Contains(x.DownloadStatus));
-                var partials = await _outputs.GetOwnedPartialsAsync(db, files, token);
-                var reset = new HashSet<Guid>();
-                foreach (var (path, file) in partials)
-                {
-                    using var reservation = _outputs.TryReservePartial(path);
-                    if (reservation is null || !_file.Exists(path))
-                        continue;
-                    if (file.DownloadStatus != DownloadStatus.Stopped && reset.Add(file.Id))
-                        await db.ResetDownloadTaskProgress(file.ToKey(), DownloadStatus.Stopped, token);
-                    _file.Delete(path);
-                    removed.Add((file, path));
-                }
-            },
-            CancellationToken.None
-        );
-        if (transaction.IsCancelledOrFailed && removed.Count > 0)
+        // Compute ownership outside the SQLite write lock so scans never stall unrelated writes.
+        var files = await _dbContext.GetDownloadTaskFilesAsync(candidates, includeDisabledLibraries: true, ct);
+        files.RemoveAll(x => !statuses.Contains(x.DownloadStatus));
+        var partials = await _outputs.GetOwnedPartialsAsync(_dbContext, files, ct);
+        if (partials.Count == 0)
+            return Result.Ok();
+
+        var notified = new HashSet<DownloadTaskKey>();
+        var result = Result.Ok();
+        foreach (var group in partials.GroupBy(pair => pair.Value.Id))
         {
-            // A database rollback cannot undo an unlink. Reconcile only the original, still-paused files.
-            var recovery = await _dbContext.ExecuteTransactionOnceAsync(
-                async (db, token) =>
+            var file = group.First().Value;
+            var key = file.ToKey();
+            var paths = group.Select(pair => pair.Key).ToList();
+            var reservations = new System.Reactive.Disposables.CompositeDisposable();
+            var existingPaths = new List<string>(paths.Count);
+            try
+            {
+                foreach (var path in paths)
                 {
-                    var previous = removed.ToLookup(x => x.File.ToKey());
-                    var remaining = await db.GetDownloadTaskFilesAsync(
-                        previous.Select(group => group.Key).ToList(),
-                        includeDisabledLibraries: true,
-                        token
-                    );
-                    foreach (var current in remaining)
+                    var reservation = _outputs.TryReservePartial(path);
+                    if (reservation is null)
+                        continue;
+                    if (!_file.Exists(path))
                     {
-                        var key = current.ToKey();
-                        var original = previous[key].First().File;
-                        if (
-                            current.DownloadStatus != original.DownloadStatus
-                            || current.DownloadFilePath != original.DownloadFilePath
-                            || current.GetLegacyPartialPath() != original.GetLegacyPartialPath()
-                            || current.DestinationDirectory != original.DestinationDirectory
-                            || current.DataReceived != original.DataReceived
-                            || current.PlexApiPartId != original.PlexApiPartId
-                            || previous[key].All(item => _file.Exists(item.Path))
-                        )
-                            continue;
-                        // If only the stage was unlinked, the complete source still belongs to this move.
-                        // Keeping the paused/error state lets a second Delete clean it up after the lock clears.
-                        if (
-                            current.DownloadTaskPhase == DownloadTaskPhase.FileTransfer
-                            && previous[key].All(item => item.Path != Path.GetFullPath(current.DownloadFilePath))
-                            && _file.Exists(current.DownloadFilePath)
-                        )
-                            continue;
-                        await db.ResetDownloadTaskProgress(key, DownloadStatus.Stopped, token);
+                        reservation.Dispose();
+                        continue;
                     }
-                },
-                CancellationToken.None
-            );
-            if (recovery.IsCancelledOrFailed)
-                return Result.Merge(transaction, recovery).LogIfFailed();
+                    reservations.Add(reservation);
+                    existingPaths.Add(path);
+                }
+
+                if (existingPaths.Count == 0)
+                    continue;
+
+                var removed = new List<string>(existingPaths.Count);
+                // Keep the write transaction scoped to one file; never replay an unlink on a DB retry.
+                var transaction = await _dbContext.ExecuteTransactionOnceAsync(
+                    async (db, token) =>
+                    {
+                        var current = await db.GetDownloadStatusAsync(key);
+                        if (current is null || !statuses.Contains(current.Value))
+                            return;
+
+                        if (current.Value != DownloadStatus.Stopped)
+                            await db.ResetDownloadTaskProgress(key, DownloadStatus.Stopped, token);
+                        foreach (var path in existingPaths)
+                        {
+                            _file.Delete(path);
+                            removed.Add(path);
+                        }
+                    },
+                    CancellationToken.None
+                );
+
+                if (transaction.IsCancelledOrFailed && removed.Count > 0)
+                {
+                    // A database rollback cannot undo an unlink. Reconcile only if the row still matches.
+                    var recovery = await _dbContext.ExecuteTransactionOnceAsync(
+                        async (db, token) =>
+                        {
+                            var current = (
+                                await db.GetDownloadTaskFilesAsync([key], includeDisabledLibraries: true, token)
+                            ).FirstOrDefault();
+                            if (
+                                current is null
+                                || current.DownloadStatus != file.DownloadStatus
+                                || current.DownloadFilePath != file.DownloadFilePath
+                                || current.GetLegacyPartialPath() != file.GetLegacyPartialPath()
+                                || current.DestinationDirectory != file.DestinationDirectory
+                                || current.DataReceived != file.DataReceived
+                                || current.PlexApiPartId != file.PlexApiPartId
+                                || removed.All(path => _file.Exists(path))
+                            )
+                                return;
+
+                            // If only the stage was unlinked, the complete source still belongs to this move.
+                            // Keeping the paused/error state lets a second Delete clean it up after the lock clears.
+                            if (
+                                current.DownloadTaskPhase == DownloadTaskPhase.FileTransfer
+                                && removed.All(path => path != Path.GetFullPath(current.DownloadFilePath))
+                                && _file.Exists(current.DownloadFilePath)
+                            )
+                                return;
+                            await db.ResetDownloadTaskProgress(key, DownloadStatus.Stopped, token);
+                        },
+                        CancellationToken.None
+                    );
+                    if (recovery.IsCancelledOrFailed)
+                        transaction = Result.Merge(transaction, recovery);
+                }
+
+                if (removed.Count > 0)
+                    notified.Add(key);
+
+                if (transaction.IsCancelledOrFailed)
+                {
+                    result = transaction.LogIfFailed();
+                    break;
+                }
+            }
+            finally
+            {
+                reservations.Dispose();
+            }
         }
-        foreach (var key in removed.Select(item => item.File.ToKey()).Distinct())
+
+        foreach (var key in notified)
         {
             await _dbContext.DetermineDownloadStatus(key, CancellationToken.None);
             _dispatcher.NotifyFileTransferProgress(key);
         }
-        return transaction.LogIfFailed();
+
+        return result;
     }
 }

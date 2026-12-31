@@ -564,7 +564,9 @@ public class DbContextExtensionsDownloadTasksPhotoUnitTests : BaseUnitTest
 
         // Act
         await dbContext.UpdateDownloadProgress(key, file, cancellationToken: CancellationToken);
-        await dbContext.UpdateDownloadFileTransferProgress(key, file, CancellationToken);
+        (
+            await dbContext.UpdateDownloadFileTransferProgress(key, file, file.DownloadStatus, CancellationToken)
+        ).ShouldBe(1);
 
         // Assert
         var persisted = await IDbContext.DownloadTaskPhotoImageFiles.SingleAsync(CancellationToken);
@@ -584,6 +586,9 @@ public class DbContextExtensionsDownloadTasksPhotoUnitTests : BaseUnitTest
         var reset = await dbContext.ResetDownloadTaskProgress(key, DownloadStatus.Stopped, CancellationToken);
         reset.IsSuccess.ShouldBeTrue();
         reset.Errors.Count.ShouldBe(0);
+        (
+            await dbContext.UpdateDownloadFileTransferProgress(key, file, DownloadStatus.Moving, CancellationToken)
+        ).ShouldBe(0);
         persisted = await IDbContext.DownloadTaskPhotoImageFiles.SingleAsync(CancellationToken);
         persisted.DataReceived.ShouldBe(0);
         persisted.FileDataTransferred.ShouldBe(0);

@@ -135,7 +135,11 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
     [Arguments(DownloadTaskType.TvShow, DownloadStatus.MovePaused, false, true)]
     [Arguments(DownloadTaskType.MusicAlbum, DownloadStatus.AutoMovePaused, false, true)]
     [Arguments(DownloadTaskType.Season, DownloadStatus.MoveError, false, true)]
-    public async Task ShouldRemoveOnlyOwnedPartial_WhenDeletingPausedParent(
+    [Arguments(DownloadTaskType.TvShow, DownloadStatus.StorageError)]
+    [Arguments(DownloadTaskType.Season, DownloadStatus.Queued)]
+    [Arguments(DownloadTaskType.MusicArtist, DownloadStatus.ServerUnreachable)]
+    [Arguments(DownloadTaskType.MusicAlbum, DownloadStatus.DownloadFinished)]
+    public async Task ShouldRemoveOnlyOwnedPartial_WhenDeletingParentWithIdleChildren(
         DownloadTaskType type,
         DownloadStatus status,
         bool legacy = false,
@@ -193,6 +197,8 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
                 item == outside ? shared.FileName : $"{(legacy ? new string('あ', 90) : "part")}-{++index}.bin";
             item.DownloadStatus = item == completed ? DownloadStatus.Completed : status;
             item.DataReceived = 3;
+            if (item.DownloadStatus is DownloadStatus.DownloadFinished or DownloadStatus.Completed)
+                item.DataTotal = item.DataReceived;
             item.DirectDownloadSnapshot = null;
             db.Entry(item).State = EntityState.Modified;
             fs.Directory.CreateDirectory(item.DownloadDirectory);
@@ -233,7 +239,7 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         };
         if (!legacy)
             pathsToWrite.Add(partialPath);
-        var moving = status.ToDownloadTaskPhase() == DownloadTaskPhase.FileTransfer;
+        var moving = status is DownloadStatus.MovePaused or DownloadStatus.AutoMovePaused or DownloadStatus.MoveError;
         var suffix = firstCopy ? ".new.reaptemp" : ".reaptemp";
         var stage = Path.Combine(partial.DestinationDirectory, $".{partial.Id:N}{suffix}");
         var sharedStage = Path.Combine(shared.DestinationDirectory, $".{shared.Id:N}{suffix}");
@@ -253,6 +259,7 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         );
 
         // Assert
+        result.StatusCode.ShouldBe(200);
         result.IsSuccess.ShouldBeTrue();
         result.Errors.ShouldBeEmpty();
         if (legacy)
@@ -281,16 +288,23 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
             }
         )
             (await fs.File.ReadAllBytesAsync(path, CancellationToken)).ShouldBe(bytes);
+        using var after = await container.Resolve<IReaparrDbContextFactory>().CreateAsync();
         (
-            await db.GetDownloadTaskKeysAsync(files.Select(x => x.Id).Append(parent.Id).ToList(), CancellationToken)
+            await after.GetDownloadTaskKeysAsync(files.Select(x => x.Id).Append(parent.Id).ToList(), CancellationToken)
         ).ShouldBeEmpty();
-        (await db.GetDownloadStatusAsync(outside.ToKey())).ShouldBe(status);
+        var retained = (await after.GetDownloadTaskFileAsync(outside.ToKey(), CancellationToken)).ShouldNotBeNull();
+        (retained.ToKey(), retained.DownloadStatus, retained.DataReceived).ShouldBe((outside.ToKey(), status, 3L));
     }
 
     [Test]
     [Arguments(false)]
     [Arguments(true)]
-    public async Task ShouldKeepRowsAndOnlyResetRemovedBytes_WhenParentDeleteFailsThenRetries(bool databaseFailure)
+    [Arguments(false, DownloadStatus.StorageError)]
+    [Arguments(true, DownloadStatus.Queued)]
+    public async Task ShouldKeepRowsAndOnlyResetRemovedBytes_WhenParentDeleteFailsThenRetries(
+        bool databaseFailure,
+        DownloadStatus status = DownloadStatus.Paused
+    )
     {
         // Arrange
         var file = new Mock<IFile>();
@@ -320,7 +334,7 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         foreach (var item in files)
         {
             item.DirectoryMeta.DownloadRootPath = container.PathProvider.DefaultDownloadsDestinationFolder;
-            item.DownloadStatus = DownloadStatus.Paused;
+            item.DownloadStatus = status;
             item.DataReceived = bytes.Length;
             item.Percentage = 30;
             item.FileName = shared.Contains(item) ? "shared.bin" : $"{item.Id}.bin";
@@ -364,38 +378,40 @@ public class DeleteDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         var failure = await DeleteAsync(client, [show.Id]);
 
         // Assert
+        failure.StatusCode.ShouldBe(500);
         failure.IsSuccess.ShouldBeFalse();
-        failure.Errors.ShouldNotBeEmpty();
+        failure.Errors.Count.ShouldBe(1);
         attempted.Count.ShouldBe(databaseFailure ? 1 : 2);
-        (await db.DownloadTaskTvShow.SingleAsync(CancellationToken)).Id.ShouldBe(show.Id);
-        var retained = await db.DownloadTaskTvShowEpisodeFile.AsNoTracking().ToListAsync(CancellationToken);
+        using var afterFailure = await container.Resolve<IReaparrDbContextFactory>().CreateAsync();
+        (await afterFailure.DownloadTaskTvShow.SingleAsync(CancellationToken)).Id.ShouldBe(show.Id);
+        var retained = await afterFailure.DownloadTaskTvShowEpisodeFile.AsNoTracking().ToListAsync(CancellationToken);
         var sharedPath = shared.Select(x => x.DownloadFilePath).Distinct().Single();
         attempted.ShouldNotContain(sharedPath);
         var sharedOwners = retained.Where(x => x.DownloadFilePath == sharedPath).ToList();
         sharedOwners.Count.ShouldBe(2);
-        sharedOwners.ShouldAllBe(x => x.DownloadStatus == DownloadStatus.Paused && x.DataReceived == 3);
+        sharedOwners.ShouldAllBe(x => x.DownloadStatus == status && x.DataReceived == 3);
         (await fs.File.ReadAllBytesAsync(sharedPath, CancellationToken)).ShouldBe(bytes);
         var lost = retained.Single(x => x.DownloadFilePath == attempted[0]);
         var untouched = retained.Single(x => x.Id != lost.Id && x.DownloadFilePath != sharedPath);
         fs.File.Exists(attempted[0]).ShouldBeFalse();
         (lost.DownloadStatus, lost.DataReceived, lost.Percentage).ShouldBe((DownloadStatus.Stopped, 0L, 0m));
         lost.DirectDownloadSnapshot.ShouldBeNull();
-        (untouched.DownloadStatus, untouched.DataReceived, untouched.Percentage).ShouldBe(
-            (DownloadStatus.Paused, 3L, 30m)
-        );
+        (untouched.DownloadStatus, untouched.DataReceived, untouched.Percentage).ShouldBe((status, 3L, 30m));
         untouched.DirectDownloadSnapshot.ShouldNotBeNull().SaveProgress.ShouldBe(30);
         (await fs.File.ReadAllBytesAsync(untouched.DownloadFilePath, CancellationToken)).ShouldBe(bytes);
         if (databaseFailure)
             await ((DbContext)db).Database.ExecuteSqlRawAsync("DROP TRIGGER FailSecondReset", CancellationToken);
         var retry = await DeleteAsync(client, [show.Id]);
+        retry.StatusCode.ShouldBe(200);
         retry.IsSuccess.ShouldBeTrue();
         retry.Errors.ShouldBeEmpty();
         attempted.Count.ShouldBe(databaseFailure ? 2 : 3);
         attempted[^1].ShouldBe(untouched.DownloadFilePath);
         fs.File.Exists(untouched.DownloadFilePath).ShouldBeFalse();
         (await fs.File.ReadAllBytesAsync(sharedPath, CancellationToken)).ShouldBe(bytes);
-        (await db.DownloadTaskTvShowEpisodeFile.CountAsync(CancellationToken)).ShouldBe(0);
-        (await db.DownloadTaskTvShow.CountAsync(CancellationToken)).ShouldBe(0);
+        using var afterRetry = await container.Resolve<IReaparrDbContextFactory>().CreateAsync();
+        (await afterRetry.DownloadTaskTvShowEpisodeFile.CountAsync(CancellationToken)).ShouldBe(0);
+        (await afterRetry.DownloadTaskTvShow.CountAsync(CancellationToken)).ShouldBe(0);
     }
 
     [Test]

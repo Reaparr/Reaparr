@@ -47,6 +47,7 @@ public class RestartDownloadTaskCommandOtherVideoUnitTests : BaseCommandUnitTest
                     source.PlexApiPartId,
                     Title = "old.mp4",
                     FileName = "old.mp4",
+                    DownloadStatus = DownloadStatus.Stopped,
                     DataReceived = 128L,
                     FileDataTransferred = 64L,
                     CurrentFileTransferBytesOffset = 32L,
@@ -94,7 +95,7 @@ public class RestartDownloadTaskCommandOtherVideoUnitTests : BaseCommandUnitTest
             .Setup(x =>
                 x.PublishAsync(
                     It.Is<CheckDownloadQueueEvent>(e => e.PlexServerIds.SequenceEqual(new[] { target.PlexServerId })),
-                    CancellationToken
+                    CancellationToken.None
                 )
             )
             .Returns(Task.CompletedTask)

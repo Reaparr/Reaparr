@@ -207,6 +207,84 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldKeepRetryWakeup_WhenSchedulerProbeThrows(bool atDeadline)
+    {
+        // Arrange
+        await SetupDatabase(58135, config => config.MovieDownloadTasksCount = 1);
+        using var db = IDbContext;
+        var key = (await db.DownloadTaskMovieFile.SingleAsync(CancellationToken)).ToKey();
+        if (atDeadline)
+            Mock.Container.Resolve<IUserSettings>().DownloadManagerSettings.DownloadSchedule = new DownloadSchedule
+            {
+                Enabled = true,
+                Days = new() { ["Thursday"] = new() { ["00:30"] = DownloadSchedule.Pause } },
+            };
+        using var worker = new CancellationTokenSource();
+        var token = worker.Token;
+        var resumed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scheduler = Mock.Mock<IDownloadTaskScheduler>();
+        var probes = 0;
+        scheduler
+            .Setup(x => x.GetCurrentlyDownloadingKeysByServer(key.PlexServerId))
+            .ReturnsAsync(() => ++probes == 3 ? throw new InvalidOperationException("Quartz unavailable") : [])
+            .Verifiable(Times.Exactly(4));
+        scheduler
+            .Setup(x => x.StartDownloadTaskJob(key, CancellationToken))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.StartDownloadTaskJob(key, token))
+            .Callback(() => resumed.TrySetResult())
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        var queue = Sut;
+        var first = await queue.CheckDownloadQueueServer(key.PlexServerId, CancellationToken);
+        (first.IsSuccess, first.Errors.Count, first.Value.ShouldNotBeNull().ToKey()).ShouldBe((true, 0, key));
+        (await db.SetDownloadStatus(key, DownloadStatus.StorageError, DownloadStatus.Queued)).ShouldBe(1);
+        var blocked = await queue.CheckDownloadQueueServer(key.PlexServerId, CancellationToken);
+        (blocked.IsSuccess, blocked.Errors.Count).ShouldBe((true, 0));
+        blocked.Value.ShouldBeNull();
+        if (!atDeadline)
+        {
+            _clock.Advance(TimeSpan.FromSeconds(20));
+            var early = await queue.CheckDownloadQueue([key.PlexServerId], CancellationToken);
+            (early.IsSuccess, early.Errors.Count).ShouldBe((true, 0));
+        }
+
+        // Act
+        var setup = queue.Setup(token);
+        try
+        {
+            if (atDeadline)
+            {
+                var cooldown = await _clock.NextTimerAsync();
+                cooldown.DueTime.ShouldBe(TimeSpan.FromMinutes(1));
+                _clock.Advance(cooldown.DueTime);
+                cooldown.Fire();
+            }
+            var retry = await _clock.NextTimerAsync();
+            probes.ShouldBe(3);
+            retry.DueTime.ShouldBe(TimeSpan.FromSeconds(atDeadline ? 5 : 40));
+            resumed.Task.IsCompleted.ShouldBeFalse();
+            _clock.Advance(retry.DueTime);
+            retry.Fire();
+            await resumed.Task.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
+        }
+        finally
+        {
+            await StopQueueAsync(queue, worker);
+        }
+
+        // Assert
+        (setup.IsSuccess, setup.Errors.Count).ShouldBe((true, 0));
+        (await db.GetDownloadStatusAsync(key)).ShouldBe(DownloadStatus.StorageError);
+        scheduler.Verify();
+        scheduler.VerifyNoOtherCalls();
+    }
+
+    [Test]
     [Arguments(2)]
     [Arguments(30)]
     public async Task ShouldRetryFailedScheduledPauseUnlessTheWindowOpensFirst(int secondsUntilOpen)
@@ -1087,6 +1165,7 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
             Log,
             Mock.Container.Resolve<IReaparrDbContextFactory>(),
             scheduler.Object,
+            Mock.Container.Resolve<DownloadAdmission>(),
             Mock.Container.Resolve<IServerDownloadCalendar>(),
             Mock.Container.Resolve<ICommandExecutor>(),
             _clock,
@@ -1390,7 +1469,7 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
                     It.Is<CheckDownloadQueueEvent>(notification =>
                         notification.PlexServerIds.SequenceEqual(new[] { file.PlexServerId })
                     ),
-                    CancellationToken
+                    CancellationToken.None
                 )
             )
             .Returns(
@@ -1402,6 +1481,7 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
         initial.IsSuccess.ShouldBeTrue();
         initial.Errors.Count.ShouldBe(0);
         initial.Value.ShouldNotBeNull().Id.ShouldBe(file.Id);
+        (await IDbContext.SetDownloadStatus(file.ToKey(), DownloadStatus.Stopped, DownloadStatus.Queued)).ShouldBe(1);
         using var workerCancellation = new CancellationTokenSource();
         queue.Setup(workerCancellation.Token);
 

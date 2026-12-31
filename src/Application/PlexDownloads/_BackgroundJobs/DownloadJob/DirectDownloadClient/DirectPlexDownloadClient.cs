@@ -25,6 +25,8 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
     private readonly IFileInfoFactory _fileInfoFactory;
     private readonly ITelemetry _telemetry;
     private DownloadTaskKey? _downloadTaskKey;
+    private Domain.DownloadStatus _expectedStatus;
+    private long _revision;
     private string _filename = string.Empty;
 
     private readonly IDownloadService _downloader;
@@ -39,7 +41,11 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
     private bool _isDisposed;
     private const int MAX_TRANSIENT_DOWNLOAD_RETRIES = 2;
 
-    private int _lastObservedProgressPercentagePercent;
+    private sealed class TransportCancellationError : ExceptionalError
+    {
+        public TransportCancellationError(TaskCanceledException exception)
+            : base(exception) { }
+    }
 
     internal System.Reactive.Concurrency.IScheduler ProgressScheduler { get; set; } = Scheduler.Default;
 
@@ -104,6 +110,11 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                 .LogWarning();
         }
 
+        _expectedStatus = downloadTask.DownloadStatus;
+        if (_expectedStatus != Domain.DownloadStatus.Downloading && !DownloadJob.CanStartDownload(_expectedStatus))
+            return Result.Fail(new DownloadSupersededError());
+        _revision = _downloadTaskUpdateDispatcher.GetLifecycleRevision(downloadTaskKey.Id);
+
         _filename = downloadTask.FileName;
         using var clientActivity = _telemetry.StartDirectDownload(downloadTask, _configuration.ChunkCount);
 
@@ -127,17 +138,10 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
         if (downloadUrlResult.IsFailed)
         {
             var failedResult = downloadUrlResult.ToResult();
-            var failureStatus = GetFailureStatus(failedResult);
-
-            await SendDownloadClientLog(NotificationLevel.Error, failureStatus, failedResult.ToString());
-
-            await SetDownloadStatusAsync(failureStatus);
-            return failedResult;
+            return await EndDownloadAsync(GetFailureStatus(failedResult), failedResult);
         }
 
-        var downloadUrl = downloadUrlResult.Value.DownloadUrl;
-        var downloadAccountId = downloadUrlResult.Value.PlexServerToken.PlexAccountId;
-        var downloadAccountDisplayName = downloadUrlResult.Value.PlexServerToken.PlexAccountDisplayName;
+        var downloadUrl = downloadUrlResult.Value;
 
         // Ensure the download directory exists and has enough disk space
         var ensureDirectoryStopwatch = Stopwatch.StartNew();
@@ -161,23 +165,31 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
             var conflict = Result.Fail(
                 new ExceptionalError(new IOException("Another download owns this output file."))
             );
-            await SetDownloadStatusAsync(Domain.DownloadStatus.StorageError, conflict);
-            return conflict;
+            return await EndDownloadAsync(Domain.DownloadStatus.StorageError, conflict);
         }
 
         await SetupDownloadListeners(downloadTaskKey);
-        await SetDownloadStatusAsync(Domain.DownloadStatus.Downloading);
+        var claim = await DownloadJob.BeginDownloadAsync(
+            _dbContext,
+            _downloadTaskUpdateDispatcher,
+            downloadTask,
+            _revision
+        );
+        if (claim.IsCancelledOrFailed)
+            return claim.ToResult();
+        _expectedStatus = Domain.DownloadStatus.Downloading;
+        _revision = claim.Value;
 
         var downloaderStartStopwatch = Stopwatch.StartNew();
 
         var retryAttempt = 0;
-        DirectDownloadSnapshot? latestCallbackSnapshot = null;
+        var checkpoint = downloadTask.DirectDownloadSnapshot;
         var retryPipeline = new ResiliencePipelineBuilder<Result> { TimeProvider = RetryTimeProvider }
             .AddRetry(
                 new RetryStrategyOptions<Result>
                 {
                     ShouldHandle = new PredicateBuilder<Result>().HandleResult(result =>
-                        result.HasException<TaskCanceledException>() && !cancellationToken.IsCancellationRequested
+                        result.Reasons is [TransportCancellationError] && !cancellationToken.IsCancellationRequested
                     ),
                     MaxRetryAttempts = MAX_TRANSIENT_DOWNLOAD_RETRIES,
                     Delay = TimeSpan.FromSeconds(3),
@@ -211,91 +223,109 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                         _configuration.ChunkCount,
                         _configuration.MaximumBytesPerSecond
                     );
+                    var attemptDownloadUrl = downloadUrl;
                     if (attempt > 0)
-                        await _downloader.Clear();
+                    {
+                        var attemptUrlResult = await _commandExecutor.Send(urlCommand, token);
+                        if (attemptUrlResult.IsCancelled)
+                            return attemptUrlResult.LogIfFailed().ToResult();
 
-                    var progressState = (Gate: new Lock(), Completed: false);
-                    var progressGate = progressState.Gate;
-                    using var progressSubscription = Observable
-                        .FromEventPattern<DownloadProgressChangedEventArgs>(
-                            h => _downloader.DownloadProgressChanged += h,
-                            h => _downloader.DownloadProgressChanged -= h
+                        // The original claim predates both the backoff and the new URL probe.
+                        using var retryDbContext = await _dbContextFactory.CreateAsync();
+                        var current = await retryDbContext.GetDownloadTaskFileAsync(downloadTaskKey, token);
+                        // A disabled library hides the file from the worker, not from guarded status writes.
+                        if (current is null)
+                            return await EndDownloadAsync(
+                                Domain.DownloadStatus.AutoPaused,
+                                ResultExtensions.TaskIsCancelled(nameof(DirectPlexDownloadClient))
+                            );
+                        if (
+                            current.DownloadStatus != _expectedStatus
+                            || _downloadTaskUpdateDispatcher.GetLifecycleRevision(downloadTaskKey.Id) != _revision
                         )
-                        .Select(x => x.EventArgs)
-                        .Sample(TimeSpan.FromMilliseconds(300), ProgressScheduler)
-                        .Subscribe(args =>
+                            return Result.Fail(new DownloadSupersededError());
+
+                        if (attemptUrlResult.IsFailed)
                         {
-                            lock (progressGate)
+                            var failure = attemptUrlResult.ToResult();
+                            return await EndDownloadAsync(GetFailureStatus(failure), failure);
+                        }
+                        attemptDownloadUrl = attemptUrlResult.Value;
+                    }
+
+                    var snapshot = checkpoint;
+                    var progressGate = new Lock();
+                    DownloadProgressChangedEventArgs? pending = null;
+                    var completed = false;
+                    void OnProgress(object? sender, DownloadProgressChangedEventArgs args)
+                    {
+                        lock (progressGate)
+                            if (!completed)
+                                pending = args;
+                    }
+
+                    void FlushProgress()
+                    {
+                        lock (progressGate)
+                        {
+                            if (pending is not { } args)
+                                return;
+                            pending = null;
+
+                            var progress = new DownloadTaskProgress
                             {
-                                if (progressState.Completed)
-                                    return;
+                                LifecycleRevision = _revision,
+                                DataTotal = args.TotalBytesToReceive,
+                                Percentage = Convert.ToDecimal(args.ProgressPercentage),
+                                DataReceived = args.ReceivedBytesSize,
+                                DownloadSpeed =
+                                    args.ProgressPercentage < 100 ? Convert.ToInt64(args.BytesPerSecondSpeed) : 0,
+                                TimeRemaining = DataFormat.GetTimeRemaining(
+                                    args.TotalBytesToReceive - args.ReceivedBytesSize,
+                                    args.BytesPerSecondSpeed
+                                ),
+                            };
 
-                                var progress = new DownloadTaskProgress
-                                {
-                                    DataTotal = args.TotalBytesToReceive,
-                                    Percentage = Convert.ToDecimal(args.ProgressPercentage),
-                                    DataReceived = args.ReceivedBytesSize,
-                                    DownloadSpeed =
-                                        args.ProgressPercentage < 100 ? Convert.ToInt64(args.BytesPerSecondSpeed) : 0,
-                                    TimeRemaining = DataFormat.GetTimeRemaining(
-                                        args.TotalBytesToReceive - args.ReceivedBytesSize,
-                                        args.BytesPerSecondSpeed
-                                    ),
-                                };
+                            // A failed callback can hide a flush error. Only the writer confirms queued offsets.
+                            var sampled = _downloader.Package.ToSnapshot();
+                            if (sampled.Chunks.Sum(chunk => chunk.Position) <= args.ReceivedBytesSize)
+                                checkpoint = sampled;
+                            else if (
+                                checkpoint is { } saved
+                                && (
+                                    saved.TotalFileSize != sampled.TotalFileSize
+                                    || saved.ETag != sampled.ETag
+                                    || saved.LastModified != sampled.LastModified
+                                    || !sampled.IsSupportDownloadInRange
+                                    || saved.Chunks.Sum(chunk => chunk.Position) > args.ReceivedBytesSize
+                                )
+                            )
+                                checkpoint = null;
 
-                                var progressPercentagePercent = Math.Clamp(
-                                    (int)Math.Round(progress.Percentage),
-                                    0,
-                                    100
-                                );
-                                Volatile.Write(ref _lastObservedProgressPercentagePercent, progressPercentagePercent);
-                                // Chunk positions can include writes still queued behind this writer event.
-                                var sampledSnapshot = _downloader.Package.ToSnapshot();
-                                _downloadTaskUpdateDispatcher.OnProgressUpdated(
-                                    downloadTaskKey,
-                                    progress,
-                                    sampledSnapshot.Chunks.Sum(chunk => chunk.Position) <= args.ReceivedBytesSize
-                                        ? sampledSnapshot
-                                        : null
-                                );
-                            }
-                        });
+                            _downloadTaskUpdateDispatcher.OnProgressUpdated(downloadTaskKey, progress, checkpoint);
+                        }
+                    }
+                    using var progressSubscription = Observable
+                        .Interval(TimeSpan.FromMilliseconds(300), ProgressScheduler)
+                        .Subscribe(_ => FlushProgress());
                     var completionSource = new TaskCompletionSource<AsyncCompletedEventArgs>(
                         TaskCreationOptions.RunContinuationsAsynchronously
                     );
                     void OnDownloadCompleted(object? _, AsyncCompletedEventArgs args)
                     {
                         lock (progressGate)
-                            progressState.Completed = true;
-
+                        {
+                            completed = true;
+                            if (!args.Cancelled && args.Error is null)
+                                pending = null;
+                        }
                         completionSource.TrySetResult(args);
                     }
+                    _downloader.DownloadProgressChanged += OnProgress;
                     _downloader.DownloadFileCompleted += OnDownloadCompleted;
 
                     try
                     {
-                        var attemptDownloadUrl = downloadUrl;
-                        if (attempt > 0)
-                        {
-                            var attemptUrlResult = await _commandExecutor.Send(urlCommand, token);
-                            if (!attemptUrlResult.IsSuccess)
-                                return attemptUrlResult.ToResult();
-
-                            attemptDownloadUrl = attemptUrlResult.Value.DownloadUrl;
-                            downloadAccountId = attemptUrlResult.Value.PlexServerToken.PlexAccountId;
-                            downloadAccountDisplayName = attemptUrlResult.Value.PlexServerToken.PlexAccountDisplayName;
-                        }
-                        using var retryDbContext = await _dbContextFactory.CreateAsync();
-                        var latestDownloadTask = await retryDbContext.GetDownloadTaskFileAsync(downloadTaskKey, token);
-                        var persistedSnapshot = latestDownloadTask?.DirectDownloadSnapshot;
-                        var snapshot =
-                            latestCallbackSnapshot is not null
-                            && (
-                                persistedSnapshot is null
-                                || latestCallbackSnapshot.SaveProgress >= persistedSnapshot.SaveProgress
-                            )
-                                ? latestCallbackSnapshot
-                                : persistedSnapshot;
                         _log.Here()
                             .Debug(
                                 "Starting direct download attempt {DownloadAttempt} for {DownloadTaskId} ({MediaFileName}) from {SnapshotProgress}% with {SnapshotChunkCount} chunks",
@@ -311,11 +341,10 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                             if (artifact.IsFailed)
                             {
                                 var failure = artifact.ToResult();
-                                await SetDownloadStatusAsync(GetFailureStatus(failure), failure);
-                                return failure;
+                                return await EndDownloadAsync(GetFailureStatus(failure), failure);
                             }
 
-                            // A shortened file can still cover the saved offsets, but Downloader restarts it.
+                            // The partial may have shrunk after the directory preflight.
                             var lostResumeSavings =
                                 requiredBytes.Value < downloadTask.DataTotal && artifact.Value < downloadTask.DataTotal;
                             if (lostResumeSavings || (attempt > 0 && artifact.Value < 0))
@@ -333,27 +362,39 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                             {
                                 var reset = await _downloadTaskUpdateDispatcher.ResetProgressAsync(
                                     downloadTaskKey,
+                                    _revision,
                                     downloadTask.DataTotal,
                                     token
                                 );
                                 if (reset.IsCancelledOrFailed)
                                     return reset.LogIfFailed();
-                                latestCallbackSnapshot = null;
+                                _revision++;
+                                checkpoint = null;
                                 snapshot = null;
                             }
                         }
+
+                        // Both overloads call Clear() themselves, but a fresh transfer still inherits the old chunks.
+                        if (attempt > 0 && snapshot is not { Chunks.Count: > 0 })
+                            _downloader.Package.ClearChunks();
 
                         var downloadFilePath = downloadTask.DownloadFilePath;
                         var downloadResult = await DownloadAttemptAsync(
                             downloadFilePath,
                             snapshot,
-                            attemptDownloadUrl,
+                            attemptDownloadUrl.DownloadUrl,
                             token
                         );
                         lock (progressGate)
-                            progressState.Completed = true;
+                            completed = true;
+                        // Drain the last writer event before a retry or status transition can discard it.
+                        FlushProgress();
                         if (downloadResult.IsCancelledOrFailed)
-                            return downloadResult;
+                            return await HandleTransferFailureAsync(
+                                downloadResult,
+                                attemptDownloadUrl.PlexServerToken,
+                                token
+                            );
 
                         // Pre-upgrade snapshots keep their original path until the transfer succeeds.
                         string? legacyPath = null;
@@ -370,17 +411,20 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                             var completionArgs = await completionSource.Task;
                             if (completionArgs.Cancelled && token.IsCancellationRequested)
                                 return ResultExtensions.TaskIsCancelled(nameof(Start));
-                            latestCallbackSnapshot =
-                                completionArgs.Error is TaskCanceledException
-                                    ? (completionArgs.UserState as DownloadPackage)?.ToSnapshot()
-                                    : null;
-                            return await ProcessDownloadCompletedAsync(
+                            var completion = await ProcessDownloadCompletedAsync(
                                 completionArgs,
                                 downloadTaskKey,
                                 downloadFilePath,
                                 downloadTask.DataTotal,
                                 legacyPath
                             );
+                            return completionArgs.Error is not null && completion.IsFailed
+                                ? await HandleTransferFailureAsync(
+                                    completion,
+                                    attemptDownloadUrl.PlexServerToken,
+                                    token
+                                )
+                                : completion;
                         }
                         return await ReconcileMissingCompletionCallbackAsync(
                             downloadTaskKey,
@@ -391,6 +435,7 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                     }
                     finally
                     {
+                        _downloader.DownloadProgressChanged -= OnProgress;
                         _downloader.DownloadFileCompleted -= OnDownloadCompleted;
                     }
                 },
@@ -399,29 +444,9 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
         );
 
         if (
-            result.Errors.Any(error =>
-                error is ExceptionalError { Exception: HttpRequestException { StatusCode: HttpStatusCode.NotFound } }
-            )
+            result.Reasons is [TransportCancellationError transportCancellation]
+            && !cancellationToken.IsCancellationRequested
         )
-        {
-            var missing = ResultExtensions.Create404NotFoundResult(
-                "Plex no longer serves the requested download file."
-            );
-            await SetDownloadStatusAsync(Domain.DownloadStatus.SourceUnavailable, missing);
-            return missing;
-        }
-
-        await PublishAccountInvalidatedFor401Async(
-            result,
-            downloadAccountId,
-            downloadAccountDisplayName,
-            cancellationToken
-        );
-
-        var transportCancellation = result
-            .Errors.OfType<ExceptionalError>()
-            .FirstOrDefault(error => error.Exception is TaskCanceledException);
-        if (transportCancellation is not null && !cancellationToken.IsCancellationRequested)
         {
             result = Result
                 .Fail(
@@ -434,7 +459,7 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                 )
                 .Add503ServiceUnavailableError();
 
-            await SetDownloadStatusAsync(Domain.DownloadStatus.ServerUnreachable, result);
+            result = await EndDownloadAsync(Domain.DownloadStatus.ServerUnreachable, result);
             _log.Here()
                 .Warning(
                     "Direct download transport exhausted {RetryCount} retries after {AttemptCount} attempts for {MediaFileName} in {ElapsedMilliseconds} ms",
@@ -448,6 +473,14 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
 
         if (!result.IsSuccess)
             return result.IsCancelled ? result : result.LogIfFailed();
+
+        // A cancelled database write is not a transport timeout. Never retry a verified file.
+        if (result.Reasons.Any(reason => reason is VerifiedDownload))
+        {
+            result = await EndDownloadAsync(Domain.DownloadStatus.DownloadFinished, result);
+            if (result.IsCancelledOrFailed)
+                return result;
+        }
 
         _log.Here()
             .Debug(
@@ -468,30 +501,41 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                     || failure.HasError<DownloadDirectoryInvalidPathError>()
                         ? Domain.DownloadStatus.Paused
                         : Domain.DownloadStatus.StorageError;
-                await SetDownloadStatusAsync(status, failure);
+                return await EndDownloadAsync(status, failure);
             }
             return failure;
         }
     }
 
-    private async Task PublishAccountInvalidatedFor401Async(
+    private async Task<Result> HandleTransferFailureAsync(
         Result result,
-        int plexAccountId,
-        string plexAccountDisplayName,
+        PlexServerToken account,
         CancellationToken cancellationToken
     )
     {
-        if (!HasUnauthorizedTransfer(result))
-            return;
+        if (
+            result.Reasons
+            is [ExceptionalError { Exception: HttpRequestException { StatusCode: HttpStatusCode.NotFound } }]
+        )
+        {
+            var missing = ResultExtensions.Create404NotFoundResult(
+                "Plex no longer serves the requested download file."
+            );
+            return await EndDownloadAsync(Domain.DownloadStatus.SourceUnavailable, missing);
+        }
 
-        var publishResult = await Result.Try(() =>
-            _eventPublisher.PublishAsync(
-                new PlexAccountInvalidatedNotification(plexAccountId, plexAccountDisplayName),
-                Mode.WaitForAll,
-                cancellationToken
-            )
-        );
-        publishResult.LogIfFailed();
+        if (HasUnauthorizedTransfer(result))
+        {
+            var publishResult = await Result.Try(() =>
+                _eventPublisher.PublishAsync(
+                    new PlexAccountInvalidatedNotification(account.PlexAccountId, account.PlexAccountDisplayName),
+                    Mode.WaitForAll,
+                    cancellationToken
+                )
+            );
+            publishResult.LogIfFailed();
+        }
+        return result;
     }
 
     private Result<long> GetRequiredDownloadBytes(DownloadTaskFileBase downloadTask)
@@ -535,6 +579,11 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
         && chunk.Position >= 0
         && chunk.Position <= chunk.End - chunk.Start + 1;
 
+    private static ExceptionalError TransferError(Exception exception) =>
+        exception is TaskCanceledException cancellation
+            ? new TransportCancellationError(cancellation)
+            : new ExceptionalError(exception);
+
     private async Task<Result> DownloadAttemptAsync(
         string downloadFilePath,
         DirectDownloadSnapshot? snapshot,
@@ -551,8 +600,10 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
             );
             var progress = snapshot.ToDownloadPackage();
             progress.Urls = [downloadUrl]; // Ensure we use the latest connection string
-            await _downloader.DownloadFileTaskAsync(progress, cancellationToken);
-            return Result.Ok();
+            return await Result.Try(
+                Task () => _downloader.DownloadFileTaskAsync(progress, cancellationToken),
+                TransferError
+            );
         }
 
         if (snapshot is not null)
@@ -563,8 +614,10 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                 );
 
         var downloaderTargetPath = downloadFilePath.RemoveReapTempSuffix();
-        await _downloader.DownloadFileTaskAsync(downloadUrl, downloaderTargetPath, cancellationToken);
-        return Result.Ok();
+        return await Result.Try(
+            () => _downloader.DownloadFileTaskAsync(downloadUrl, downloaderTargetPath, cancellationToken),
+            TransferError
+        );
     }
 
     // A negative length means that saved offsets are unusable. Other I/O failures must preserve the snapshot.
@@ -604,7 +657,10 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
             if (lengthResult.IsFailed)
                 return lengthResult;
 
-            return Result.Ok(lengthResult.Value < requiredLength ? -1L : lengthResult.Value);
+            // Downloader discards every range in a truncated file, even if the saved prefix still fits.
+            return Result.Ok(
+                lengthResult.Value < Math.Max(requiredLength, snapshot.TotalFileSize) ? -1L : lengthResult.Value
+            );
         });
 
     /// <inheritdoc/>
@@ -669,11 +725,8 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                     _filename
                 );
 
-            await SetDownloadStatusAsync(Domain.DownloadStatus.Error, failure);
-            return failure;
+            return await EndDownloadAsync(Domain.DownloadStatus.Error, failure);
         }
-
-        var verifiedFileSize = completionResult.Value;
 
         _log.Here()
             .Warning(
@@ -681,19 +734,7 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                 _filename
             );
 
-        var progress = new DownloadTaskProgress
-        {
-            DataTotal = verifiedFileSize,
-            Percentage = 100,
-            DataReceived = verifiedFileSize,
-            DownloadSpeed = 0,
-            TimeRemaining = 0,
-        };
-
-        _downloadTaskUpdateDispatcher.OnProgressUpdated(key, progress, package?.ToSnapshot());
-
-        await SetDownloadStatusAsync(Domain.DownloadStatus.DownloadFinished);
-        return Result.Ok().WithSuccess(new VerifiedDownload(_filename, verifiedFileSize));
+        return RecordVerifiedOutput(key, package!, completionResult.Value);
     }
 
     private async Task<Result> ProcessDownloadCompletedAsync(
@@ -705,7 +746,9 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
     )
     {
         var package = args.UserState as DownloadPackage;
-        if (args is { Cancelled: false, Error: not null })
+        // Downloader reports a timed-out header probe as Stopped even when its cancellation source is live.
+        var interrupted = args.Cancelled && (args.Error is not TaskCanceledException || _downloader.IsCancelled);
+        if (!interrupted && args.Error is not null)
         {
             _log.Here()
                 .Warning(
@@ -724,49 +767,47 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                 .Here()
                 .Debug("The UserState at time of completion: {@Package}", package);
         }
-        if (args.Cancelled)
+        if (interrupted)
         {
-            await SetDownloadStatusAsync(
-                await DownloadJob.GetInterruptionStatusAsync(_dbContext, _appLifetime, key.PlexServerId)
-            );
-            return Result.Ok();
+            var status = await DownloadJob.GetInterruptionStatusAsync(_dbContext, _appLifetime, key.PlexServerId);
+            return await EndDownloadAsync(status, Result.Ok());
         }
 
         if (args.Error is not null)
         {
-            var errorResult = Result.Fail(new ExceptionalError(args.Error));
+            var errorResult = Result.Fail(TransferError(args.Error));
             if (args.Error is TaskCanceledException or HttpRequestException { StatusCode: HttpStatusCode.NotFound })
                 return errorResult;
 
-            // Downloader closes storage before this callback and can hide a flush failure behind
-            // the original transfer error. Never advance persisted offsets from the failed package.
             errorResult.LogError();
-            await SetDownloadStatusAsync(GetFailureStatus(errorResult), errorResult);
-            return errorResult;
+            return await EndDownloadAsync(GetFailureStatus(errorResult), errorResult);
         }
 
         var completionResult = VerifyCompletedDownload(package, downloadFilePath, expectedFileSize, legacyPath);
         if (completionResult.IsFailed)
         {
             var failure = completionResult.ToResult();
-            await SetDownloadStatusAsync(Domain.DownloadStatus.Error, failure);
-            return failure;
+            return await EndDownloadAsync(Domain.DownloadStatus.Error, failure);
         }
 
-        var verifiedFileSize = completionResult.Value;
+        return RecordVerifiedOutput(key, package!, completionResult.Value);
+    }
+
+    private Result RecordVerifiedOutput(DownloadTaskKey key, DownloadPackage package, long verifiedFileSize)
+    {
         _downloadTaskUpdateDispatcher.OnProgressUpdated(
             key,
             new DownloadTaskProgress
             {
+                LifecycleRevision = _revision,
                 DataTotal = verifiedFileSize,
                 Percentage = 100,
                 DataReceived = verifiedFileSize,
                 DownloadSpeed = 0,
                 TimeRemaining = 0,
             },
-            package!.ToSnapshot()
+            package.ToSnapshot()
         );
-        await SetDownloadStatusAsync(Domain.DownloadStatus.DownloadFinished);
         return Result.Ok().WithSuccess(new VerifiedDownload(_filename, verifiedFileSize));
     }
 
@@ -860,28 +901,16 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
         return Result.Ok(actualFileSize);
     }
 
-    private async Task SetDownloadStatusAsync(Domain.DownloadStatus status, Result? errorResult = null)
-    {
-        if (_downloadTaskKey is null)
-        {
-            _log.Here()
-                .Error(
-                    "Attempted to set download status to {Status} for a null DownloadTaskKey. This is likely a programming error",
-                    status
-                );
-            return;
-        }
-
-        if (errorResult is null)
-            await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(_downloadTaskKey, status, CancellationToken.None);
-        else
-            await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
-                _downloadTaskKey,
-                status,
-                errorResult,
-                CancellationToken.None
-            );
-    }
+    private Task<Result> EndDownloadAsync(Domain.DownloadStatus status, Result result) =>
+        DownloadJob.EndDownloadAsync(
+            _dbContext,
+            _downloadTaskUpdateDispatcher,
+            _downloadTaskKey!,
+            _expectedStatus,
+            _revision,
+            status,
+            result
+        );
 
     private async Task SendDownloadClientLog(NotificationLevel logLevel, Domain.DownloadStatus status, string message)
     {

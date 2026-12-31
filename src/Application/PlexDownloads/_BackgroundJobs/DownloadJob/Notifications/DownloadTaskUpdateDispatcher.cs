@@ -35,12 +35,6 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
     private void AdvanceLifecycleRevision(Guid nodeId) =>
         _lifecycleRevisionByNodeId.AddOrUpdate(nodeId, 1, (_, revision) => revision + 1);
 
-    private readonly record struct PersistedProgressLog(
-        DownloadTaskKey Key,
-        DownloadTaskProgress Progress,
-        long LifecycleRevision
-    );
-
     /// <summary>
     /// Creates a new dispatcher instance.
     /// </summary>
@@ -135,17 +129,9 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
         DownloadTaskKey key,
         DownloadStatus newStatus,
         CancellationToken cancellationToken = default
-    ) => await OnStatusChangedAsync(key, newStatus, null, cancellationToken);
-
-    /// <inheritdoc />
-    public async Task OnStatusChangedAsync(
-        DownloadTaskKey key,
-        DownloadStatus newStatus,
-        Result? errorResult,
-        CancellationToken cancellationToken = default
     )
     {
-        var (_, outcome) = await ApplyStatusAsync(key, newStatus, errorResult, cancellationToken);
+        var (_, outcome) = await ApplyStatusAsync(key, newStatus, null, cancellationToken);
         outcome.LogIfFailed();
     }
 
@@ -175,32 +161,28 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
 
     public long GetLifecycleRevision(Guid nodeId) => _lifecycleRevisionByNodeId.GetValueOrDefault(nodeId);
 
-    public Task<(bool Committed, Result Outcome)> QueuePausedPartAsync(DownloadTaskKey key, long revision) =>
+    public Task<(bool Committed, Result Outcome)> TryChangeStatusAsync(
+        DownloadTaskKey key,
+        DownloadStatus newStatus,
+        CancellationToken cancellationToken
+    ) => ApplyStatusAsync(key, newStatus, null, cancellationToken);
+
+    public Task<(bool Committed, Result Outcome)> TryChangeStatusAsync(
+        DownloadTaskKey key,
+        DownloadStatus expectedStatus,
+        long expectedRevision,
+        DownloadStatus newStatus,
+        CancellationToken cancellationToken,
+        Result? errorResult = null
+    ) =>
         ApplyStatusAsync(
             key,
-            DownloadStatus.Queued,
-            null,
-            CancellationToken.None,
-            expectedRevision: revision,
-            expectedStatus: DownloadStatus.Paused
+            newStatus,
+            errorResult,
+            cancellationToken,
+            expectedRevision: expectedRevision,
+            expectedStatus: expectedStatus
         );
-
-    public async Task<Result> RestoreQueuedTaskAsync(
-        DownloadTaskKey key,
-        DownloadStatus previousStatus,
-        long? queuedRevision
-    )
-    {
-        var (_, outcome) = await ApplyStatusAsync(
-            key,
-            previousStatus,
-            null,
-            CancellationToken.None,
-            expectedRevision: queuedRevision,
-            expectedStatus: DownloadStatus.Queued
-        );
-        return outcome;
-    }
 
     public Task<(bool Committed, Result Outcome)> OnFileMovedAsync(
         DownloadTaskKey key,
@@ -252,11 +234,17 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
                     return Result.Ok();
                 }
 
-                if (newStatus is DownloadStatus.MoveFinished or DownloadStatus.MoveError)
+                if (newStatus is DownloadStatus.MoveFinished or DownloadStatus.MoveError or DownloadStatus.Moving)
                 {
-                    if (currentStatus is DownloadStatus.Stopped or DownloadStatus.Deleted or DownloadStatus.Completed)
+                    if (
+                        currentStatus.Value.ToDownloadTaskPhase() != DownloadTaskPhase.FileTransfer
+                        || (
+                            currentStatus == DownloadStatus.MoveFinished
+                            && newStatus is DownloadStatus.MoveError or DownloadStatus.Moving
+                        )
+                    )
                         return Result.Ok();
-                    expectedStatus = currentStatus;
+                    expectedStatus ??= currentStatus;
                 }
 
                 var pausing =
@@ -267,10 +255,18 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
                         or DownloadStatus.AutoMovePaused;
                 if (pausing && currentStatus is DownloadStatus.MoveFinished or DownloadStatus.Completed)
                     return Result.Ok();
-                // An automatic interruption may have selected this file before a user pause or stop committed.
+                // A stale Quartz key must not turn a manual hold, unfinished refresh or failure into automatic work.
                 if (
                     newStatus is DownloadStatus.AutoPaused or DownloadStatus.AutoMovePaused
-                    && currentStatus is DownloadStatus.Paused or DownloadStatus.MovePaused or DownloadStatus.Stopped
+                    && currentStatus
+                        is not (
+                            DownloadStatus.Queued
+                            or DownloadStatus.Downloading
+                            or DownloadStatus.AutoPaused
+                            or DownloadStatus.DownloadFinished
+                            or DownloadStatus.Moving
+                            or DownloadStatus.AutoMovePaused
+                        )
                 )
                     return Result.Ok();
                 if (pausing)
@@ -290,6 +286,9 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
                     return Result.Ok();
 
                 var hasStatusChanged = currentStatus != newStatus;
+                // A failed attempt or queue rollback can leave a partial for the next writer.
+                var interruptedDownload =
+                    currentStatus == DownloadStatus.Downloading && DownloadJob.CanStartDownload(newStatus);
                 _statusByNodeId[key.Id] = newStatus;
 
                 if (hasStatusChanged)
@@ -297,10 +296,11 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
                     try
                     {
                         if (
-                            newStatus
-                            is DownloadStatus.Paused
-                                or DownloadStatus.AutoPaused
-                                or DownloadStatus.DownloadFinished
+                            interruptedDownload
+                            || newStatus
+                                is DownloadStatus.Paused
+                                    or DownloadStatus.AutoPaused
+                                    or DownloadStatus.DownloadFinished
                         )
                             await PersistBufferedProgressAsync(dbContext, key, cancellationToken);
 
@@ -321,6 +321,23 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
                         _statusByNodeId[key.Id] = currentStatus.Value;
                         throw;
                     }
+                    // Another request can observe the persisted status while notification delivery is pending.
+                    AdvanceLifecycleRevision(key.Id);
+                }
+
+                if (
+                    newStatus == DownloadStatus.MoveError
+                    || hasStatusChanged
+                        && (
+                            pausing
+                            || interruptedDownload
+                            || currentStatus is DownloadStatus.Downloading or DownloadStatus.Moving
+                        )
+                )
+                    await dbContext.ClearDownloadSpeed(key, CancellationToken.None);
+
+                if (hasStatusChanged)
+                {
                     if (key.Type.IsDownloadable())
                     {
                         try
@@ -339,23 +356,16 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
                                 );
                         }
                     }
-                    AdvanceLifecycleRevision(key.Id);
                     // A committed status must reach its ancestors even if the caller goes away.
                     await LogStatusChangeAsync(dbContext, key, newStatus, CancellationToken.None);
                     ResetProgressJourneyTrackingIfNeeded(key.Id, newStatus);
-
-                    if (pausing)
-                        await dbContext.ClearDownloadSpeed(key, CancellationToken.None);
                 }
                 else
                 {
-                    // A second manual pause supersedes a pending resume even when the file is still paused.
+                    // A repeated pause or a stop that already reset progress supersedes an in-flight start.
                     if (
-                        (newStatus == DownloadStatus.MovePaused && key.Type.IsDownloadable())
-                        || (
-                            newStatus == DownloadStatus.Paused
-                            && key.Type is DownloadTaskType.MovieData or DownloadTaskType.EpisodeData
-                        )
+                        key.Type.IsDownloadable()
+                        && newStatus is DownloadStatus.Paused or DownloadStatus.MovePaused or DownloadStatus.Stopped
                     )
                         AdvanceLifecycleRevision(key.Id);
 
@@ -420,6 +430,7 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
                     _ => BufferedProgressUpdate.FromStatus(key),
                     (_, current) =>
                         newStatus is DownloadStatus.Downloading or DownloadStatus.Queued
+                        && current.Progress?.LifecycleRevision == GetLifecycleRevision(key.Id)
                             ? current with
                             {
                                 NodeId = key.Id,
@@ -449,7 +460,7 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
     }
 
     /// <inheritdoc />
-    public async Task<Result> PersistProgressAsync(
+    public async Task<(bool Committed, Result Outcome)> PersistProgressAsync(
         DownloadTaskKey key,
         DownloadTaskProgress progress,
         DirectDownloadSnapshot? snapshot = null,
@@ -460,28 +471,31 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
         await progressGate.WaitAsync(cancellationToken);
         try
         {
-            // A cancelled waiter must not suppress callbacks for a transfer that is still active.
-            _finalizedProgressNodes[key.Id] = 0;
-            _progressByNodeId.TryRemove(key.Id, out _);
+            if (GetLifecycleRevision(key.Id) != progress.LifecycleRevision)
+                return (false, Result.Ok());
 
-            return await Result.Try(async Task<Result> () =>
+            var committed = false;
+            var outcome = await Result.Try(async Task<Result> () =>
             {
                 using var dbContext = await _dbContextFactory.CreateAsync();
                 if (await dbContext.UpdateDownloadProgress(key, progress, snapshot, cancellationToken) == 0)
                 {
                     if (await dbContext.GetDownloadStatusAsync(key) is null)
                         RetireNode(key.Id);
-                    else
-                        _finalizedProgressNodes.TryRemove(key.Id, out _);
                     return Result.Ok();
                 }
 
+                // A failed write must leave the estimate available to pause or failure settlement.
+                committed = true;
+                _finalizedProgressNodes[key.Id] = 0;
+                _progressByNodeId.TryRemove(key.Id, out _);
                 var scope = await ResolveScopeAsync(dbContext, key, cancellationToken);
                 if (scope is null)
                     return Result.Ok();
 
                 return await SendPatchAsync(scope, [key.Id], cancellationToken, dbContext);
             });
+            return (committed, outcome);
         }
         finally
         {
@@ -492,6 +506,7 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
     /// <inheritdoc />
     public async Task<Result> ResetProgressAsync(
         DownloadTaskKey key,
+        long expectedRevision,
         long dataTotal,
         CancellationToken cancellationToken = default
     )
@@ -500,23 +515,30 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
         await progressGate.WaitAsync(cancellationToken);
         try
         {
-            // A flush that captured the old entry must claim it again under this same gate.
-            _progressByNodeId.TryRemove(key.Id, out _);
+            // A pause followed by a requeue makes the row writable again, but not by the old worker.
+            if (GetLifecycleRevision(key.Id) != expectedRevision)
+                return Result.Fail(new DownloadSupersededError()).LogIfFailed();
+
             return await Result.Try(async Task<Result> () =>
             {
                 using var dbContext = await _dbContextFactory.CreateAsync();
-                if (await dbContext.GetDownloadStatusAsync(key) is null)
-                {
-                    RetireNode(key.Id);
-                    return ResultExtensions.EntityNotFound(nameof(DownloadTaskFileBase), key.Id);
-                }
-
-                await dbContext.UpdateDownloadProgress(
+                var updated = await dbContext.UpdateDownloadProgress(
                     key,
                     new DownloadTaskProgress { DataTotal = dataTotal },
                     snapshot: null,
                     cancellationToken
                 );
+                if (updated == 0)
+                {
+                    if (await dbContext.GetDownloadStatusAsync(key) is not null)
+                        return Result.Fail(new DownloadSupersededError()).LogIfFailed();
+
+                    RetireNode(key.Id);
+                    return ResultExtensions.EntityNotFound(nameof(DownloadTaskFileBase), key.Id).LogIfFailed();
+                }
+
+                // A flush that captured the old entry must claim it again under this same gate.
+                _progressByNodeId.TryRemove(key.Id, out _);
                 AdvanceLifecycleRevision(key.Id);
                 _finalizedProgressNodes.TryRemove(key.Id, out _);
                 _lastProgressLogByNodeId.TryRemove(key.Id, out _);
@@ -538,7 +560,7 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
     )
     {
         if (
-            _finalizedProgressNodes.ContainsKey(key.Id)
+            !IsCurrentProgress(key.Id, progress)
             || _statusByNodeId.TryGetValue(key.Id, out var status)
                 && status is not (DownloadStatus.Queued or DownloadStatus.Downloading)
         )
@@ -552,10 +574,14 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
             Snapshot = snapshot,
         };
 
-        _progressByNodeId.AddOrUpdate(key.Id, _ => update, (_, _) => update);
-        if (_finalizedProgressNodes.ContainsKey(key.Id))
-            _progressByNodeId.TryRemove(key.Id, out _);
+        // The attempt can change between admission and replacing an existing tick.
+        _progressByNodeId.AddOrUpdate(key.Id, update, (id, current) =>
+            IsCurrentProgress(id, progress) ? update : current
+        );
     }
+
+    private bool IsCurrentProgress(Guid id, DownloadTaskProgress progress) =>
+        GetLifecycleRevision(id) == progress.LifecycleRevision && !_finalizedProgressNodes.ContainsKey(id);
 
     /// <inheritdoc />
     public void NotifyFileTransferProgress(DownloadTaskKey key)
@@ -656,7 +682,6 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
 
         var changedNodeIdsByScope = new Dictionary<ProgressScopeKey, HashSet<Guid>>();
         var persistedUpdates = new List<BufferedProgressUpdate>(nodeSnapshot.Count);
-        var persistedLogs = new List<PersistedProgressLog>(nodeSnapshot.Count);
         using var dbContext = await _dbContextFactory.CreateAsync();
         foreach (var bufferedProgress in nodeSnapshot)
         {
@@ -665,7 +690,6 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
                 bufferedProgress,
                 changedNodeIdsByScope,
                 persistedUpdates,
-                persistedLogs,
                 cancellationToken
             );
 
@@ -692,13 +716,15 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
         }
 
         // Journey logging must not delay the patches for this batch.
-        foreach (var update in persistedLogs)
+        foreach (var update in persistedUpdates)
         {
+            if (update.Progress is not { } progress)
+                continue;
             var gate = GetProgressGate(update.Key.Id);
             await gate.WaitAsync(cancellationToken);
             try
             {
-                if (_lifecycleRevisionByNodeId.GetValueOrDefault(update.Key.Id) != update.LifecycleRevision)
+                if (!IsCurrentProgress(update.Key.Id, progress))
                     continue;
                 var result = await Result.Try(async Task () =>
                 {
@@ -706,9 +732,9 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
                     using var logContext = await _dbContextFactory.CreateAsync();
                     if (
                         await logContext.GetDownloadStatusAsync(update.Key) == DownloadStatus.Downloading
-                        && ShouldPersistProgressDebug(update.Key.Id, update.Progress)
+                        && ShouldPersistProgressDebug(update.Key.Id, progress)
                     )
-                        await WriteProgressJourneyLogAsync(logContext, update.Key, update.Progress, cancellationToken);
+                        await WriteProgressJourneyLogAsync(logContext, update.Key, progress, cancellationToken);
                 });
                 result.LogIfFailed();
             }
@@ -724,7 +750,6 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
         BufferedProgressUpdate bufferedProgress,
         Dictionary<ProgressScopeKey, HashSet<Guid>> changedNodeIdsByScope,
         List<BufferedProgressUpdate> persistedUpdates,
-        List<PersistedProgressLog> persistedLogs,
         CancellationToken cancellationToken
     )
     {
@@ -739,13 +764,10 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
                     return;
                 claimedProgress = latestBufferedProgress;
                 bufferedProgress = latestBufferedProgress;
-                if (
-                    _finalizedProgressNodes.ContainsKey(bufferedProgress.NodeId)
-                    && bufferedProgress.Progress is not null
-                )
-                    return;
                 if (bufferedProgress.Progress is { } progress)
                 {
+                    if (!IsCurrentProgress(bufferedProgress.NodeId, progress))
+                        return;
                     if (
                         await dbContext.UpdateDownloadProgress(
                             bufferedProgress.Key,
@@ -779,14 +801,6 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
                 changedNodeIds.Add(bufferedProgress.NodeId);
 
                 persistedUpdates.Add(bufferedProgress);
-                if (bufferedProgress.Progress is { } persistedProgress)
-                    persistedLogs.Add(
-                        new PersistedProgressLog(
-                            bufferedProgress.Key,
-                            persistedProgress,
-                            _lifecycleRevisionByNodeId.GetValueOrDefault(bufferedProgress.NodeId)
-                        )
-                    );
             });
             if (result.IsFailed && claimedProgress is not null)
             {
@@ -1162,10 +1176,12 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
         CancellationToken cancellationToken
     )
     {
-        if (!_progressByNodeId.TryGetValue(key.Id, out var bufferedProgress) || bufferedProgress.Progress is null)
+        if (
+            !_progressByNodeId.TryGetValue(key.Id, out var bufferedProgress)
+            || bufferedProgress.Progress is not { } progress
+            || !IsCurrentProgress(key.Id, progress)
+        )
             return;
-
-        var progress = bufferedProgress.Progress!;
 
         var updated = await dbContext.UpdateDownloadProgress(
             bufferedProgress.Key,

@@ -26,6 +26,7 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
     private readonly IDownloadTaskUpdateDispatcher _downloadTaskUpdateDispatcher;
     private readonly IEventPublisher _eventPublisher;
     private readonly IDownloadTaskScheduler _downloadTaskScheduler;
+    private readonly DownloadAdmission _admission;
     private readonly IMoveDownloadFileScheduler _moveDownloadFileScheduler;
 
     public StartDownloadTaskCommandHandler(
@@ -35,6 +36,7 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
         IDownloadTaskUpdateDispatcher downloadTaskUpdateDispatcher,
         IEventPublisher eventPublisher,
         IDownloadTaskScheduler downloadTaskScheduler,
+        DownloadAdmission admission,
         IMoveDownloadFileScheduler moveDownloadFileScheduler
     )
     {
@@ -44,6 +46,7 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
         _downloadTaskUpdateDispatcher = downloadTaskUpdateDispatcher;
         _eventPublisher = eventPublisher;
         _downloadTaskScheduler = downloadTaskScheduler;
+        _admission = admission;
         _moveDownloadFileScheduler = moveDownloadFileScheduler;
     }
 
@@ -53,6 +56,21 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
         if (key is null)
             return ResultExtensions.EntityNotFound(nameof(DownloadTaskGeneric), command.DownloadTaskGuid).LogError();
 
+        var admission = await Result.Try(() => _admission.EnterStartAsync(key.PlexServerId, cancellationToken));
+        if (admission.IsCancelledOrFailed)
+            return admission.ToResult().LogIfFailed();
+
+        Result result;
+        using (admission.Value)
+            result = await StartAsync(key, cancellationToken);
+
+        if (result.IsSuccess)
+            await _eventPublisher.PublishAsync(new CheckDownloadQueueEvent(key.PlexServerId), cancellationToken);
+        return result;
+    }
+
+    private async Task<Result> StartAsync(DownloadTaskKey key, CancellationToken cancellationToken)
+    {
         var downloadableChildTasks = await _dbContext.GetDownloadableChildTasks(key, cancellationToken);
         if (!downloadableChildTasks.Any())
             return ResultExtensions.IsEmpty(nameof(downloadableChildTasks)).LogWarning();
@@ -65,30 +83,53 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
         );
         nextDownloadTask ??= downloadableChildTasks.First();
         var nextDownloadTaskKey = nextDownloadTask.ToKey();
-        long? resumeRevision =
-            nextDownloadTask.DownloadStatus == DownloadStatus.MovePaused
+        var previousStatus = nextDownloadTask.DownloadStatus;
+        if (previousStatus == DownloadStatus.Restarting)
+            return Result.Fail("Cannot start a download while its source is being refreshed").LogWarning();
+
+        var download = nextDownloadTask.DownloadTaskPhase is DownloadTaskPhase.None or DownloadTaskPhase.Downloading;
+        var revision =
+            download || previousStatus == DownloadStatus.MovePaused
                 ? _downloadTaskUpdateDispatcher.GetLifecycleRevision(nextDownloadTaskKey.Id)
-                : null;
-        List<(DownloadTaskKey Key, long Revision)>? pausedParts = null;
+                : 0L;
+        var resume = previousStatus is DownloadStatus.Paused or DownloadStatus.AutoPaused or DownloadStatus.Stopped;
+        var multipart = key.Type is DownloadTaskType.Movie or DownloadTaskType.Episode;
+        List<(DownloadTaskKey Key, DownloadStatus Status, long Revision)>? waiting = null;
         if (
-            key.Type is DownloadTaskType.Movie or DownloadTaskType.Episode
-            && nextDownloadTask.DownloadStatus is DownloadStatus.Paused or DownloadStatus.AutoPaused
+            resume
+            && (
+                multipart
+                || key.Type
+                    is DownloadTaskType.TvShow
+                        or DownloadTaskType.Season
+                        or DownloadTaskType.MusicArtist
+                        or DownloadTaskType.MusicAlbum
+                        or DownloadTaskType.PhotoFolder
+            )
         )
         {
-            foreach (var part in downloadableChildTasks)
+            foreach (var child in downloadableChildTasks)
             {
-                if (part.Id == nextDownloadTask.Id || part.DownloadStatus != DownloadStatus.Paused)
+                if (child.Id == nextDownloadTask.Id)
                     continue;
 
-                pausedParts ??= [];
-                pausedParts.Add((part.ToKey(), _downloadTaskUpdateDispatcher.GetLifecycleRevision(part.Id)));
+                var eligible =
+                    previousStatus == DownloadStatus.Stopped
+                        ? !multipart && child.DownloadStatus == DownloadStatus.Stopped
+                        : child.DownloadStatus == DownloadStatus.Paused
+                            || !multipart && child.DownloadStatus == DownloadStatus.AutoPaused;
+                if (eligible)
+                    (waiting ??= []).Add(
+                        (
+                            child.ToKey(),
+                            child.DownloadStatus,
+                            _downloadTaskUpdateDispatcher.GetLifecycleRevision(child.Id)
+                        )
+                    );
             }
         }
 
-        if (
-            nextDownloadTask.DownloadTaskPhase is DownloadTaskPhase.None or DownloadTaskPhase.Downloading
-            && await _calendar.IsHeldAsync(nextDownloadTaskKey.PlexServerId)
-        )
+        if (download && await _calendar.IsHeldAsync(nextDownloadTaskKey.PlexServerId))
         {
             return Result.Fail("Downloads are paused manually or by schedule for this server").LogWarning();
         }
@@ -100,41 +141,27 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
             $"Start requested for download task {nextDownloadTaskKey.Id} ({nextDownloadTask.FileName})"
         );
 
-        var queuedWaitingTasks = new List<(DownloadTaskKey Key, DownloadStatus Status, long? QueuedRevision)>();
-
-        if (
-            key.Type
-            is DownloadTaskType.TvShow
-                or DownloadTaskType.Season
-                or DownloadTaskType.MusicArtist
-                or DownloadTaskType.MusicAlbum
-                or DownloadTaskType.PhotoFolder
+        List<(DownloadTaskKey Key, DownloadStatus Status, long QueuedRevision)>? queuedWaitingTasks = null;
+        async Task<Result> QueueWaitingTasksAsync(
+            List<(DownloadTaskKey Key, DownloadStatus Status, long Revision)> children,
+            CancellationToken token
         )
         {
-            DownloadStatus[] statusesToQueue = nextDownloadTask.DownloadStatus switch
+            foreach (var (child, status, captured) in children)
             {
-                DownloadStatus.Paused or DownloadStatus.AutoPaused =>
-                [
-                    DownloadStatus.Paused,
-                    DownloadStatus.AutoPaused,
-                ],
-                DownloadStatus.Stopped => [DownloadStatus.Stopped],
-                _ => [],
-            };
-
-            foreach (
-                var waitingTask in downloadableChildTasks.Where(x =>
-                    x.Id != nextDownloadTask.Id && statusesToQueue.Contains(x.DownloadStatus)
-                )
-            )
-            {
-                queuedWaitingTasks.Add((waitingTask.ToKey(), waitingTask.DownloadStatus, null));
-                await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
-                    waitingTask.ToKey(),
+                var (committed, outcome) = await _downloadTaskUpdateDispatcher.TryChangeStatusAsync(
+                    child,
+                    status,
+                    captured,
                     DownloadStatus.Queued,
-                    cancellationToken
+                    token
                 );
+                if (committed)
+                    (queuedWaitingTasks ??= []).Add((child, status, captured + 1));
+                if (outcome.IsCancelledOrFailed)
+                    return outcome;
             }
+            return Result.Ok();
         }
 
         // Start the download task depending on the phase.
@@ -142,42 +169,57 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
         {
             case DownloadTaskPhase.None:
             case DownloadTaskPhase.Downloading:
-                var downloadPreviousStatus = nextDownloadTask.DownloadStatus;
-                var wasPaused =
-                    downloadPreviousStatus
-                    is DownloadStatus.Paused
-                        or DownloadStatus.AutoPaused
-                        or DownloadStatus.Stopped;
-                if (wasPaused)
+                if (!multipart && waiting is not null)
                 {
-                    await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
+                    var queued = await QueueWaitingTasksAsync(waiting, cancellationToken);
+                    if (queued.IsCancelledOrFailed)
+                        return (await RestoreQueuedTasks(queuedWaitingTasks, queued)).LogIfFailed();
+                }
+
+                if (resume)
+                {
+                    var (committed, outcome) = await _downloadTaskUpdateDispatcher.TryChangeStatusAsync(
                         nextDownloadTaskKey,
+                        previousStatus,
+                        revision,
                         DownloadStatus.Queued,
                         cancellationToken
                     );
-                }
-
-                var activeResult = await Result.Try(() =>
-                    _downloadTaskScheduler.IsDownloading(nextDownloadTaskKey, cancellationToken)
-                );
-                var alreadyDownloading = activeResult.IsSuccess && activeResult.Value;
-                if (!alreadyDownloading)
-                {
-                    var startResult = activeResult.IsCancelledOrFailed
-                        ? activeResult.ToResult()
-                        : await _downloadTaskScheduler.StartDownloadTaskJob(nextDownloadTaskKey, cancellationToken);
-                    if (startResult.IsCancelledOrFailed)
+                    if (!committed || outcome.IsCancelledOrFailed)
                     {
-                        if (wasPaused)
-                            queuedWaitingTasks.Add((nextDownloadTaskKey, downloadPreviousStatus, null));
-
-                        return (await RestoreQueuedTasks(queuedWaitingTasks, startResult)).LogIfFailed();
+                        if (committed)
+                            (queuedWaitingTasks ??= []).Add((nextDownloadTaskKey, previousStatus, revision + 1));
+                        var failure = outcome.IsCancelledOrFailed
+                            ? outcome
+                            : ResultExtensions.TaskIsCancelled(nameof(StartDownloadTaskCommand));
+                        return (await RestoreQueuedTasks(queuedWaitingTasks, failure)).LogIfFailed();
                     }
-
-                    // Another request may have admitted this key since the initial probe.
-                    alreadyDownloading = startResult.Successes.Any(x => x is DownloadJobAlreadyActive);
+                    revision++;
                 }
 
+                var expectedStatus = resume ? DownloadStatus.Queued : previousStatus;
+                var startResult = await Result.Try(async Task<Result> () =>
+                {
+                    if (await _downloadTaskScheduler.IsDownloading(nextDownloadTaskKey, cancellationToken))
+                        return Result.Ok().WithSuccess(new DownloadJobAlreadyActive());
+
+                    if (
+                        await _dbContext.GetDownloadStatusAsync(nextDownloadTaskKey) != expectedStatus
+                        || _downloadTaskUpdateDispatcher.GetLifecycleRevision(nextDownloadTaskKey.Id) != revision
+                    )
+                        return ResultExtensions.TaskIsCancelled(nameof(StartDownloadTaskCommand));
+
+                    return await _downloadTaskScheduler.StartDownloadTaskJob(nextDownloadTaskKey, cancellationToken);
+                });
+                if (startResult.IsCancelledOrFailed)
+                {
+                    if (resume)
+                        (queuedWaitingTasks ??= []).Add((nextDownloadTaskKey, previousStatus, revision));
+                    return (await RestoreQueuedTasks(queuedWaitingTasks, startResult)).LogIfFailed();
+                }
+
+                // A job already owned by Quartz must not be rolled back by this request.
+                var alreadyDownloading = startResult.Successes.Any(x => x is DownloadJobAlreadyActive);
                 if (!alreadyDownloading)
                 {
                     var handoffResult = await Result.Try(async Task<Result> () =>
@@ -189,8 +231,19 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
                         // Avoid pausing the download task that just started.
                         foreach (var downloadKey in activeDownloadKeys.Where(x => x != nextDownloadTaskKey))
                         {
+                            var current = await _dbContext.GetDownloadStatusAsync(nextDownloadTaskKey);
+                            if (
+                                current != DownloadStatus.Downloading
+                                && (
+                                    current != expectedStatus
+                                    || _downloadTaskUpdateDispatcher.GetLifecycleRevision(nextDownloadTaskKey.Id)
+                                        != revision
+                                )
+                            )
+                                return ResultExtensions.TaskIsCancelled(nameof(StartDownloadTaskCommand));
+
                             var pauseResult = await _commandExecutor.Send(
-                                new PauseDownloadTaskCommand(downloadKey.Id),
+                                new PauseDownloadTaskCommand(downloadKey.Id) { DownloadOnly = true },
                                 cancellationToken
                             );
                             if (pauseResult.IsCancelledOrFailed)
@@ -203,7 +256,8 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
                     {
                         var cleanupResult = await UndoFailedHandoff(
                             nextDownloadTaskKey,
-                            downloadPreviousStatus,
+                            previousStatus,
+                            resume ? revision : null,
                             queuedWaitingTasks
                         );
                         return Result.Merge(handoffResult, cleanupResult).LogIfFailed();
@@ -211,25 +265,18 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
                 }
 
                 // A concurrent queue check must not start another part before the handoff succeeds.
-                if (pausedParts is not null)
+                if (multipart && waiting is not null)
                 {
-                    foreach (var (partKey, revision) in pausedParts)
+                    var queueResult = await QueueWaitingTasksAsync(waiting, CancellationToken.None);
+                    if (queueResult.IsCancelledOrFailed)
                     {
-                        var (committed, queueResult) = await _downloadTaskUpdateDispatcher.QueuePausedPartAsync(
-                            partKey,
-                            revision
-                        );
-                        // A stale resume is a successful no-op; a failed rollup can follow a committed write.
-                        if (committed && !alreadyDownloading)
-                            queuedWaitingTasks.Add((partKey, DownloadStatus.Paused, revision + 1));
-                        if (!queueResult.IsCancelledOrFailed)
-                            continue;
                         if (alreadyDownloading)
-                            return queueResult.LogIfFailed();
+                            return (await RestoreQueuedTasks(queuedWaitingTasks, queueResult)).LogIfFailed();
 
                         var cleanupResult = await UndoFailedHandoff(
                             nextDownloadTaskKey,
-                            downloadPreviousStatus,
+                            previousStatus,
+                            revision,
                             queuedWaitingTasks
                         );
                         return Result.Merge(queueResult, cleanupResult).LogIfFailed();
@@ -239,6 +286,7 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
                 break;
 
             case DownloadTaskPhase.FileTransfer:
+                long? resumeRevision = previousStatus == DownloadStatus.MovePaused ? revision : null;
                 // Multiple merging tasks can be processing at the same time.
                 if (
                     resumeRevision.HasValue
@@ -268,19 +316,26 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
                 );
         }
 
-        await _eventPublisher.PublishAsync(new CheckDownloadQueueEvent(key.PlexServerId), cancellationToken);
-
         return Result.Ok();
     }
 
     private async Task<Result> RestoreQueuedTasks(
-        List<(DownloadTaskKey Key, DownloadStatus Status, long? QueuedRevision)> tasks,
+        List<(DownloadTaskKey Key, DownloadStatus Status, long QueuedRevision)>? tasks,
         Result result
     )
     {
+        if (tasks is null)
+            return result;
+
         foreach (var (key, status, queuedRevision) in tasks)
         {
-            var restore = await _downloadTaskUpdateDispatcher.RestoreQueuedTaskAsync(key, status, queuedRevision);
+            var (_, restore) = await _downloadTaskUpdateDispatcher.TryChangeStatusAsync(
+                key,
+                DownloadStatus.Queued,
+                queuedRevision,
+                status,
+                CancellationToken.None
+            );
             if (restore.IsCancelledOrFailed)
                 result = Result.Merge(result, restore);
         }
@@ -291,7 +346,8 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
     private async Task<Result> UndoFailedHandoff(
         DownloadTaskKey startedKey,
         DownloadStatus previousStatus,
-        List<(DownloadTaskKey Key, DownloadStatus Status, long? QueuedRevision)> queuedWaitingTasks
+        long? queuedRevision,
+        List<(DownloadTaskKey Key, DownloadStatus Status, long QueuedRevision)>? queuedWaitingTasks
     )
     {
         // Request cancellation must not prevent stopping the job that this request just started.
@@ -301,32 +357,42 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
             if (!await _downloadTaskScheduler.IsDownloading(startedKey, cleanupTimeout.Token))
                 return Result.Ok();
 
-            return await _downloadTaskScheduler.StopDownloadTaskJob(startedKey, cleanupTimeout.Token);
+            var stop = await _downloadTaskScheduler.StopDownloadTaskJob(startedKey, cleanupTimeout.Token);
+            return stop.Reasons is [QuartzJobNotScheduledError] ? Result.Ok() : stop;
         });
+        if (stopResult.IsCancelledOrFailed)
+            return await RestoreQueuedTasks(queuedWaitingTasks, stopResult);
 
-        var restoreResult = await Result.Try(async Task () =>
+        var restoreResult = await Result.Try(async Task<Result> () =>
         {
-            if (stopResult.IsSuccess)
+            var current = await _dbContext.GetDownloadStatusAsync(startedKey);
+            // Admission is still held: only our stopped job could have advanced to Downloading, including progress resets.
+            var revision = current switch
             {
-                var currentStatus = await _dbContext.GetDownloadStatusAsync(startedKey);
-                if (
-                    currentStatus != previousStatus
-                    && currentStatus
-                        is DownloadStatus.Queued
-                            or DownloadStatus.Downloading
-                            or DownloadStatus.Paused
-                            or DownloadStatus.AutoPaused
-                )
-                {
-                    await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
-                        startedKey,
-                        previousStatus,
-                        CancellationToken.None
-                    );
-                }
-            }
+                DownloadStatus.Queued => queuedRevision,
+                DownloadStatus.Downloading when previousStatus != DownloadStatus.Downloading =>
+                    _downloadTaskUpdateDispatcher.GetLifecycleRevision(startedKey.Id),
+                _ => null,
+            };
+            if (current is null || revision is null)
+                return Result.Ok();
+
+            // A Downloading attempt may have written partial bytes; preserve them as Paused rather than raw Stopped.
+            var restoreStatus =
+                current == DownloadStatus.Downloading && previousStatus == DownloadStatus.Stopped
+                    ? DownloadStatus.Paused
+                    : previousStatus;
+
+            var (_, restore) = await _downloadTaskUpdateDispatcher.TryChangeStatusAsync(
+                startedKey,
+                current.Value,
+                revision.Value,
+                restoreStatus,
+                CancellationToken.None
+            );
+            return restore;
         });
 
-        return await RestoreQueuedTasks(queuedWaitingTasks, Result.Merge(stopResult, restoreResult));
+        return await RestoreQueuedTasks(queuedWaitingTasks, restoreResult);
     }
 }

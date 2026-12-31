@@ -82,6 +82,76 @@ public class MoveDownloadFileJobSchedulerUnitTests : BaseUnitTest<MoveDownloadFi
     }
 
     [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldFinishWaitingAfterDisconnect_OnlyWhenQuartzAcceptedMoveInterruption(bool interrupted)
+    {
+        // Arrange
+        using var request = new CancellationTokenSource();
+        var token = request.Token;
+        var key = new DownloadTaskKey
+        {
+            Type = DownloadTaskType.MovieData,
+            Id = Guid.Parse("c747b68a-83e1-4878-a6d2-70d908fc92fc"),
+            PlexLibraryId = 1,
+            PlexServerId = 1,
+        };
+        var jobKey = MoveDownloadFileJob.GetJobKey(key.Id);
+        var fire = new FireInstance(
+            "move-fire",
+            new TriggerKey(jobKey.Name, jobKey.Group),
+            jobKey,
+            "test-scheduler",
+            FireInstanceState.Executing,
+            DateTimeOffset.UnixEpoch,
+            null,
+            null
+        );
+        var scheduler = Mock.Mock<IScheduler>();
+        scheduler
+            .Setup(x => x.GetSchedulerInstanceId(It.IsAny<CancellationToken>()))
+            .ReturnsAsync("test-scheduler")
+            .Verifiable(Times.Exactly(2));
+        scheduler
+            .Setup(x =>
+                x.QueryFireInstances(It.Is<FireInstanceQuery>(q => q.State == FireInstanceState.Executing), token)
+            )
+            .ReturnsAsync(new PagedResult<FireInstance>([fire], false))
+            .Verifiable(Times.Once());
+        scheduler.Setup(x => x.Exists(jobKey, token)).ReturnsAsync(false).Verifiable(Times.Once());
+        scheduler.Setup(x => x.Interrupt(jobKey, token)).ReturnsAsync(interrupted).Verifiable(Times.Once());
+        bool? cancelledDuringWait = null;
+        scheduler
+            .Setup(x =>
+                x.QueryFireInstances(
+                    It.Is<FireInstanceQuery>(q => q.State == FireInstanceState.Executing),
+                    It.Is<CancellationToken>(ct => ct != token && ct.CanBeCanceled)
+                )
+            )
+            .Callback(
+                (FireInstanceQuery _, CancellationToken completion) =>
+                {
+                    request.Cancel();
+                    cancelledDuringWait = completion.IsCancellationRequested;
+                }
+            )
+            .ReturnsAsync(new PagedResult<FireInstance>([], false))
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await Sut.StopMoveDownloadFileJob(key, token);
+
+        // Assert
+        request.IsCancellationRequested.ShouldBeTrue();
+        cancelledDuringWait.ShouldBe(!interrupted);
+        result.IsSuccess.ShouldBe(interrupted);
+        result.IsCancelled.ShouldBe(!interrupted);
+        result.Errors.Count.ShouldBe(interrupted ? 0 : 1);
+        scheduler.Verify();
+        scheduler.VerifyNoOtherCalls();
+    }
+
+    [Test]
     public async Task ShouldFail_WhenJobRemainsRunningAfterInterruptFails()
     {
         // Arrange
@@ -162,8 +232,12 @@ public class MoveDownloadFileJobSchedulerUnitTests : BaseUnitTest<MoveDownloadFi
             .ReturnsAsync("test-scheduler");
         Mock.Mock<IScheduler>()
             .Setup(x => x.QueryFireInstances(It.IsAny<FireInstanceQuery>(), CancellationToken))
-            .Returns(new ValueTask<PagedResult<FireInstance>>(new PagedResult<FireInstance>([], false)))
-            .Verifiable(Times.Exactly(2));
+            .ReturnsAsync(new PagedResult<FireInstance>([], false))
+            .Verifiable(Times.Once());
+        Mock.Mock<IScheduler>()
+            .Setup(x => x.QueryFireInstances(It.IsAny<FireInstanceQuery>(), CancellationToken.None))
+            .ReturnsAsync(new PagedResult<FireInstance>([], false))
+            .Verifiable(Times.Once());
         Mock.Mock<IScheduler>()
             .Setup(x => x.Exists(jobKey, CancellationToken))
             .ReturnsAsync(true)
@@ -783,5 +857,163 @@ public class MoveDownloadFileJobSchedulerUnitTests : BaseUnitTest<MoveDownloadFi
             result.Errors.ShouldHaveSingleItem().ShouldBeOfType<ExceptionalError>().Exception.ShouldBeSameAs(failure);
         Mock.Mock<IScheduler>().Verify();
         Mock.Mock<IScheduler>().Verify(x => x.DeleteJob(jobKey, It.IsAny<CancellationToken>()), Times.Never());
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldScheduleFreshJob_WhenNonDurableJobVanishesDuringManualResume(bool detailMissing)
+    {
+        // Arrange
+        var key = new DownloadTaskKey
+        {
+            Type = DownloadTaskType.MovieData,
+            Id = Guid.NewGuid(),
+            PlexServerId = 1,
+            PlexLibraryId = 2,
+        };
+        var jobKey = MoveDownloadFileJob.GetJobKey(key.Id);
+        var automatic = JobBuilder
+            .Create<MoveDownloadFileJob>()
+            .WithIdentity(jobKey)
+            .UsingJobData(new MoveDownloadFileJobPayload(key).ToJobDataMap())
+            .Build();
+        var scheduler = Mock.Mock<IScheduler>();
+        if (detailMissing)
+        {
+            scheduler.SetupSequence(x => x.Exists(jobKey, CancellationToken)).ReturnsAsync(true).ReturnsAsync(false);
+        }
+        else
+        {
+            scheduler
+                .SetupSequence(x => x.Exists(jobKey, CancellationToken))
+                .ReturnsAsync(true)
+                .ReturnsAsync(false)
+                .ReturnsAsync(false);
+        }
+        var fire = new FireInstance(
+            "fire-1",
+            new TriggerKey(jobKey.Name, jobKey.Group),
+            jobKey,
+            "test-scheduler",
+            FireInstanceState.Executing,
+            DateTimeOffset.UtcNow,
+            null,
+            null
+        );
+        scheduler.Setup(x => x.GetSchedulerInstanceId(CancellationToken)).ReturnsAsync("test-scheduler");
+        scheduler
+            .Setup(x =>
+                x.QueryFireInstances(
+                    It.Is<FireInstanceQuery>(q => q.State == FireInstanceState.Executing),
+                    CancellationToken
+                )
+            )
+            .ReturnsAsync(new PagedResult<FireInstance>([fire], false));
+        scheduler
+            .Setup(x => x.GetJobDetail(jobKey, CancellationToken))
+            .ReturnsAsync(detailMissing ? null : automatic)
+            .Verifiable(Times.Once());
+        if (!detailMissing)
+        {
+            scheduler
+                .Setup(x => x.ScheduleJob(It.IsAny<ITrigger>(), It.IsAny<ScheduleJobOptions>(), CancellationToken))
+                .ThrowsAsync(new JobPersistenceException("Job no longer exists"))
+                .Verifiable(Times.Once());
+        }
+        IJobDetail? freshJob = null;
+        scheduler
+            .Setup(x =>
+                x.ScheduleJob(
+                    It.Is<IJobDetail>(j => j.Key == jobKey),
+                    It.IsAny<ITrigger>(),
+                    It.IsAny<ScheduleJobOptions>(),
+                    CancellationToken
+                )
+            )
+            .Callback<IJobDetail, ITrigger, ScheduleJobOptions, CancellationToken>((job, _, _, _) => freshJob = job)
+            .ReturnsAsync(DateTimeOffset.UtcNow)
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await Sut.StartMoveDownloadFileJob(key, CancellationToken, resumeRevision: 9L);
+
+        // Assert
+        (result.IsSuccess, result.Errors.Count).ShouldBe((true, 0));
+        freshJob.ShouldNotBeNull();
+        freshJob.JobDataMap.GetPayload<MoveDownloadFileJobPayload>().ShouldBe(new MoveDownloadFileJobPayload(key, 9L));
+        scheduler.Verify();
+    }
+
+    [Test]
+    public async Task ShouldAttachResumeTrigger_WhenFreshScheduleRacesAutomaticJobRecreation()
+    {
+        // Arrange
+        var key = new DownloadTaskKey
+        {
+            Type = DownloadTaskType.MovieData,
+            Id = Guid.NewGuid(),
+            PlexServerId = 1,
+            PlexLibraryId = 2,
+        };
+        var jobKey = MoveDownloadFileJob.GetJobKey(key.Id);
+        var automatic = JobBuilder
+            .Create<MoveDownloadFileJob>()
+            .WithIdentity(jobKey)
+            .UsingJobData(new MoveDownloadFileJobPayload(key).ToJobDataMap())
+            .Build();
+        var scheduler = Mock.Mock<IScheduler>();
+        scheduler.SetupSequence(x => x.Exists(jobKey, CancellationToken)).ReturnsAsync(true).ReturnsAsync(false);
+        var fire = new FireInstance(
+            "fire-1",
+            new TriggerKey(jobKey.Name, jobKey.Group),
+            jobKey,
+            "test-scheduler",
+            FireInstanceState.Executing,
+            DateTimeOffset.UtcNow,
+            null,
+            null
+        );
+        scheduler.Setup(x => x.GetSchedulerInstanceId(CancellationToken)).ReturnsAsync("test-scheduler");
+        scheduler
+            .Setup(x =>
+                x.QueryFireInstances(
+                    It.Is<FireInstanceQuery>(q => q.State == FireInstanceState.Executing),
+                    CancellationToken
+                )
+            )
+            .ReturnsAsync(new PagedResult<FireInstance>([fire], false));
+        scheduler
+            .SetupSequence(x => x.GetJobDetail(jobKey, CancellationToken))
+            .ReturnsAsync((IJobDetail?)null)
+            .ReturnsAsync(automatic);
+        scheduler
+            .Setup(x =>
+                x.ScheduleJob(
+                    It.Is<IJobDetail>(j => j.Key == jobKey),
+                    It.IsAny<ITrigger>(),
+                    It.IsAny<ScheduleJobOptions>(),
+                    CancellationToken
+                )
+            )
+            .ThrowsAsync(new ObjectAlreadyExistsException("Automatic job recreated"))
+            .Verifiable(Times.Once());
+        ITrigger? resumeTrigger = null;
+        scheduler
+            .Setup(x => x.ScheduleJob(It.IsAny<ITrigger>(), It.IsAny<ScheduleJobOptions>(), CancellationToken))
+            .Callback<ITrigger, ScheduleJobOptions, CancellationToken>((trigger, _, _) => resumeTrigger = trigger)
+            .ReturnsAsync(DateTimeOffset.UtcNow)
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await Sut.StartMoveDownloadFileJob(key, CancellationToken, resumeRevision: 12L);
+
+        // Assert
+        (result.IsSuccess, result.Errors.Count).ShouldBe((true, 0));
+        resumeTrigger.ShouldNotBeNull();
+        resumeTrigger
+            .JobDataMap.GetPayload<MoveDownloadFileJobPayload>()
+            .ShouldBe(new MoveDownloadFileJobPayload(key, 12L));
+        scheduler.Verify();
     }
 }

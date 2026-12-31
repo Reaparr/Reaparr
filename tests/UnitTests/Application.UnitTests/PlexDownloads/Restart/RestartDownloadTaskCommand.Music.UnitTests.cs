@@ -59,6 +59,7 @@ public class RestartDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<Rest
                     source.PlexApiPartId,
                     Title = "old.flac",
                     FileName = "old.flac",
+                    DownloadStatus = DownloadStatus.Stopped,
                     DataReceived = 128L,
                     FileDataTransferred = 64L,
                     CurrentFileTransferBytesOffset = 32L,
@@ -98,7 +99,7 @@ public class RestartDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<Rest
             .Setup(x =>
                 x.PublishAsync(
                     It.Is<CheckDownloadQueueEvent>(e => e.PlexServerIds.SequenceEqual(new[] { target.PlexServerId })),
-                    CancellationToken
+                    CancellationToken.None
                 )
             )
             .Returns(Task.CompletedTask)
@@ -253,7 +254,7 @@ public class RestartDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<Rest
             .Setup(x =>
                 x.PublishAsync(
                     It.Is<CheckDownloadQueueEvent>(e => e.PlexServerIds.SequenceEqual(new[] { target.PlexServerId })),
-                    CancellationToken
+                    CancellationToken.None
                 )
             )
             .Returns(Task.CompletedTask)
@@ -394,6 +395,7 @@ public class RestartDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<Rest
                     PlexApiRatingKey = oldKey,
                     PlexApiMediaId = -4L,
                     PlexApiPartId = -5L,
+                    DownloadStatus = DownloadStatus.Stopped,
                     FileName = "03 - Kids.flac",
                     FileLocationUrl = "/library/parts/old/file.flac",
                     DataTotal = 20001556L,
@@ -424,7 +426,7 @@ public class RestartDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<Rest
             .Setup(x =>
                 x.PublishAsync(
                     It.Is<CheckDownloadQueueEvent>(e => e.PlexServerIds.SequenceEqual(new[] { file.PlexServerId })),
-                    CancellationToken
+                    CancellationToken.None
                 )
             )
             .Returns(Task.CompletedTask)
@@ -502,7 +504,7 @@ public class RestartDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<Rest
                         Title = name,
                         FileName = name,
                         FileLocationUrl = $"/old/{index}",
-                        DownloadStatus = DownloadStatus.Paused,
+                        DownloadStatus = failPublication || index == 0 ? DownloadStatus.Stopped : DownloadStatus.Paused,
                         DataReceived = 128L + index,
                         FileDataTransferred = 64L + index,
                         CurrentFileTransferBytesOffset = 32L + index,
@@ -522,18 +524,15 @@ public class RestartDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<Rest
                 .ReturnsAsync(!failPublication && key == keys[1] ? stopFailure : Result.Ok())
                 .Verifiable(Times.Once());
         var publicationFailure = new InvalidOperationException("Queue publication failed");
-        if (failPublication)
-            Mock.Mock<IEventPublisher>()
-                .Setup(x =>
-                    x.PublishAsync(
-                        It.Is<CheckDownloadQueueEvent>(e =>
-                            e.PlexServerIds.SequenceEqual(new[] { album.PlexServerId })
-                        ),
-                        CancellationToken
-                    )
+        Mock.Mock<IEventPublisher>()
+            .Setup(x =>
+                x.PublishAsync(
+                    It.Is<CheckDownloadQueueEvent>(e => e.PlexServerIds.SequenceEqual(new[] { album.PlexServerId })),
+                    CancellationToken.None
                 )
-                .ThrowsAsync(publicationFailure)
-                .Verifiable(Times.Once());
+            )
+            .Returns(() => failPublication ? Task.FromException(publicationFailure) : Task.CompletedTask)
+            .Verifiable(Times.Once());
         Mock.Mock<INotificationHubService>()
             .Setup(x => x.SendRefreshNotificationAsync(RefreshDataType.DownloadTasks))
             .Returns(Task.CompletedTask)
@@ -707,7 +706,7 @@ public class RestartDownloadTaskCommandMusicUnitTests : BaseCommandUnitTest<Rest
             .Setup(x =>
                 x.PublishAsync(
                     It.Is<CheckDownloadQueueEvent>(e => e.PlexServerIds.SequenceEqual(new[] { album.PlexServerId })),
-                    CancellationToken
+                    CancellationToken.None
                 )
             )
             .Returns(Task.CompletedTask)

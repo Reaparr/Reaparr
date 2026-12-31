@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Threading.Channels;
 
 namespace Reaparr.Application;
 
@@ -37,20 +36,13 @@ public class DownloadQueue : IDownloadQueue
     private readonly ILogger _log;
     private readonly IReaparrDbContextFactory _dbContextFactory;
     private readonly IDownloadTaskScheduler _downloadTaskScheduler;
+    private readonly DownloadAdmission _admission;
     private readonly IServerDownloadCalendar _calendar;
     private readonly ICommandExecutor _commandExecutor;
     private readonly TimeProvider _timeProvider;
     private readonly ITelemetry _telemetry;
     private Task? _workerTask;
 
-    private readonly record struct ServerCheck(
-        int ServerId,
-        ActivityContext Parent,
-        string? SessionId,
-        bool Timed = false
-    );
-
-    private readonly Channel<ServerCheck> _plexServersToCheckChannel = Channel.CreateUnbounded<ServerCheck>();
     private readonly ConcurrentDictionary<Guid, DateTimeOffset> _retryCooldownUntil = new();
     private readonly Dictionary<int, DateTimeOffset> _serverChecksAt = new();
     private readonly ConcurrentDictionary<Guid, (int ServerId, long DataReceived, TimeSpan Delay)> _retryBackoff =
@@ -60,6 +52,7 @@ public class DownloadQueue : IDownloadQueue
         ILogger log,
         IReaparrDbContextFactory dbContextFactory,
         IDownloadTaskScheduler downloadTaskScheduler,
+        DownloadAdmission admission,
         IServerDownloadCalendar calendar,
         ICommandExecutor commandExecutor,
         TimeProvider timeProvider,
@@ -69,13 +62,17 @@ public class DownloadQueue : IDownloadQueue
         _log = log.ForContext<DownloadQueue>();
         _dbContextFactory = dbContextFactory;
         _downloadTaskScheduler = downloadTaskScheduler;
+        _admission = admission;
         _calendar = calendar;
         _commandExecutor = commandExecutor;
         _timeProvider = timeProvider;
         _telemetry = telemetry;
     }
 
-    public bool IsBusy => _plexServersToCheckChannel.Reader.Count > 0;
+    public bool IsBusy => _admission.Checks.Reader.Count > 0;
+
+    public IDisposable DeferChecks(IEnumerable<int> plexServerIds) =>
+        new System.Reactive.Disposables.CompositeDisposable(plexServerIds.Distinct().Select(_admission.DeferQueue));
 
     public Result Setup() => Setup(CancellationToken.None);
 
@@ -97,14 +94,25 @@ public class DownloadQueue : IDownloadQueue
                             check.SessionId,
                             check.ServerId
                         );
-                        // Keep a wake-up until the server lookup succeeds, even if opening the database fails.
+                        // A thrown probe must not consume a pending wake-up. A returned result owns its next deadline.
                         if (check.Timed && !cancellationToken.IsCancellationRequested)
                             _serverChecksAt.TryAdd(check.ServerId, _timeProvider.GetUtcNow() + _pauseRetryDelay);
-                        var queueResult = await Result.Try(async Task<Result> () =>
-                            (await CheckDownloadQueueServer(check.ServerId, cancellationToken)).ToResult()
-                        );
+                        var hadDeadline = _serverChecksAt.TryGetValue(check.ServerId, out var deadline);
+                        var queueResult = await Result.Try(async Task () =>
+                        {
+                            var outcome = await CheckDownloadQueueServer(check.ServerId, cancellationToken);
+                            if (outcome.IsCancelledOrFailed)
+                                outcome.ToResult().LogWarning();
+                        });
                         if (queueResult.IsCancelledOrFailed)
+                        {
+                            if (
+                                hadDeadline
+                                && (!_serverChecksAt.TryGetValue(check.ServerId, out var next) || deadline < next)
+                            )
+                                _serverChecksAt[check.ServerId] = deadline;
                             queueResult.LogWarning();
+                        }
                     }
                 });
 
@@ -124,7 +132,7 @@ public class DownloadQueue : IDownloadQueue
     public Task WaitForShutdownAsync(CancellationToken cancellationToken) =>
         _workerTask?.WaitAsync(cancellationToken) ?? Task.CompletedTask;
 
-    private async Task<ServerCheck> ReadNextServerAsync(CancellationToken cancellationToken)
+    private async Task<DownloadAdmission.ServerCheck> ReadNextServerAsync(CancellationToken cancellationToken)
     {
         while (true)
         {
@@ -135,7 +143,9 @@ public class DownloadQueue : IDownloadQueue
                 if (retryAt <= now)
                 {
                     _serverChecksAt.Remove(serverId);
-                    _plexServersToCheckChannel.Writer.TryWrite(new ServerCheck(serverId, default, null, Timed: true));
+                    _admission.Checks.Writer.TryWrite(
+                        new DownloadAdmission.ServerCheck(serverId, default, null, Timed: true)
+                    );
                 }
                 else if (nextRetryAt is null || retryAt < nextRetryAt)
                     nextRetryAt = retryAt;
@@ -149,13 +159,13 @@ public class DownloadQueue : IDownloadQueue
                     nextRetryAt = retryAt;
             }
 
-            if (nextRetryAt is null || _plexServersToCheckChannel.Reader.TryPeek(out _))
-                return await _plexServersToCheckChannel.Reader.ReadAsync(cancellationToken);
+            if (nextRetryAt is null || _admission.Checks.Reader.TryPeek(out _))
+                return await _admission.Checks.Reader.ReadAsync(cancellationToken);
 
             using var waitCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             try
             {
-                var queuedWork = _plexServersToCheckChannel.Reader.WaitToReadAsync(waitCancellation.Token).AsTask();
+                var queuedWork = _admission.Checks.Reader.WaitToReadAsync(waitCancellation.Token).AsTask();
                 var cooldownElapsed = Task.Delay(nextRetryAt.Value - now, _timeProvider, waitCancellation.Token);
                 var completed = await Task.WhenAny(queuedWork, cooldownElapsed);
                 await completed;
@@ -185,8 +195,8 @@ public class DownloadQueue : IDownloadQueue
         var parent = activity?.Context ?? default;
         var sessionId = Telemetry.GetActivityTag(activity, TelemetryProtocol.SessionIdTag);
         foreach (var plexServerId in plexServerIds)
-            await _plexServersToCheckChannel.Writer.WriteAsync(
-                new ServerCheck(plexServerId, parent, sessionId),
+            await _admission.Checks.Writer.WriteAsync(
+                new DownloadAdmission.ServerCheck(plexServerId, parent, sessionId),
                 cancellationToken
             );
 
@@ -259,6 +269,11 @@ public class DownloadQueue : IDownloadQueue
                 plexServerName
             );
         }
+
+        // The idle check and scheduling must be atomic with respect to a manual start on this server.
+        using var admission = _admission.TryEnterQueue(plexServerId);
+        if (admission is null)
+            return Result.Ok<DownloadTaskGeneric?>(null);
 
         var activeDownloadTaskKeys = await _downloadTaskScheduler.GetCurrentlyDownloadingKeysByServer(plexServerId);
         if (

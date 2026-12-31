@@ -56,7 +56,7 @@ public class MoveDownloadFileJobRetryUnitTests : BaseUnitTest<MoveDownloadFileJo
             .ReturnsAsync(moveFailure)
             .Verifiable(Times.Exactly(MoveDownloadFileJob.MaxRetryCount + 1));
         Mock.Mock<IMoveDownloadFileQueue>()
-            .Setup(x => x.CheckMoveDownloadFileJobQueue(CancellationToken.None))
+            .Setup(x => x.CheckMoveDownloadFileJobQueue(CancellationToken.None, key.Id))
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Exactly(MoveDownloadFileJob.MaxRetryCount + 1));
         scheduler
@@ -165,7 +165,7 @@ public class MoveDownloadFileJobRetryUnitTests : BaseUnitTest<MoveDownloadFileJo
             .ReturnsAsync(Result.Fail<MovedDownloadFile>(new ExceptionalError(moveException)))
             .Verifiable(Times.Once());
         Mock.Mock<IMoveDownloadFileQueue>()
-            .Setup(x => x.CheckMoveDownloadFileJobQueue(CancellationToken.None))
+            .Setup(x => x.CheckMoveDownloadFileJobQueue(CancellationToken.None, key.Id))
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
         var lookup = scheduler.Setup(x => x.Exists(triggerKey, CancellationToken));
@@ -230,7 +230,7 @@ public class MoveDownloadFileJobRetryUnitTests : BaseUnitTest<MoveDownloadFileJo
             .ReturnsAsync(Result.Fail<MovedDownloadFile>(new ExceptionalError(failure)))
             .Verifiable(Times.Once());
         Mock.Mock<IMoveDownloadFileQueue>()
-            .Setup(x => x.CheckMoveDownloadFileJobQueue(CancellationToken.None))
+            .Setup(x => x.CheckMoveDownloadFileJobQueue(CancellationToken.None, key.Id))
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
 
@@ -332,7 +332,7 @@ public class MoveDownloadFileJobRetryUnitTests : BaseUnitTest<MoveDownloadFileJo
             .ReturnsAsync(Result.Fail<MovedDownloadFile>("move failed"))
             .Verifiable(Times.Exactly(2));
         Mock.Mock<IMoveDownloadFileQueue>()
-            .Setup(x => x.CheckMoveDownloadFileJobQueue(CancellationToken.None))
+            .Setup(x => x.CheckMoveDownloadFileJobQueue(CancellationToken.None, key.Id))
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Exactly(2));
         scheduler

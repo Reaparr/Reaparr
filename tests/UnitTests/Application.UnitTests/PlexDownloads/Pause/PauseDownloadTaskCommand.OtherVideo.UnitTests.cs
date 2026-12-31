@@ -120,15 +120,6 @@ public class PauseDownloadTaskCommandOtherVideoUnitTests : BaseCommandUnitTest<P
         after.DownloadStatus.ShouldBe(DownloadStatus.Moving);
         after.DataReceived.ShouldBe(128);
         after.FileDataTransferred.ShouldBe(64);
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Verify(
-                x =>
-                    x.OnStatusChangedAsync(
-                        It.IsAny<DownloadTaskKey>(),
-                        It.IsAny<DownloadStatus>(),
-                        It.IsAny<CancellationToken>()
-                    ),
-                Times.Never()
-            );
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().VerifyNoOtherCalls();
     }
 }

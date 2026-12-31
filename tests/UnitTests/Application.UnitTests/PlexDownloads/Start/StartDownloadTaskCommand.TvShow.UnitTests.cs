@@ -84,6 +84,7 @@ public class StartDownloadTaskCommandTvShowUnitTests : BaseUnitTest<StartDownloa
         );
         orderedDownloadTasks.Count.ShouldBeGreaterThan(0);
         var downloadingTask = orderedDownloadTasks.First();
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().Setup(x => x.GetLifecycleRevision(downloadingTask.Id)).Returns(0L);
 
         await IDbContext
             .DownloadTaskTvShowEpisodeFile.Where(x => x.Id == downloadingTask.Id)
@@ -117,15 +118,29 @@ public class StartDownloadTaskCommandTvShowUnitTests : BaseUnitTest<StartDownloa
         downloadTasks.Count(x => x.DownloadStatus == DownloadStatus.Downloading).ShouldBe(1);
         downloadTasks.Count(x => x.DownloadStatus == DownloadStatus.Queued).ShouldBe(downloadTasks.Count - 1);
 
-        // Verify that the downloading task was not paused as we are starting one that is already downloading
-        Mock.VerifyEventPublished(It.IsAny<PauseDownloadTaskCommand>, Times.Never());
+        result.Errors.Count.ShouldBe(0);
+        Mock.Mock<ICommandExecutor>()
+            .Verify(x => x.Send(It.IsAny<PauseDownloadTaskCommand>(), It.IsAny<CancellationToken>()), Times.Never());
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Verify(
                 x =>
-                    x.OnStatusChangedAsync(
+                    x.TryChangeStatusAsync(
                         It.IsAny<DownloadTaskKey>(),
                         It.IsAny<DownloadStatus>(),
                         It.IsAny<CancellationToken>()
+                    ),
+                Times.Never()
+            );
+        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+            .Verify(
+                x =>
+                    x.TryChangeStatusAsync(
+                        It.IsAny<DownloadTaskKey>(),
+                        It.IsAny<DownloadStatus>(),
+                        It.IsAny<long>(),
+                        It.IsAny<DownloadStatus>(),
+                        It.IsAny<CancellationToken>(),
+                        It.IsAny<Result?>()
                     ),
                 Times.Never()
             );
@@ -158,16 +173,7 @@ public class StartDownloadTaskCommandTvShowUnitTests : BaseUnitTest<StartDownloa
             .DownloadTaskTvShowEpisodeFile.Where(x => x.Id == pausedTask.Id)
             .ExecuteUpdateAsync(p => p.SetProperty(x => x.DownloadStatus, DownloadStatus.Paused), CancellationToken);
 
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.Is<DownloadTaskKey>(key => key.Id == pausedTask.Id),
-                    DownloadStatus.Queued,
-                    CancellationToken
-                )
-            )
-            .Returns(Task.CompletedTask)
-            .Verifiable(Times.Once());
+        SetupDependencies(b => b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>());
         Mock.Mock<IDownloadTaskScheduler>()
             .Setup(x => x.IsDownloading(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(false);
@@ -185,6 +191,9 @@ public class StartDownloadTaskCommandTvShowUnitTests : BaseUnitTest<StartDownloa
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        (await IDbContext.GetDownloadStatusAsync(pausedTask.ToKey())).ShouldBe(DownloadStatus.Queued);
+        (await IDbContext.GetDownloadStatusAsync(queuedTask.ToKey())).ShouldBe(DownloadStatus.Queued);
         Mock.Mock<IDownloadTaskScheduler>()
             .Verify(
                 x => x.StartDownloadTaskJob(It.Is<DownloadTaskKey>(k => k.Id == pausedTask.Id), CancellationToken),
@@ -196,16 +205,7 @@ public class StartDownloadTaskCommandTvShowUnitTests : BaseUnitTest<StartDownloa
     public async Task ShouldStartFirstPausedEpisodeAndQueueOtherPausedEpisodes_WhenStartingTvShowTask()
     {
         // Arrange
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    It.Is<DownloadStatus>(s => s == DownloadStatus.Queued),
-                    It.IsAny<CancellationToken>()
-                )
-            )
-            .Returns(Task.CompletedTask)
-            .Verifiable(Times.AtLeastOnce());
+        SetupDependencies(b => b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>());
         await SetupDatabase(44822, x =>
         {
             x.TvShowDownloadTasksCount = 1;
@@ -258,32 +258,21 @@ public class StartDownloadTaskCommandTvShowUnitTests : BaseUnitTest<StartDownloa
                 x => x.StartDownloadTaskJob(It.Is<DownloadTaskKey>(k => k.Id == firstPausedTask.Id), CancellationToken),
                 Times.Once()
             );
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Verify(
-                x =>
-                    x.OnStatusChangedAsync(
-                        It.IsAny<DownloadTaskKey>(),
-                        It.Is<DownloadStatus>(s => s == DownloadStatus.Queued),
-                        It.IsAny<CancellationToken>()
-                    ),
-                Times.AtLeastOnce()
-            );
+        result.Errors.Count.ShouldBe(0);
+        var after = await IDbContext
+            .DownloadTaskTvShowEpisodeFile.OrderBy(x => x.Id)
+            .Select(x => new { x.Id, x.DownloadStatus })
+            .ToListAsync(CancellationToken);
+        after.ShouldBe(
+            orderedChildTasks.OrderBy(x => x.Id).Select(x => new { x.Id, DownloadStatus = DownloadStatus.Queued })
+        );
     }
 
     [Test]
     public async Task ShouldStartFirstStoppedEpisodeAndQueueOtherStoppedEpisodes_WhenStartingTvShowTask()
     {
         // Arrange
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    It.Is<DownloadStatus>(s => s == DownloadStatus.Queued),
-                    It.IsAny<CancellationToken>()
-                )
-            )
-            .Returns(Task.CompletedTask)
-            .Verifiable(Times.AtLeastOnce());
+        SetupDependencies(b => b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>());
         await SetupDatabase(44823, x =>
         {
             x.TvShowDownloadTasksCount = 1;
@@ -329,32 +318,21 @@ public class StartDownloadTaskCommandTvShowUnitTests : BaseUnitTest<StartDownloa
                     x.StartDownloadTaskJob(It.Is<DownloadTaskKey>(k => k.Id == firstStoppedTask.Id), CancellationToken),
                 Times.Once()
             );
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Verify(
-                x =>
-                    x.OnStatusChangedAsync(
-                        It.IsAny<DownloadTaskKey>(),
-                        It.Is<DownloadStatus>(s => s == DownloadStatus.Queued),
-                        It.IsAny<CancellationToken>()
-                    ),
-                Times.AtLeastOnce()
-            );
+        result.Errors.Count.ShouldBe(0);
+        var after = await IDbContext
+            .DownloadTaskTvShowEpisodeFile.OrderBy(x => x.Id)
+            .Select(x => new { x.Id, x.DownloadStatus })
+            .ToListAsync(CancellationToken);
+        after.ShouldBe(
+            orderedChildTasks.OrderBy(x => x.Id).Select(x => new { x.Id, DownloadStatus = DownloadStatus.Queued })
+        );
     }
 
     [Test]
     public async Task ShouldStartFirstStoppedEpisodeAndQueueOtherStoppedEpisodes_WhenStartingSeasonTask()
     {
         // Arrange
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    It.Is<DownloadStatus>(s => s == DownloadStatus.Queued),
-                    It.IsAny<CancellationToken>()
-                )
-            )
-            .Returns(Task.CompletedTask)
-            .Verifiable(Times.AtLeastOnce());
+        SetupDependencies(b => b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>());
         await SetupDatabase(44824, x =>
         {
             x.TvShowDownloadTasksCount = 1;
@@ -400,32 +378,21 @@ public class StartDownloadTaskCommandTvShowUnitTests : BaseUnitTest<StartDownloa
                     x.StartDownloadTaskJob(It.Is<DownloadTaskKey>(k => k.Id == firstStoppedTask.Id), CancellationToken),
                 Times.Once()
             );
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Verify(
-                x =>
-                    x.OnStatusChangedAsync(
-                        It.IsAny<DownloadTaskKey>(),
-                        It.Is<DownloadStatus>(s => s == DownloadStatus.Queued),
-                        It.IsAny<CancellationToken>()
-                    ),
-                Times.AtLeastOnce()
-            );
+        result.Errors.Count.ShouldBe(0);
+        var after = await IDbContext
+            .DownloadTaskTvShowEpisodeFile.OrderBy(x => x.Id)
+            .Select(x => new { x.Id, x.DownloadStatus })
+            .ToListAsync(CancellationToken);
+        after.ShouldBe(
+            orderedChildTasks.OrderBy(x => x.Id).Select(x => new { x.Id, DownloadStatus = DownloadStatus.Queued })
+        );
     }
 
     [Test]
     public async Task ShouldQueueOtherStoppedChildren_WhenStartingStoppedTvShowWithStoppedSeasons()
     {
         // Arrange
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    It.Is<DownloadStatus>(s => s == DownloadStatus.Queued),
-                    It.IsAny<CancellationToken>()
-                )
-            )
-            .Returns(Task.CompletedTask)
-            .Verifiable(Times.AtLeastOnce());
+        SetupDependencies(b => b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>());
         await SetupDatabase(44825, x =>
         {
             x.TvShowDownloadTasksCount = 1;
@@ -474,32 +441,21 @@ public class StartDownloadTaskCommandTvShowUnitTests : BaseUnitTest<StartDownloa
                     x.StartDownloadTaskJob(It.Is<DownloadTaskKey>(k => k.Id == firstStoppedTask.Id), CancellationToken),
                 Times.Once()
             );
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Verify(
-                x =>
-                    x.OnStatusChangedAsync(
-                        It.IsAny<DownloadTaskKey>(),
-                        It.Is<DownloadStatus>(s => s == DownloadStatus.Queued),
-                        It.IsAny<CancellationToken>()
-                    ),
-                Times.AtLeastOnce()
-            );
+        result.Errors.Count.ShouldBe(0);
+        var after = await IDbContext
+            .DownloadTaskTvShowEpisodeFile.OrderBy(x => x.Id)
+            .Select(x => new { x.Id, x.DownloadStatus })
+            .ToListAsync(CancellationToken);
+        after.ShouldBe(
+            orderedChildTasks.OrderBy(x => x.Id).Select(x => new { x.Id, DownloadStatus = DownloadStatus.Queued })
+        );
     }
 
     [Test]
     public async Task ShouldStartNextStoppedChild_WhenFirstChildIsCompletedOnStoppedTvShow()
     {
         // Arrange
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    It.Is<DownloadStatus>(s => s == DownloadStatus.Queued),
-                    It.IsAny<CancellationToken>()
-                )
-            )
-            .Returns(Task.CompletedTask)
-            .Verifiable(Times.AtLeastOnce());
+        SetupDependencies(b => b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>());
         await SetupDatabase(44826, x =>
         {
             x.TvShowDownloadTasksCount = 1;
@@ -552,16 +508,20 @@ public class StartDownloadTaskCommandTvShowUnitTests : BaseUnitTest<StartDownloa
                 x => x.StartDownloadTaskJob(It.Is<DownloadTaskKey>(k => k.Id == taskToStart.Id), CancellationToken),
                 Times.Once()
             );
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Verify(
-                x =>
-                    x.OnStatusChangedAsync(
-                        It.IsAny<DownloadTaskKey>(),
-                        It.Is<DownloadStatus>(s => s == DownloadStatus.Queued),
-                        It.IsAny<CancellationToken>()
-                    ),
-                Times.AtLeastOnce()
-            );
+        result.Errors.Count.ShouldBe(0);
+        var after = await IDbContext
+            .DownloadTaskTvShowEpisodeFile.OrderBy(x => x.Id)
+            .Select(x => new { x.Id, x.DownloadStatus })
+            .ToListAsync(CancellationToken);
+        after.ShouldBe(
+            orderedChildTasks
+                .OrderBy(x => x.Id)
+                .Select(x => new
+                {
+                    x.Id,
+                    DownloadStatus = x.Id == completedTask.Id ? DownloadStatus.Completed : DownloadStatus.Queued,
+                })
+        );
     }
 
     [Test]
@@ -593,37 +553,34 @@ public class StartDownloadTaskCommandTvShowUnitTests : BaseUnitTest<StartDownloa
             CancellationToken
         );
         orderedDownloadTasks.Count.ShouldBeGreaterThan(1);
-        var downloadingTask = orderedDownloadTasks[1];
-
-        await IDbContext
-            .DownloadTaskTvShowEpisodeFile.Where(x => x.Id == downloadingTask.Id)
-            .ExecuteUpdateAsync(
-                p => p.SetProperty(x => x.DownloadStatus, DownloadStatus.Downloading),
-                CancellationToken
-            );
-
-        Mock.Mock<IDownloadTaskScheduler>()
-            .Setup(x => x.GetCurrentlyDownloadingKeysByServer(It.IsAny<int>()))
-            .ReturnsAsync([downloadingTask.ToKey()]);
-
-        Mock.Mock<IDownloadTaskScheduler>()
-            .Setup(x => x.IsDownloading(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(false);
-
-        Mock.Mock<IDownloadTaskScheduler>()
-            .Setup(x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Ok());
-
-        Mock.SetupCommand(It.IsAny<PauseDownloadTaskCommand>)
-            .Returns(
-                async (PauseDownloadTaskCommand command, CancellationToken ct) =>
-                {
-                    var key = await dbContext.GetDownloadTaskKeyAsync(command.DownloadTaskGuid, ct);
-                    key.ShouldNotBeNull();
-                    await dbContext.SetDownloadStatus(key, DownloadStatus.Queued);
-                    return Result.Ok();
-                }
-            );
+        var selected = orderedDownloadTasks[0].ToKey();
+        var active = orderedDownloadTasks[1].ToKey();
+        (await dbContext.SetDownloadStatus(active, DownloadStatus.Downloading, DownloadStatus.Queued)).ShouldBe(1);
+        (await dbContext.GetDownloadStatusAsync(selected)).ShouldBe(DownloadStatus.Queued);
+        SetupDependencies(b =>
+            b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>().SingleInstance()
+        );
+        var pause = new PauseDownloadTaskCommand(active.Id) { DownloadOnly = true };
+        var handler = Mock.Create<PauseDownloadTaskCommandHandler>();
+        var scheduler = Mock.Mock<IDownloadTaskScheduler>();
+        scheduler
+            .Setup(x => x.GetCurrentlyDownloadingKeysByServer(active.PlexServerId))
+            .ReturnsAsync([active, selected])
+            .Verifiable(Times.Once());
+        scheduler.Setup(x => x.IsDownloading(selected, CancellationToken)).ReturnsAsync(false).Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.StartDownloadTaskJob(selected, CancellationToken))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        scheduler.Setup(x => x.IsDownloading(active, CancellationToken)).ReturnsAsync(true).Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.StopDownloadTaskJob(active, CancellationToken, true, true))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x => x.Send(pause, CancellationToken))
+            .Returns(() => handler.ExecuteAsync(pause, CancellationToken))
+            .Verifiable(Times.Once());
         Mock.PublishEvent(It.IsAny<CheckDownloadQueueEvent>).Returns(Task.CompletedTask);
 
         // Act
@@ -633,22 +590,19 @@ public class StartDownloadTaskCommandTvShowUnitTests : BaseUnitTest<StartDownloa
         result.IsSuccess.ShouldBeTrue();
 
         var downloadTasks = await IDbContext.GetDownloadableChildTasks(lastDownloadTask.ToKey(), CancellationToken);
-        downloadTasks.Count(x => x.DownloadStatus == DownloadStatus.Downloading).ShouldBe(0);
-        downloadTasks.Count(x => x.DownloadStatus == DownloadStatus.Queued).ShouldBe(downloadTasks.Count);
-
-        // Verify that the downloading task was not paused as we are starting one that is already downloading
-        Mock.Mock<ICommandExecutor>()
-            .Verify(x => x.Send(It.IsAny<PauseDownloadTaskCommand>(), It.IsAny<CancellationToken>()), Times.Once());
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Verify(
-                x =>
-                    x.OnStatusChangedAsync(
-                        It.IsAny<DownloadTaskKey>(),
-                        It.IsAny<DownloadStatus>(),
-                        It.IsAny<CancellationToken>()
-                    ),
-                Times.Never()
+        result.Errors.Count.ShouldBe(0);
+        downloadTasks
+            .Select(x => (x.ToKey(), x.DownloadStatus))
+            .ShouldBe(
+                orderedDownloadTasks.Select(x =>
+                    (x.ToKey(), x.Id == active.Id ? DownloadStatus.Paused : DownloadStatus.Queued)
+                )
             );
+        scheduler.Verify();
+        scheduler.VerifyNoOtherCalls();
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
+        Mock.Mock<IMoveDownloadFileScheduler>().VerifyNoOtherCalls();
         Mock.VerifyEventPublished(It.IsAny<CheckDownloadQueueEvent>, Times.Once());
     }
 
@@ -682,6 +636,9 @@ public class StartDownloadTaskCommandTvShowUnitTests : BaseUnitTest<StartDownloa
         );
         orderedDownloadTasks.Count.ShouldBeGreaterThan(1);
         var downloadingTask = orderedDownloadTasks[1];
+        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+            .Setup(x => x.GetLifecycleRevision(orderedDownloadTasks[0].Id))
+            .Returns(0L);
 
         await IDbContext
             .DownloadTaskTvShowEpisodeFile.Where(x => x.Id == downloadingTask.Id)
@@ -744,16 +701,7 @@ public class StartDownloadTaskCommandTvShowUnitTests : BaseUnitTest<StartDownloa
     public async Task ShouldNotQueueMovePausedSibling_WhenStartingPausedTvShow()
     {
         // Arrange — a paused download must resume without changing a sibling's transfer phase.
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    It.Is<DownloadStatus>(s => s == DownloadStatus.Queued),
-                    It.IsAny<CancellationToken>()
-                )
-            )
-            .Returns(Task.CompletedTask)
-            .Verifiable(Times.AtLeastOnce());
+        SetupDependencies(b => b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>());
         await SetupDatabase(11107, x =>
         {
             x.TvShowDownloadTasksCount = 1;
@@ -805,16 +753,8 @@ public class StartDownloadTaskCommandTvShowUnitTests : BaseUnitTest<StartDownloa
                     ),
                 Times.Once()
             );
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Verify(
-                x =>
-                    x.OnStatusChangedAsync(
-                        It.Is<DownloadTaskKey>(key => key.Id == secondPausedTask.Id),
-                        It.IsAny<DownloadStatus>(),
-                        It.IsAny<CancellationToken>()
-                    ),
-                Times.Never()
-            );
-        Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
+        result.Errors.Count.ShouldBe(0);
+        (await IDbContext.GetDownloadStatusAsync(firstPausedTask.ToKey())).ShouldBe(DownloadStatus.Queued);
+        (await IDbContext.GetDownloadStatusAsync(secondPausedTask.ToKey())).ShouldBe(DownloadStatus.MovePaused);
     }
 }

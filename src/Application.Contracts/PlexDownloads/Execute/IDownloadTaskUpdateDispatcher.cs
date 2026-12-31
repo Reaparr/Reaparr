@@ -19,16 +19,6 @@ public interface IDownloadTaskUpdateDispatcher
     );
 
     /// <summary>
-    /// Handles a download status change and appends an optional error log entry.
-    /// </summary>
-    Task OnStatusChangedAsync(
-        DownloadTaskKey key,
-        DownloadStatus newStatus,
-        Result? errorResult,
-        CancellationToken cancellationToken = default
-    );
-
-    /// <summary>
     /// Publishes deletions and refreshed rollups for surviving parents in one patch per server.
     /// </summary>
     Task OnTasksDeletedAsync(
@@ -40,14 +30,27 @@ public interface IDownloadTaskUpdateDispatcher
     long GetLifecycleRevision(Guid nodeId);
 
     /// <summary>
-    /// Queues a still-paused part unless a newer pause or stop superseded the handoff.
+    /// Applies the transition to the current phase under the progress gate and reports persistence failures.
+    /// Use the revision-checked overload when the request belongs to a specific attempt.
     /// </summary>
-    Task<(bool Committed, Result Outcome)> QueuePausedPartAsync(DownloadTaskKey key, long revision);
+    Task<(bool Committed, Result Outcome)> TryChangeStatusAsync(
+        DownloadTaskKey key,
+        DownloadStatus newStatus,
+        CancellationToken cancellationToken
+    );
 
     /// <summary>
-    /// Restores a provisional queue entry, matching the committed revision for a guarded multipart resume.
+    /// Changes a file only if both its status and lifecycle revision still match the caller's observation.
+    /// A stale request is a successful no-op; a committed write can still fail during follow-up work.
     /// </summary>
-    Task<Result> RestoreQueuedTaskAsync(DownloadTaskKey key, DownloadStatus previousStatus, long? queuedRevision);
+    Task<(bool Committed, Result Outcome)> TryChangeStatusAsync(
+        DownloadTaskKey key,
+        DownloadStatus expectedStatus,
+        long expectedRevision,
+        DownloadStatus newStatus,
+        CancellationToken cancellationToken,
+        Result? errorResult = null
+    );
 
     /// <summary>
     /// Records a verified move and reports the committed transition separately from follow-up failures.
@@ -55,9 +58,9 @@ public interface IDownloadTaskUpdateDispatcher
     Task<(bool Committed, Result Outcome)> OnFileMovedAsync(DownloadTaskKey key, string filePath, long finalBytes);
 
     /// <summary>
-    /// Persists a terminal progress update immediately, bypassing the buffered progress queue.
+    /// Persists terminal progress for the claimed revision. A failed patch cannot undo a committed write.
     /// </summary>
-    Task<Result> PersistProgressAsync(
+    Task<(bool Committed, Result Outcome)> PersistProgressAsync(
         DownloadTaskKey key,
         DownloadTaskProgress progress,
         DirectDownloadSnapshot? snapshot = null,
@@ -65,14 +68,20 @@ public interface IDownloadTaskUpdateDispatcher
     );
 
     /// <summary>
-    /// Buffers a progress update for periodic persistence and patch dispatch.
+    /// Buffers the current writer's progress for periodic persistence and patch dispatch.
     /// </summary>
     void OnProgressUpdated(DownloadTaskKey key, DownloadTaskProgress progress, DirectDownloadSnapshot? snapshot = null);
 
     /// <summary>
-    /// Discards the previous attempt's offsets and snapshot before accepting fresh progress.
+    /// Discards offsets only for the observed revision and advances it once on success.
+    /// A superseded download returns cancellation and must not start a replacement transfer.
     /// </summary>
-    Task<Result> ResetProgressAsync(DownloadTaskKey key, long dataTotal, CancellationToken cancellationToken = default);
+    Task<Result> ResetProgressAsync(
+        DownloadTaskKey key,
+        long expectedRevision,
+        long dataTotal,
+        CancellationToken cancellationToken = default
+    );
 
     /// <summary>
     /// Queues a scope entry so the next periodic flush sends a patch with the already-persisted file transfer progress.
