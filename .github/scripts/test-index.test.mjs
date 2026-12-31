@@ -19,6 +19,17 @@ test('critical path includes slower preparation, scheduling gaps and downstream 
   assert.equal(comparison(values, []).queue.baseline, null);
 });
 
+test('rerun queue, runner time and dependencies exclude retained successes', () => {
+  const run = { run_attempt: 2, run_started_at: at(10) };
+  const retained = { ...job('Prepare-Playwright-Host', 2, 5), run_attempt: 1 };
+  const rerun = { ...job('Front-End-Integration-Tests (browser-other)', 12, 16), run_attempt: 2 };
+  const result = timings(run, [retained, rerun]);
+  assert.equal(result.queue, 2);
+  assert.equal(result.runner, 4);
+  assert.deepEqual(result.paths.browser, { elapsed: 4, runner: 4 });
+  assert.deepEqual(result.criticalPath, [rerun.name]);
+  assert.equal(timings(run, [retained]), null);
+});
 test('LPT preserves fixture inventory, excludes full stack and rejects isolated timing spikes', () => {
   const run = (cost, third = 'C') => ({ jobs: [{ A: cost, B: 80 }, { [third]: 40 }, { Z: 999 }].map((fixtures, i) => ({
     name: `Front-End-Integration-Tests (${i === 2 ? 'full-stack' : `browser-${i}`})`, conclusion: 'success', report: { fixtures },
