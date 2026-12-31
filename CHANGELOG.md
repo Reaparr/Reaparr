@@ -1,5 +1,39 @@
 Reaparr Changelog
 
+# [1.1.0-dev.2](https://github.com/Reaparr/Reaparr/compare/v1.1.0-dev.1...v1.1.0-dev.2) (2026-12-31)
+
+
+### Bug Fixes
+
+* **WebAPI:** Align media enrichment and stream mapping with nullable inputs ([5b36a99](https://github.com/Reaparr/Reaparr/commit/5b36a996aea8013d941eab7c77864cba887e2d40))
+* **WebAPI:** Defer move alerts until automatic retries stop ([db0f27b](https://github.com/Reaparr/Reaparr/commit/db0f27bc63e59248f53b2aab401d7050eb37b115))
+* **WebAPI:** Distinguish download retries from actionable failures and successful recovery ([6889246](https://github.com/Reaparr/Reaparr/commit/6889246837f3d0bb7a7aea2bd77c662ae095f61d))
+* **WebAPI:** Group persistent download failures and hide alerts after recovery ([2615e84](https://github.com/Reaparr/Reaparr/commit/2615e84b28e07467cb87f87c1471eaccb4d4cda5))
+* **WebAPI:** Guard download admission, resume checkpoints and transfer handoffs ([dff77fe](https://github.com/Reaparr/Reaparr/commit/dff77fe4fd7d6b4b59a27b243afcf704c70c9642)), closes [#799](https://github.com/Reaparr/Reaparr/issues/799)
+* **Web-UI:** Keep account dialog tabs equally sized on tablets ([f53c454](https://github.com/Reaparr/Reaparr/commit/f53c454dfe08e474fd0a629157eece2a815957a4))
+* **WebAPI:** Keep Direct writer completion and pending progress under one gate ([d9fc528](https://github.com/Reaparr/Reaparr/commit/d9fc528b8d6aa4b6299dc9f5786e96a0dcfa9d88))
+* **Web-UI:** Keep media dialog requests reactive and translate stream labels statically ([6935687](https://github.com/Reaparr/Reaparr/commit/6935687136603c2cd52fd6649fda6af9e2fb4a9b))
+* **WebAPI:** Keep the Direct progress lock private to each attempt ([2bcf798](https://github.com/Reaparr/Reaparr/commit/2bcf7987c6142a94b18e2e598beaca47673d4a2b))
+* **Web-UI:** Make media detail translations discoverable and remove retired labels ([3c4306f](https://github.com/Reaparr/Reaparr/commit/3c4306fd8d29a140ea425083e572835a2f9c9966))
+* **WebAPI:** Notify once per distinct error message in a result ([eb23468](https://github.com/Reaparr/Reaparr/commit/eb23468b8bf7884d39874a3eb66d9ab5a48483c0))
+* **WebAPI:** Notify only on actionable download failures without incident tracking ([5a610ef](https://github.com/Reaparr/Reaparr/commit/5a610ef46be0f694eeb5e7fe6ba2057fc802a343))
+* **Web-UI:** Reconcile resolved notifications by ID across live updates and reconnects ([6f84042](https://github.com/Reaparr/Reaparr/commit/6f840424c344f567de0c8d82458d8dc5331fe014))
+* **WebAPI:** Recover abandoned SQLite migration locks on startup ([cec10f5](https://github.com/Reaparr/Reaparr/commit/cec10f57f43eb0e483abcdd1f3b31db269e814af))
+* **WebAPI:** Recover from SQLite corruption during migration lock cleanup ([8a09482](https://github.com/Reaparr/Reaparr/commit/8a09482deda7a5616c3b03de179493fa9d0bb6db))
+* **WebAPI:** Scope download callback state and release move deferrals once ([88adc1b](https://github.com/Reaparr/Reaparr/commit/88adc1b47a25305330333ad7b8f984ed5b9dc362))
+* **WebAPI:** Stop creating anonymous Docker volumes for media paths ([a99c492](https://github.com/Reaparr/Reaparr/commit/a99c49250b062447c784b617df25d4b543acaa39))
+* **Web-UI:** Use date-fns for library access timeline dates ([a42e34e](https://github.com/Reaparr/Reaparr/commit/a42e34eb304e30fd1bb7c622a894f68d440eb28d))
+
+
+### Features
+
+* **Web-UI:** Add interactive schedule chips to download server headers ([f7cdd4e](https://github.com/Reaparr/Reaparr/commit/f7cdd4e6fb02baf9067911e93f9eee11b7e46894))
+* **WebAPI:** Enrich media details and inspect Plex files and streams in batches ([8db46f4](https://github.com/Reaparr/Reaparr/commit/8db46f47ecde76d282dd3f32f07ab7af3611389c))
+* **WebAPI:** Export the internal OpenAPI document without starting Reaparr ([a96d03b](https://github.com/Reaparr/Reaparr/commit/a96d03b32bd4e03e42a376ecea6560721d02a018))
+* **WebAPI:** Introduce end-to-end testing framework with Playwright integration ([adf65b0](https://github.com/Reaparr/Reaparr/commit/adf65b0434df184900384beedd3c1b81d95ccb2c))
+* **WebAPI:** Persist one open download incident per server and failure type ([735e8ba](https://github.com/Reaparr/Reaparr/commit/735e8ba3d02b8dcb18a5b24f4ca5f3d59a385943))
+* **Web-UI:** Redesign media details and add live file and stream inspection ([45fc63f](https://github.com/Reaparr/Reaparr/commit/45fc63fd3b00d1dc6d4925e86792a70cbd8de890))
+
 # [1.1.0-dev.1](https://github.com/Reaparr/Reaparr/compare/v1.0.0...v1.1.0-dev.1) (2026-12-28)
 
 
