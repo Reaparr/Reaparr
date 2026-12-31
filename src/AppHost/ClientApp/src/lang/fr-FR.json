@@ -1700,7 +1700,7 @@
                 "clear": "Effacer",
                 "search": "Rechercher dans les journaux",
                 "level-filter": "Niveaux",
-                "visible-count": "Affichage de {count} journaux sur {total} en cache",
+                "visible-count": "Affichage de {count} entrées sur {total} en cache. Seules les {limit} dernières entrées sont conservées dans cette vue.",
                 "empty": "Aucun journal en direct ne correspond aux filtres actuels.",
                 "sort": {
                     "oldest-first": "Plus anciens d'abord",

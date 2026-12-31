@@ -1699,7 +1699,7 @@
                 "clear": "Leeren",
                 "search": "Logs durchsuchen",
                 "level-filter": "Level",
-                "visible-count": "Zeige {count} von {total} zwischengespeicherten Logs",
+                "visible-count": "Zeige {count} von {total} zwischengespeicherten Logs. Die Ansicht behält nur die letzten {limit} Einträge.",
                 "empty": "Keine Live-Logs entsprechen den aktuellen Filtern.",
                 "sort": {
                     "oldest-first": "Älteste zuerst",

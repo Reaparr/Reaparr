@@ -1,6 +1,6 @@
 import Log from 'consola';
 import { acceptHMRUpdate, defineStore } from 'pinia';
-import { computed, reactive, toRefs } from 'vue';
+import { computed, reactive, shallowRef, toRefs, triggerRef } from 'vue';
 import type { Observable } from 'rxjs';
 import { catchError, map, of, tap } from 'rxjs';
 import type { ISetupResult } from '@interfaces';
@@ -13,7 +13,6 @@ import { debugApi } from '@api';
 
 interface ILogsStoreState {
 	searchText: string;
-	logs: LiveLogEventDTO[];
 	sortDirection: SortDirection;
 	selectedLevels: LogSeverity[];
 }
@@ -22,11 +21,12 @@ export const useLogsStore = defineStore(StoreNames.LogsStore, () => {
 	const defaultState: ILogsStoreState = {
 		searchText: '',
 		sortDirection: SortDirection.Asc,
-		logs: [],
 		selectedLevels: [LogSeverity.Verbose, LogSeverity.Debug, LogSeverity.Information, LogSeverity.Warning, LogSeverity.Error, LogSeverity.Fatal],
 	};
 
 	const state = reactive<ILogsStoreState>(cloneDeep(defaultState));
+	const maxEntries = 10_000;
+	const logs = shallowRef<LiveLogEventDTO[]>([]);
 	const signalrStore = useSignalrStore();
 	const telemetry = useTelemetry();
 
@@ -37,7 +37,16 @@ export const useLogsStore = defineStore(StoreNames.LogsStore, () => {
 	const actions = {
 		setup(): Observable<ISetupResult> {
 			signalrStore.getLogEvents().pipe(
-				tap((entry) => state.logs.push(entry)),
+				tap((entry) => {
+					const entries = logs.value;
+					if (entries.length && entry.sequence <= entries[entries.length - 1]!.sequence) {
+						mergeSnapshot([entry]);
+						return;
+					}
+					if (entries.length === maxEntries) entries.shift();
+					entries.push(entry);
+					triggerRef(logs);
+				}),
 			).subscribe();
 
 			return actions.refreshLogs().pipe(
@@ -59,7 +68,7 @@ export const useLogsStore = defineStore(StoreNames.LogsStore, () => {
 		},
 		clearLogs(): void {
 			telemetry.logsCleared();
-			state.logs = [];
+			logs.value = [];
 		},
 		clearSearch(): void {
 			telemetry.logSearchCleared();
@@ -81,6 +90,7 @@ export const useLogsStore = defineStore(StoreNames.LogsStore, () => {
 		},
 		$reset(): void {
 			Object.assign(state, cloneDeep(defaultState));
+			logs.value = [];
 		},
 	};
 
@@ -89,7 +99,7 @@ export const useLogsStore = defineStore(StoreNames.LogsStore, () => {
 			const query = state.searchText.trim().toLowerCase();
 			const levels = state.selectedLevels;
 
-			const filteredLogs = state.logs.filter(
+			const filteredLogs = logs.value.filter(
 				(x) => (x.message.toLowerCase().includes(query) || (x.exception ?? '').toLowerCase().includes(query)) && levels.includes(x.level),
 			);
 
@@ -98,29 +108,20 @@ export const useLogsStore = defineStore(StoreNames.LogsStore, () => {
 			}
 			return filteredLogs;
 		}),
-		levelCount: (value: LogSeverity): number => state.logs.filter((entry) => entry.level === value).length,
+		levelCount: (value: LogSeverity): number => logs.value.filter((entry) => entry.level === value).length,
 	};
 
 	function mergeSnapshot(entries: LiveLogEventDTO[]): void {
-		if (state.logs.length === 0) {
-			state.logs = entries;
-			return;
-		}
-
-		const snapshotSequences = new Set(entries.map((entry) => entry.sequence));
-		const mergedEntries = [...entries];
-
-		for (const entry of state.logs) {
-			if (!snapshotSequences.has(entry.sequence)) {
-				mergedEntries.push(entry);
-			}
-		}
-
-		state.logs = mergedEntries.sort((left, right) => left.sequence - right.sequence);
+		const bySequence = new Map(logs.value.map((entry) => [entry.sequence, entry]));
+		for (const entry of entries) bySequence.set(entry.sequence, entry);
+		const merged = [...bySequence.values()].sort((left, right) => left.sequence - right.sequence);
+		logs.value = merged.length > maxEntries ? merged.slice(-maxEntries) : merged;
 	}
 
 	return {
 		...toRefs(state),
+		logs,
+		maxEntries,
 		...actions,
 		...getters,
 		levelClass,
