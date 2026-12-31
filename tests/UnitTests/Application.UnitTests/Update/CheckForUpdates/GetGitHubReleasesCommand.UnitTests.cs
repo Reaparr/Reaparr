@@ -225,6 +225,7 @@ public class GetGitHubReleasesCommandUnitTests : BaseUnitTest<GetGitHubReleasesC
         var releases = new[]
         {
             CreateRelease("dev-latest", isPrerelease: true),
+            CreateRelease("invalid-tag", isPrerelease: true),
             CreateRelease("v0.38.0-dev.7", isPrerelease: true),
         };
 
@@ -235,13 +236,30 @@ public class GetGitHubReleasesCommandUnitTests : BaseUnitTest<GetGitHubReleasesC
             .Returns(CreateGitHubHttpClient(releases))
             .Verifiable(Times.Once());
 
-        // Act
+        var sink = new Mock<Serilog.Core.ILogEventSink>();
+        await using var logger = new Serilog.LoggerConfiguration()
+            .MinimumLevel.Warning()
+            .WriteTo.Sink(sink.Object)
+            .CreateLogger();
+        var handler = new GetGitHubReleasesCommandHandler(
+            logger,
+            Mock.Container.Resolve<IHttpClientFactory>(),
+            Mock.Container.Resolve<IAppBuildInfo>(),
+            Mock.Container.Resolve<IMemoryCache>()
+        );
 
-        var result = await Sut.ExecuteAsync(new GetGitHubReleasesCommand(), CancellationToken);
+        // Act
+        var result = await handler.ExecuteAsync(new GetGitHubReleasesCommand(), CancellationToken);
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
+        result.Errors.ShouldBeEmpty();
         result.Value.Select(x => x.Version).ShouldBe(["v0.38.0-dev.7"]);
+        sink.Verify(
+            x => x.Emit(It.Is<Serilog.Events.LogEvent>(e => e.RenderMessage(null).Contains("invalid-tag"))),
+            Times.Once()
+        );
+        sink.VerifyNoOtherCalls();
         Mock.Mock<IHttpClientFactory>().Verify();
     }
 

@@ -97,7 +97,7 @@ public class GetGitHubReleasesCommandHandler
 
                     filteredReleases.AddRange(
                         releases
-                            .Where(x => x.Prerelease == isDevBuild)
+                            .Where(x => x.Prerelease == isDevBuild && x.TagName != "dev-latest")
                             .Where(x =>
                                 TryParseReleaseVersion(x.TagName, out var parsedVersion)
                                 && parsedVersion.ComparePrecedenceTo(currentVersion) > 0
