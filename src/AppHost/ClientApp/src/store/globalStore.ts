@@ -129,7 +129,6 @@ export const useGlobalStore = defineStore(StoreNames.GlobalStore, () => {
 				useHelpStore().setup(),
 				useLibraryStore().setup(),
 				useLocalizationStore().setup(),
-				useLogsStore().setup(),
 				useMediaStore().setup(),
 				useNotificationsStore().setup(),
 				usePhotoBrowsingStore().setup(),

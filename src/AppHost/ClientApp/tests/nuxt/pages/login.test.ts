@@ -10,7 +10,7 @@ import { generateFailedResultDTO, generateResultDTO } from '@mock';
 import {
 	useAccountStore, useAlertStore, useAuthenticationStore, useBackgroundJobsStore, useDialogStore,
 	useDownloadStore, useFolderPathStore, useGlobalStore, useHelpStore, useIntegrationStore,
-	useLibraryStore, useLocalizationStore, useLogsStore, useMediaStore, useNotificationsStore,
+	useLibraryStore, useLocalizationStore, useMediaStore, useNotificationsStore,
 	useServerConnectionStore, useServerStore, useSettingsStore, useSignalrStore, useUpdateStore,
 } from '@store';
 import { StoreNames, type ISetupResult } from '@interfaces';
@@ -24,7 +24,7 @@ function holdApplicationInitialization() {
 	for (const store of [
 		useAccountStore(), useAlertStore(), useBackgroundJobsStore(), useDialogStore(),
 		useDownloadStore(), useFolderPathStore(), useHelpStore(), useIntegrationStore(), useLibraryStore(),
-		useLocalizationStore(), useLogsStore(), useMediaStore(), useNotificationsStore(),
+		useLocalizationStore(), useMediaStore(), useNotificationsStore(),
 		useServerConnectionStore(), useServerStore(), useSettingsStore(), useUpdateStore(),
 	]) {
 		vi.spyOn(store, 'setup').mockReturnValue(of(result));

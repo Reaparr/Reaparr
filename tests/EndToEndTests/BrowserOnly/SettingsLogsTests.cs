@@ -44,6 +44,35 @@ public sealed class SettingsLogsTests
     }
 
     [Test]
+    public async Task ShouldLoadHistoryOnceAndRenderOnlyTheVisibleWindowOnNarrowScreens()
+    {
+        var app = new BrowserApp(0);
+        var requests = 0;
+        var snapshot = Enumerable.Range(1, 1000).Select(sequence => new
+        {
+            sequence,
+            timestamp = "2026-10-18T12:00:00Z",
+            level = "Information",
+            message = $"Log entry #{sequence}",
+        }).ToArray();
+        app.Get("/api/Debug/logs", _ =>
+        {
+            Interlocked.Increment(ref requests);
+            return BrowserApp.Result(snapshot);
+        });
+        await app.RunAsync(Browser, async page =>
+        {
+            await page.SetViewportSizeAsync(390, 844);
+            await page.GotoAsync("/settings/logs");
+            var viewer = page.GetByTestId("live-log-viewer");
+            await Expect(viewer.GetByText("Log entry #1000", new() { Exact = true })).ToBeInViewportAsync();
+            (await viewer.Locator(".live-log-viewer__row").CountAsync()).ShouldBeLessThan(100);
+            await viewer.Locator("input[type='text']").First.FillAsync("#345");
+            await Expect(viewer.Locator(".live-log-viewer__message")).ToHaveTextAsync("Log entry #345");
+            requests.ShouldBe(1);
+        });
+    }
+    [Test]
     public async Task ShouldMergeOverlappingSnapshotsWithoutDroppingDistinctSameTextEvents()
     {
         var app = new BrowserApp(0);
