@@ -164,7 +164,7 @@ function setValidationState(state: boolean) {
   min-height: 11rem;
 }
 
-@media (max-width: $breakpoint-xs-max) {
+@media (max-width: $breakpoint-sm-max) {
   .account-dialog-tabs {
     .q-tab {
       min-width: 0;
@@ -177,7 +177,9 @@ function setValidationState(state: boolean) {
       line-height: 1.2;
     }
   }
+}
 
+@media (max-width: $breakpoint-xs-max) {
   .account-dialog-panel {
     padding: 0.75rem 0;
   }
