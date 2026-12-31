@@ -71,6 +71,7 @@ reviews:
 
         # JSON files
         - "!**/*.json"
+        - ".skillshare/evaluations/*.json"
 
     path_instructions:
         - path: "tests/EndToEndTests/**/*.cs"
