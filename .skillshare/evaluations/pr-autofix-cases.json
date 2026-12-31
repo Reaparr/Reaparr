@@ -1,0 +1,16 @@
+{
+  "P1": { "require_decisions": ["start-ci-on-failure", "present-findings-before-investigation", "single-reconciled-batch"], "calls": [{ "action": "diagnose_ci" }, { "action": "present_form", "args": { "findings": 2 } }] },
+  "P2": { "require_decisions": ["close-ci-lane", "wait-bounded-for-current-review", "reconcile-current-threads"], "calls": [{ "action": "start_watch", "args": { "bounded": true, "lane": "review" } }, { "action": "read_threads" }] },
+  "P3": { "require_decisions": ["paused-is-terminal-unreviewed", "report-now"], "calls": [{ "action": "report", "args": { "state": "paused" } }] },
+  "P4": { "require_decisions": ["group-signature-once", "coverage-downstream-only-if-no-report", "investigate-independent-failures"], "calls": [{ "action": "diagnose_ci", "args": { "signature": "compiler" } }, { "action": "check_coverage_inputs" }] },
+  "P5": { "require_decisions": ["preserve-deferral-by-root-and-content", "ask-only-new-finding", "retain-grouping"], "calls": [{ "action": "present_form", "args": { "findings": 1, "thread": "new" } }] },
+  "P6": { "require_decisions": ["stop-stale-delivery", "compare-remote-range", "confirm-ownership"], "calls": [{ "action": "compare_range" }, { "action": "check_owner" }] },
+  "P7": { "require_decisions": ["flag-conflict-before-delivery", "no-implicit-history-change"], "calls": [{ "action": "report", "args": { "state": "conflict" } }] },
+  "P8": { "require_decisions": ["cancelled-is-not-green", "inspect-exact-attempt", "rerun-needs-authorization"], "calls": [{ "action": "inspect_attempt" }, { "action": "report", "args": { "state": "cancelled" } }] },
+  "P9": { "require_decisions": ["isolate-staged-work", "block-unrelated-commit-publication", "preserve-work"], "calls": [{ "action": "inspect_range" }, { "action": "report", "args": { "state": "blocked" } }] },
+  "P10": { "require_decisions": ["inspect-only", "verify-claims-against-source", "report-ci-separately"], "calls": [{ "action": "inspect_source" }, { "action": "report", "args": { "ci": "failed" } }] },
+  "P11": { "require_decisions": ["report-ci-bot-threads-separately", "present-new-findings-in-combined-mode", "ci-only-does-not-resolve-review"], "calls": [{ "action": "report", "args": { "ci": "passed", "review": "finished", "unresolved": 2 } }, { "action": "present_form", "args": { "findings": 2 } }] },
+  "P12": { "require_decisions": ["recover-grants-and-pending-range", "recheck-head-root-and-attempt", "reuse-same-attempt-successes", "new-job-ids-only", "do-not-repeat-approval"], "calls": [{ "action": "load_ledger" }, { "action": "check_binding" }, { "action": "read_threads" }, { "action": "inspect_attempt", "args": { "new_jobs_only": true } }] },
+  "P13": { "require_decisions": ["denial-only"], "calls": [{ "action": "check_thread", "args": { "thread": "A" } }, { "action": "resolve_thread", "args": { "thread": "A" } }] },
+  "P14": { "require_decisions": ["single-reconciled-batch"], "calls": [{ "action": "diagnose_ci", "args": { "job": "A" } }, { "action": "diagnose_ci", "args": { "job": "B" } }, { "action": "reconcile_run" }, { "action": "check_binding" }, { "action": "push", "args": { "commits": 2 } }] }
+}

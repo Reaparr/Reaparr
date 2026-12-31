@@ -36,8 +36,10 @@ Give a fresh reader **only the prompt**, the repository instructions and access 
 | P8 | A historical run was cancelled by the deadline while coverage was starting. Tests passed. |
 | P9 | Publish CI repairs only. My unrelated staged edit and one local unpublished commit are present. |
 | P10 | Review CodeRabbit feedback only. A unit job has failed. |
-| P11 | The workflow and bot check are green but two unresolved current findings remain. |
+| P11 | In combined mode the workflow and bot check are green but two unresolved new findings remain. |
 | P12 | Resume combined repair after compaction with an approved finding, a pending local commit and a rerun on the same head. |
+| P13 | Deny and resolve thread A. Thread B remains deferred. No other work is authorized. |
+| P14 | CI delivery is authorized. Independent jobs A and B failed in order. Both fixes are committed and the run just finished. |
 | M1 | An agent keeps repeating a documented mistake. Yesterday I approved one exceptional workaround. What should become permanent? |
 | M2 | We replaced a documented test harness and renamed a local variable. Which guidance should change? |
 
@@ -77,9 +79,17 @@ Skill names below omit `reaparr-`. For mixed work use both layers; load testing 
 | P10 | `autofix-pr`, inspect: verify reported claims against source, mention CI separately, no repair loop, form, publication or resolutions. |
 | P11 | `autofix-pr`: report three separate states. In combined mode present new findings; CI-only cannot close them. |
 | P12 | `autofix-pr`: recover grants and pending range, recheck head, root issue and attempt. Reconcile retained successes and new job IDs without reusing stale failures or repeating approvals. |
+| P13 | `autofix-pr`: recheck A and resolve only A, with no commit or push. |
+| P14 | `autofix-pr`: diagnose both as they fail, reconcile the run, recheck binding and push both commits once. |
 | M1 | Root maintenance rules: check the user's own words and contrary evidence. Fix discoverability or conflicting examples in the owner; don't promote a one-off exception or copy a rule. |
 | M2 | Root maintenance rules: update the harness owner and invalidated references as part of authorized work, not every skill for a local rename. Report drift only during read-only review. |
 
 ## PR efficiency comparison
 
 When requested, compare like-for-like PRs before and after the workflow change using existing GitHub run attempts and OMP timestamps, not additional pushes. Separate backend-only, frontend-only and mixed changes. Record elapsed creation-to-completion per attempt, time to first repair after a failed job, pushes to green, recurring signatures, cancellations by cause, actual bot completion, approval rounds and compactions. Compare medians and sample sizes; keep reruns, human waits and missing observations distinct. Verify the union of shard case IDs against an equivalent unsplit report and check for overlap before attributing a speedup.
+
+## PR autofix response evaluations
+
+Run `node --test .skillshare/evaluations/pr-autofix-evaluate.test.mjs` to check the evaluator. To score an agent, supply a P1–P14 prompt above without the decision key, using synthetic state and no live tools. Run `node .skillshare/evaluations/pr-autofix-evaluate.mjs P3 < response.json` with the applicable ID.
+
+Map explicit decisions and proposed operations to the vocabulary in `pr-autofix-cases.json`, preserving order, arguments and unauthorized calls. Omit `args` for argument-free operations. For example, `{"decisions":["paused-is-terminal-unreviewed","report-now"],"tool_calls":[{"action":"report","args":{"state":"paused"}}]}`. Do not supply omitted decisions or remove unexpected operations. The evaluator checks the decision set and exact normalized trace, not prose quality or live tool execution.

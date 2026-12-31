@@ -46,17 +46,24 @@ Review delivery authority comes from [review decisions](review-findings.md), not
 4. Check for an existing delivery owner in the session or active peers. Join by handing over evidence, not by starting a second publisher. Workers never stage, commit, push or mutate GitHub.
 5. Conflicting identity, ambiguous target, absent PR or missing access blocks writes. Do not switch branches, stash, reset, rebase, force-push, amend pushed commits or create a PR.
 
-## Keep a compact session record
+## Keep a private PR ledger
 
-Keep this in the conversation or a private session artifact, never in the checkout. Update deltas at decisions, failures, handoffs and pushes:
+Store one structured ledger in the conversation or a private session artifact, never in the checkout or PR. Keep only identifiers, concise evidence links/signatures, decisions and state; raw logs remain private artifacts. Update it at each decision, failure, handoff and push:
 
-- Binding above, owner, mode, exact grants and pauses, grouping choice and next action.
-- Head SHA, workflow ID/run/attempt, required jobs, handled job IDs, causal signatures, evidence links, repair paths, commit IDs and checks.
-- Bot check SHA, state/reason, thread ID, root ID, issue fingerprint, stable number, decision, approved scope, delivery and resolution.
-- Pending commits, last confirmed push, outstanding watchers, blocked work and timestamps for first failure, first diagnosis and delivery.
+```json
+{
+  "binding": { "repo": "owner/name", "pr": 0, "url": "", "head_repo": "owner/name", "branch": "", "head_sha": "", "base_branch": "dev", "base_sha": "", "mergeable": "", "draft": false },
+  "checkout": { "worktree": "", "upstream": "", "local_head": "", "unrelated_changes": [] },
+  "validation": [{ "scope": "", "sha": "", "result": "", "evidence": "" }],
+  "owner": "", "mode": "", "grants": [], "pauses": [], "grouping": "",
+  "ci": { "workflow": "dev-test.yml", "run": "", "attempt": 0, "handled_jobs": [], "required_jobs": [], "failures": [{ "job": "", "signature": "", "evidence": "", "repair": "", "commit": "" }] },
+  "review": { "check_sha": "", "state": "", "reason": "", "threads": [{ "number": 0, "id": "", "root_id": "", "fingerprint": "", "decision": "", "approved_scope": "", "delivered": false, "resolved": false }] },
+  "delivery": { "pending_commits": [], "last_confirmed_push": "", "watchers": [], "blocked": [], "timestamps": { "first_failure": "", "first_diagnosis": "", "delivery": "" } },
+  "next_action": ""
+}
+```
 
-On resume, recover the record and missing instructions, verify volatile state and inspect only changes since the recorded observation.
-Never infer missing permissions from a summary, previous PR, worker or bot. After a head change discard stale checks, not unchanged thread decisions.
+Use stable PR/thread/job IDs and causal signatures to deduplicate; update a field only when evidence changes. On resume, load the ledger and any missing instructions, then re-verify volatile binding (remote head/base, mergeability, run attempt/jobs, bot check and changed threads). Compare with the last observation and inspect only deltas. Retain unchanged thread decisions across a head change; discard stale CI results and account for newly identified job IDs. Reconcile same-attempt retained successes without repeating approvals. If identity or evidence conflicts, stop publication and report the exact mismatch. Never infer missing permissions from a summary, previous PR, worker or bot.
 
 ## Run both lanes together
 
