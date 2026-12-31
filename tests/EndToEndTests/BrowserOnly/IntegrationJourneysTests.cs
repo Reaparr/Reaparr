@@ -452,12 +452,12 @@ public sealed class IntegrationJourneysTests
             committed = true;
             return first;
         });
-        var secondSaving = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondSaving = new TaskCompletionSource<Configuration>(TaskCreationOptions.RunContinuationsAsynchronously);
         var finishSecond = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         app.Put($"/api/Integration/{provider}/{secondId}/Configure", async context =>
         {
             var request = (await context.Request.ReadFromJsonAsync<Configuration>())!;
-            secondSaving.SetResult();
+            secondSaving.SetResult(request);
             await finishSecond.Task.WaitAsync(context.RequestAborted);
             second = second.Apply(request);
             integrations[1] = Summary(provider, second);
@@ -480,7 +480,8 @@ public sealed class IntegrationJourneysTests
                 await Expect(page.GetByTestId("integration-name")).ToHaveValueAsync(provider + " B");
                 await page.GetByTestId("integration-name").FillAsync(provider + " B Saved");
                 await page.GetByTestId("integration-save").ClickAsync();
-                await secondSaving.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                var secondRequest = await secondSaving.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                secondRequest.ShouldBe(new Configuration(provider + " B Saved", second.Url, second.ApiKey, second.Category, second.DownloadFolderId));
                 releaseSave.SetResult();
                 await refreshEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
                 await Expect(page.GetByTestId("integration-name")).ToHaveValueAsync(provider + " B Saved");
