@@ -66,6 +66,16 @@ test('rejects renamed skill directories and duplicate names', async t => {
   assert.ok(result.errors.some(error => error.includes("duplicate skill name 'reaparr-first'")));
 });
 
+test('description validation requires content inside quotes and indented blocks', async t => {
+  const root = await fixture(t, { skills: {
+    'reaparr-empty': { description: '""' }, 'reaparr-spaces': { description: "'   '" },
+    'reaparr-folded': { description: '>\n  \nmetadata:\n  triggers: []' }, 'reaparr-literal': { description: '|-' },
+    'reaparr-valid': { description: '>-\n  Nonempty\n  description.' },
+  } });
+  const { errors } = await checkSkillIntegrity(root);
+  assert.deepEqual(errors.map(error => path.basename(path.dirname(error))).sort(),
+    ['reaparr-empty', 'reaparr-folded', 'reaparr-literal', 'reaparr-spaces']);
+});
 test('rejects skills without valid frontmatter names or descriptions', async t => {
   const root = await fixture(t, { skills: { 'reaparr-example': {} } });
   const file = path.join(root, '.skillshare/skills/reaparr-example/SKILL.md');

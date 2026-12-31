@@ -19,7 +19,11 @@ const frontmatter = text => {
   const match = text.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
   if (!match) return null;
   const name = scalar(match[1].match(/^name:[ \t]*(.*)$/m)?.[1]);
-  return { name, header: match[1], description: match[1].match(/^description:[ \t]*(.+)$/m)?.[1]?.trim() };
+  const field = match[1].match(/^description:[ \t]*(.*)((?:\r?\n(?:[ \t]+.*|(?=\r?\n)))*)/m);
+  const description = /^[>|][+\d-]*(?:\s+#.*)?\s*$/.test(field?.[1])
+    ? field[2].trim().replace(/\s+/g, ' ')
+    : scalar(field?.[1]).trim();
+  return { name, header: match[1], description };
 };
 
 export async function checkSkillIntegrity(root = defaultRoot) {
