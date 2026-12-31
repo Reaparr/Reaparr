@@ -60,11 +60,24 @@ public sealed class BrowserSession : IAsyncInitializer, IAsyncDisposable
         catch
         {
             var directory = Path.Combine(AppContext.BaseDirectory, "TestResults", Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(directory);
+            async Task CaptureAsync(string filename, Func<string, Task> capture)
+            {
+                var path = Path.Combine(directory, filename);
+                try
+                {
+                    Directory.CreateDirectory(directory);
+                    await capture(path);
+                }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine($"Failed to capture Playwright artifact {path}: {ex}");
+                }
+            }
+
             Console.Error.WriteLine($"Playwright failure artifacts: {directory}");
-            await context.Tracing.StopAsync(new() { Path = Path.Combine(directory, "trace.zip") });
+            await CaptureAsync("trace.zip", path => context.Tracing.StopAsync(new() { Path = path }));
             if (!page.IsClosed)
-                await page.ScreenshotAsync(new() { Path = Path.Combine(directory, "failure.png") });
+                await CaptureAsync("failure.png", path => page.ScreenshotAsync(new() { Path = path }));
             throw;
         }
     }
