@@ -386,6 +386,7 @@ public sealed class DownloadQueueTests
     {
         var app = new BrowserApp();
         var id = Guid.NewGuid();
+        var otherId = Guid.NewGuid();
         var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var reads = 0;
@@ -394,7 +395,8 @@ public sealed class DownloadQueueTests
             if (Interlocked.Increment(ref reads) == 1) return Queue((id, "Movie", "Queued", 0, 0, 100));
             held.TrySetResult();
             await release.Task.WaitAsync(ctx.RequestAborted);
-            return new { downloads = new[] { Server(1, Progress(id, "Movie", "Completed", 100, 100, 100)) },
+            return new { downloads = new[] { Server(1, Progress(id, "Movie", "Completed", 100, 100, 100),
+                Progress(otherId, "Other movie", "Queued", 0, 0, 100)) },
                 patchSequenceByServer = new Dictionary<int, long> { [1] = 10 } };
         });
         await app.RunAsync(browser, async page =>
@@ -411,11 +413,15 @@ public sealed class DownloadQueueTests
             }
             finally { release.TrySetResult(); }
             await Expect(status).ToHaveTextAsync("Completed");
+            var otherStatus = page.GetByTestId($"column-status-{otherId}");
+            await Expect(otherStatus).ToHaveTextAsync("Queued");
             await Patch(app, 10, id, DownloadStatus.Paused);
+            await Patch(app, 11, otherId, DownloadStatus.Downloading);
+            await Expect(otherStatus).ToHaveTextAsync("Downloading");
             await Expect(page.GetByTestId($"column-actions-clear-{id}")).ToBeVisibleAsync();
             await Expect(page.GetByTestId($"column-actions-restart-{id}")).ToBeVisibleAsync();
             await Expect(status).ToHaveTextAsync("Completed");
-            await Patch(app, 11, id, DownloadStatus.Downloading);
+            await Patch(app, 12, id, DownloadStatus.Downloading);
             await Expect(status).ToHaveTextAsync("Downloading");
             await Expect(page.GetByTestId($"column-actions-pause-{id}")).ToBeVisibleAsync();
             await Expect(page.GetByTestId($"column-actions-stop-{id}")).ToBeVisibleAsync();
