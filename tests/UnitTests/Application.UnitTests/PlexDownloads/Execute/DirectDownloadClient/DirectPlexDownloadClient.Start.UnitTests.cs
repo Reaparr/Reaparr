@@ -3503,15 +3503,17 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
         SetupCommandExecutor();
 
         using var cancellationTokenSource = new CancellationTokenSource();
+        var cancellationToken = cancellationTokenSource.Token;
+        var cancel = cancellationTokenSource.CancelAsync;
         var downloadServiceMock = new Mock<IDownloadService>(MockBehavior.Strict);
         downloadServiceMock
-            .Setup(x => x.DownloadFileTaskAsync(It.IsAny<string>(), It.IsAny<string>(), cancellationTokenSource.Token))
+            .Setup(x => x.DownloadFileTaskAsync(It.IsAny<string>(), It.IsAny<string>(), cancellationToken))
             .Returns<string, string, CancellationToken>(
                 async (_, _, token) =>
                 {
                     if (timing == "backoff")
                         throw new TaskCanceledException("Transport interrupted");
-                    await cancellationTokenSource.CancelAsync();
+                    await cancel();
                     if (timing == "throw")
                         await Task.FromCanceled(token);
                     downloadServiceMock.Raise(
@@ -3527,7 +3529,7 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
         sut.RetryTimeProvider = clock;
 
         // Act
-        var pending = sut.Start(downloadTask.ToKey(), cancellationTokenSource.Token);
+        var pending = sut.Start(downloadTask.ToKey(), cancellationToken);
         if (timing == "backoff")
         {
             var delay = await clock.NextTimerAsync(CancellationToken);
@@ -3543,7 +3545,7 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
         result.Has503ServiceUnavailableError().ShouldBeFalse();
         downloadServiceMock.Verify();
         Mock.Mock<ICommandExecutor>()
-            .Verify(x => x.Send(It.IsAny<GetDirectDownloadUrlCommand>(), cancellationTokenSource.Token), Times.Once());
+            .Verify(x => x.Send(It.IsAny<GetDirectDownloadUrlCommand>(), cancellationToken), Times.Once());
         Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
         Mock.Mock<IDownloadTaskUpdateDispatcher>().VerifyNoOtherCalls();
         Mock.Mock<IDownloadTaskUpdateDispatcher>()

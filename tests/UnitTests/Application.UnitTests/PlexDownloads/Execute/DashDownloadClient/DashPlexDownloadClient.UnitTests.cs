@@ -614,12 +614,13 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
             _ => Result.Ok(),
         };
         using var completed = new Subject<DashDownloadCompletedEventArgs>();
+        var reportCompletion = completed.OnNext;
         var wrapper = new Mock<IDashMpdCliWrapper>(MockBehavior.Strict);
         wrapper.SetupGet(x => x.Progress).Returns(Observable.Empty<DashDownloadProgress>());
         wrapper.SetupGet(x => x.DownloadCompleted).Returns(completed);
         wrapper
             .Setup(x => x.StartAsync(It.Is<DashMpdCliOptions>(o => o.MpdUrl == "https://plex.example/start.mpd")))
-            .Callback(() => completed.OnNext(new DashDownloadCompletedEventArgs(false, 0, Result.Ok())))
+            .Callback(() => reportCompletion(new DashDownloadCompletedEventArgs(false, 0, Result.Ok())))
             .ReturnsAsync(exit)
             .Verifiable(Times.Once());
         wrapper.Setup(x => x.DisposeAsync()).Returns(ValueTask.CompletedTask);
@@ -1076,13 +1077,14 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
                 .Verifiable(Times.Once());
             wrapper.SetupGet(x => x.Progress).Returns(Observable.Empty<DashDownloadProgress>());
             wrapper.SetupGet(x => x.DownloadCompleted).Returns(completion);
+            var reportCompletion = completion.OnNext;
             wrapper
                 .Setup(x => x.StartAsync(It.Is<DashMpdCliOptions>(o => o.Output == plain)))
                 .Returns(async () =>
                 {
                     await fs.File.WriteAllBytesAsync(plain, completedBytes, CancellationToken);
                     await fs.File.WriteAllBytesAsync(partial, partialBytes, CancellationToken);
-                    completion.OnNext(new DashDownloadCompletedEventArgs(false, 0, Result.Ok()));
+                    reportCompletion(new DashDownloadCompletedEventArgs(false, 0, Result.Ok()));
                     return Result.Ok();
                 })
                 .Verifiable(Times.Once());

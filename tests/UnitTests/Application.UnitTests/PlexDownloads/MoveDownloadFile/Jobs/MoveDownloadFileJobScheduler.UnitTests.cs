@@ -89,6 +89,7 @@ public class MoveDownloadFileJobSchedulerUnitTests : BaseUnitTest<MoveDownloadFi
         // Arrange
         using var request = new CancellationTokenSource();
         var token = request.Token;
+        Action cancel = request.Cancel;
         var key = new DownloadTaskKey
         {
             Type = DownloadTaskType.MovieData,
@@ -131,7 +132,7 @@ public class MoveDownloadFileJobSchedulerUnitTests : BaseUnitTest<MoveDownloadFi
             .Callback(
                 (FireInstanceQuery _, CancellationToken completion) =>
                 {
-                    request.Cancel();
+                    cancel();
                     cancelledDuringWait = completion.IsCancellationRequested;
                 }
             )

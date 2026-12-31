@@ -114,6 +114,7 @@ public class PauseDownloadTaskCommandMovieUnitTests : BaseCommandUnitTest<PauseD
         });
         var queue = Mock.Create<DownloadQueue>();
         using var shutdown = new CancellationTokenSource();
+        var shutdownToken = shutdown.Token;
         var interrupted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource<Result>(TaskCreationOptions.RunContinuationsAsynchronously);
         var started = new TaskCompletionSource<DownloadTaskKey>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -132,7 +133,7 @@ public class PauseDownloadTaskCommandMovieUnitTests : BaseCommandUnitTest<PauseD
             .ReturnsAsync([])
             .Verifiable(Times.Once());
         scheduler
-            .Setup(x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), shutdown.Token))
+            .Setup(x => x.StartDownloadTaskJob(It.IsAny<DownloadTaskKey>(), shutdownToken))
             .Callback((DownloadTaskKey key, CancellationToken _) => started.TrySetResult(key))
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());

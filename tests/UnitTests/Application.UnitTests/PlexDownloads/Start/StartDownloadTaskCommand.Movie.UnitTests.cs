@@ -508,14 +508,14 @@ public class StartDownloadTaskCommandMovieUnitTests : BaseUnitTest<StartDownload
         var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
         dispatcher
             .Setup(x => x.GetLifecycleRevision(key.Id))
-            .Returns(() => real.GetLifecycleRevision(key.Id))
+            .Returns<Guid>(real.GetLifecycleRevision)
             .Verifiable(Times.Exactly(2));
         dispatcher
             .Setup(x =>
                 x.TryChangeStatusAsync(key, DownloadStatus.Paused, 0L, DownloadStatus.Queued, CancellationToken)
             )
-            .Returns(() =>
-                real.TryChangeStatusAsync(key, DownloadStatus.Paused, 0L, DownloadStatus.Queued, CancellationToken)
+            .Returns<DownloadTaskKey, DownloadStatus, long, DownloadStatus, CancellationToken, Result?>(
+                real.TryChangeStatusAsync
             )
             .Verifiable(Times.Once());
         var restoreError = new Error("Could not restore paused file");
