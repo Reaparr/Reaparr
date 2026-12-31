@@ -1,6 +1,7 @@
 using System.IO.Abstractions;
 using System.IO.Abstractions.TestingHelpers;
 using Autofac;
+using Microsoft.Data.Sqlite;
 using Reaparr.Data;
 using Reaparr.Data.Contracts;
 using Reaparr.Environment;
@@ -52,7 +53,9 @@ public class ReaparrDbContextManagerUnitTests : BaseUnitTest<ReaparrDbContextMan
     }
 
     [Test]
-    public async Task ShouldNotResetDatabase_WhenMigrationLockCleanupFails()
+    [Arguments(5)]
+    [Arguments(6)]
+    public async Task ShouldNotResetDatabase_WhenMigrationLockCleanupEncountersContention(int sqliteErrorCode)
     {
         // Arrange
         SetupDatabaseLock();
@@ -61,9 +64,10 @@ public class ReaparrDbContextManagerUnitTests : BaseUnitTest<ReaparrDbContextMan
         file.Setup(x => x.Exists(DatabasePath)).Returns(true).Verifiable(Times.Once());
         database.Setup(x => x.CanConnect()).Returns(true).Verifiable(Times.Once());
         database.Setup(x => x.IsInMemory()).Returns(false).Verifiable(Times.Once());
+        var failure = new SqliteException("Locked", sqliteErrorCode);
         database
             .Setup(x => x.ClearAbandonedMigrationLock())
-            .Returns(Result.Fail<int>("Locked"))
+            .Returns(Result.Fail<int>(new ExceptionalError(failure)))
             .Verifiable(Times.Once());
 
         // Act
@@ -72,8 +76,10 @@ public class ReaparrDbContextManagerUnitTests : BaseUnitTest<ReaparrDbContextMan
         // Assert
         result.IsFailed.ShouldBeTrue();
         result.Errors.Count.ShouldBe(1);
+        result.Errors.Single().ShouldBeOfType<ExceptionalError>().Exception.ShouldBeSameAs(failure);
         file.Verify();
         database.Verify();
+        database.Verify(x => x.CloseConnection(), Times.Never());
         database.Verify(x => x.EnsureDeleted(), Times.Never());
         database.Verify(x => x.Migrate(), Times.Never());
         Mock.Mock<IAuthDbContextDatabase>().Verify(x => x.Migrate(), Times.Never());
@@ -165,12 +171,34 @@ public class ReaparrDbContextManagerUnitTests : BaseUnitTest<ReaparrDbContextMan
     }
 
     [Test]
-    public async Task ShouldBackUpAndResetDatabase_WhenDatabaseCannotConnect()
+    [Arguments(null)]
+    [Arguments(11)]
+    [Arguments(26)]
+    public async Task ShouldBackUpAndResetDatabase_WhenConnectionFailsOrLockCleanupDetectsCorruption(
+        int? sqliteErrorCode
+    )
     {
         // Arrange
         SetupDatabaseLock();
-        Mock.Mock<IFile>().Setup(x => x.Exists(It.IsAny<string>())).Returns(true);
-        Mock.Mock<IFile>().Setup(x => x.Copy(It.IsAny<string>(), It.IsAny<string>())).Verifiable(Times.Exactly(3));
+        var database = Mock.Mock<IReaparrDbContextDatabase>();
+        database.Setup(x => x.CanConnect()).Returns(sqliteErrorCode.HasValue).Verifiable(Times.Once());
+        if (sqliteErrorCode.HasValue)
+        {
+            var failure = new SqliteException("Corrupt database", sqliteErrorCode.Value);
+            database.Setup(x => x.IsInMemory()).Returns(false).Verifiable(Times.Once());
+            database
+                .Setup(x => x.ClearAbandonedMigrationLock())
+                .Returns(Result.Fail<int>(new ExceptionalError(failure)))
+                .Verifiable(Times.Once());
+        }
+        var file = Mock.Mock<IFile>();
+        file.Setup(x => x.Exists(It.IsAny<string>())).Returns(true).Verifiable(Times.Exactly(5));
+        var reset = new MockSequence();
+        database.InSequence(reset).Setup(x => x.CloseConnection());
+        file.InSequence(reset).Setup(x => x.Copy(DatabasePath, It.IsAny<string>()));
+        file.InSequence(reset).Setup(x => x.Copy(DatabasePath + "-shm", It.IsAny<string>()));
+        file.InSequence(reset).Setup(x => x.Copy(DatabasePath + "-wal", It.IsAny<string>()));
+        database.InSequence(reset).Setup(x => x.EnsureDeleted()).Returns(Result.Ok(true));
         Mock.Mock<IDirectory>()
             .Setup(x => x.CreateDirectory(It.IsAny<string>()))
             .Returns(new Mock<IDirectoryInfo>().Object);
@@ -187,22 +215,21 @@ public class ReaparrDbContextManagerUnitTests : BaseUnitTest<ReaparrDbContextMan
         Mock.Mock<IReaparrDbContextDatabase>()
             .Setup(x => x.Optimize(It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.Ok(0));
-        Mock.Mock<IReaparrDbContextDatabase>().Setup(x => x.CanConnect()).Returns(false);
-        Mock.Mock<IReaparrDbContextDatabase>().Setup(x => x.EnsureDeleted()).Returns(Result.Ok(true));
-        Mock.Mock<IReaparrDbContextDatabase>().Setup(x => x.CloseConnection());
         Mock.Mock<IGeneralSettings>().SetupSet(x => x.FirstTimeSetup = true).Verifiable(Times.Once);
 
         // Act
         var result = await Sut.SetupAsync();
 
         // Assert
-        result.IsSuccess.ShouldBeTrue();
-        var mockDbContext = Mock.Mock<IReaparrDbContextDatabase>();
-        mockDbContext.Verify(x => x.CanConnect(), Times.Once);
-        mockDbContext.Verify(x => x.EnsureDeleted(), Times.Once); // Database is reset
-        mockDbContext.Verify(x => x.Migrate(), Times.Once); // Database is recreated after reset
-        Mock.Mock<IReaparrDbContextDatabase>().Verify(x => x.GetPendingMigrations(), Times.Once);
-        Mock.Mock<IAuthDbContextDatabase>().Verify(x => x.GetPendingMigrations(), Times.Once);
+        result.IsSuccess.ShouldBeTrue(result.ToString());
+        result.Errors.Count.ShouldBe(0);
+        file.Verify();
+        file.Verify(x => x.Copy(It.IsAny<string>(), It.IsAny<string>()), Times.Exactly(3));
+        database.Verify();
+        database.Verify(x => x.CloseConnection(), Times.Once());
+        database.Verify(x => x.EnsureDeleted(), Times.Once());
+        Mock.Mock<IAuthDbContextDatabase>().Verify();
+        Mock.Mock<IGeneralSettings>().Verify();
     }
 
     [Test]
