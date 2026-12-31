@@ -254,6 +254,41 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                     }
 
                     var snapshot = checkpoint;
+                    if (snapshot is { Chunks.Count: > 0 })
+                    {
+                        var artifact = GetResumeArtifactLength(snapshot);
+                        if (artifact.IsFailed)
+                        {
+                            var failure = artifact.ToResult();
+                            return await EndDownloadAsync(GetFailureStatus(failure), failure);
+                        }
+
+                        // The partial may have shrunk after the directory preflight.
+                        var lostResumeSavings =
+                            requiredBytes.Value < downloadTask.DataTotal && artifact.Value < downloadTask.DataTotal;
+                        if (lostResumeSavings || (attempt > 0 && artifact.Value < 0))
+                        {
+                            var space = await EnsureDownloadDirectoryAsync(downloadTask, downloadTask.DataTotal, token);
+                            if (space.IsCancelledOrFailed)
+                                return await DirectoryFailureAsync(space);
+                        }
+
+                        if (artifact.Value < 0)
+                        {
+                            var reset = await _downloadTaskUpdateDispatcher.ResetProgressAsync(
+                                downloadTaskKey,
+                                _revision,
+                                downloadTask.DataTotal,
+                                token
+                            );
+                            if (reset.IsCancelledOrFailed)
+                                return reset.LogIfFailed();
+                            _revision++;
+                            checkpoint = null;
+                            snapshot = null;
+                        }
+                    }
+
                     var progressGate = new Lock();
                     DownloadProgressChangedEventArgs? pending = null;
                     var completed = false;
@@ -311,14 +346,18 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                     var completionSource = new TaskCompletionSource<AsyncCompletedEventArgs>(
                         TaskCreationOptions.RunContinuationsAsynchronously
                     );
-                    void OnDownloadCompleted(object? _, AsyncCompletedEventArgs args)
+                    void CloseProgress(bool discardPending)
                     {
                         lock (progressGate)
                         {
                             completed = true;
-                            if (!args.Cancelled && args.Error is null)
+                            if (discardPending)
                                 pending = null;
                         }
+                    }
+                    void OnDownloadCompleted(object? _, AsyncCompletedEventArgs args)
+                    {
+                        CloseProgress(!args.Cancelled && args.Error is null);
                         completionSource.TrySetResult(args);
                     }
                     _downloader.DownloadProgressChanged += OnProgress;
@@ -335,45 +374,6 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                                 snapshot?.SaveProgress ?? 0,
                                 snapshot?.Chunks.Count ?? 0
                             );
-                        if (snapshot is { Chunks.Count: > 0 })
-                        {
-                            var artifact = GetResumeArtifactLength(snapshot);
-                            if (artifact.IsFailed)
-                            {
-                                var failure = artifact.ToResult();
-                                return await EndDownloadAsync(GetFailureStatus(failure), failure);
-                            }
-
-                            // The partial may have shrunk after the directory preflight.
-                            var lostResumeSavings =
-                                requiredBytes.Value < downloadTask.DataTotal && artifact.Value < downloadTask.DataTotal;
-                            if (lostResumeSavings || (attempt > 0 && artifact.Value < 0))
-                            {
-                                var space = await EnsureDownloadDirectoryAsync(
-                                    downloadTask,
-                                    downloadTask.DataTotal,
-                                    token
-                                );
-                                if (space.IsCancelledOrFailed)
-                                    return await DirectoryFailureAsync(space);
-                            }
-
-                            if (artifact.Value < 0)
-                            {
-                                var reset = await _downloadTaskUpdateDispatcher.ResetProgressAsync(
-                                    downloadTaskKey,
-                                    _revision,
-                                    downloadTask.DataTotal,
-                                    token
-                                );
-                                if (reset.IsCancelledOrFailed)
-                                    return reset.LogIfFailed();
-                                _revision++;
-                                checkpoint = null;
-                                snapshot = null;
-                            }
-                        }
-
                         // Both overloads call Clear() themselves, but a fresh transfer still inherits the old chunks.
                         if (attempt > 0 && snapshot is not { Chunks.Count: > 0 })
                             _downloader.Package.ClearChunks();
@@ -385,8 +385,7 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                             attemptDownloadUrl.DownloadUrl,
                             token
                         );
-                        lock (progressGate)
-                            completed = true;
+                        CloseProgress(discardPending: false);
                         // Drain the last writer event before a retry or status transition can discard it.
                         FlushProgress();
                         if (downloadResult.IsCancelledOrFailed)

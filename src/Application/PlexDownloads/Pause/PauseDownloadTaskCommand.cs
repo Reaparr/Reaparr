@@ -59,7 +59,7 @@ public class PauseDownloadTaskCommandHandler : ICommandHandler<PauseDownloadTask
         var manual = !command.AutoPause && !command.DownloadOnly;
         using var deferred = manual ? _admission.DeferQueue(key.PlexServerId) : null;
         var continueMoveQueue = false;
-        using var moveDeferred = !command.DownloadOnly
+        var moveDeferred = !command.DownloadOnly
             ? _admission.DeferMoveQueue(() => continueMoveQueue = true)
             : null;
         try

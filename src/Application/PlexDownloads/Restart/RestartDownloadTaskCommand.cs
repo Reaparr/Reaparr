@@ -58,7 +58,7 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
 
         using var deferred = _admission.DeferQueue(downloadTaskKey.PlexServerId);
         var continueMoveQueue = false;
-        using var moveDeferred = _admission.DeferMoveQueue(() => continueMoveQueue = true);
+        var moveDeferred = _admission.DeferMoveQueue(() => continueMoveQueue = true);
         var refreshSnapshot = false;
         var queueCheckPending = false;
         var completed = false;
@@ -110,7 +110,6 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
                 return ResultExtensions.EntityNotFound(nameof(DownloadTaskGeneric), downloadTaskKey.Id).LogWarning();
 
             completed = true;
-            queueCheckPending = false;
             await _eventPublisher.PublishAsync(
                 new CheckDownloadQueueEvent(downloadTaskKey.PlexServerId),
                 CancellationToken.None
@@ -119,18 +118,20 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
         }
         finally
         {
-            // Restore the parent rollup if a group restart aborted before any child transition updated it.
-            if (!completed && markedGroupRestarting)
+            using (moveDeferred)
             {
-                var rollup = await Result.Try(() =>
-                    _dbContext.DetermineDownloadStatus(downloadTaskKey, CancellationToken.None)
-                );
-                if (rollup.IsSuccess && rollup.Value.Count > 0)
-                    _downloadTaskUpdateDispatcher.NotifyFileTransferProgress(downloadTaskKey);
-                else
-                    rollup.LogIfFailed();
+                // Restore the parent rollup if a group restart aborted before any child transition updated it.
+                if (!completed && markedGroupRestarting)
+                {
+                    var rollup = await Result.Try(() =>
+                        _dbContext.DetermineDownloadStatus(downloadTaskKey, CancellationToken.None)
+                    );
+                    if (rollup.IsSuccess && rollup.Value.Count > 0)
+                        _downloadTaskUpdateDispatcher.NotifyFileTransferProgress(downloadTaskKey);
+                    else
+                        rollup.LogIfFailed();
+                }
             }
-            moveDeferred.Dispose();
             if (continueMoveQueue)
             {
                 var moveQueueResult = await Result.Try(() =>
@@ -139,7 +140,7 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
                 moveQueueResult.LogIfFailed();
             }
             // A later child can fail or be cancelled after an earlier file was durably queued.
-            if (queueCheckPending)
+            if (!completed && queueCheckPending)
             {
                 var wake = await Result.Try(() =>
                     _eventPublisher.PublishAsync(
