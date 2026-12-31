@@ -2,7 +2,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vi
 import { createPinia, setActivePinia, type Pinia } from 'pinia';
 import { mountSuspended } from '@nuxt/test-utils/runtime';
 import { createI18n } from 'vue-i18n';
-import dayjs from 'dayjs';
+import { subDays } from 'date-fns';
 import { baseSetup, baseVars, getAxiosMock, subscribeSpyTo } from '@services-test-base';
 import { generatePlexLibrariesFromPlexServers, generatePlexServers, generateResultDTO, Seed } from '@mock';
 import { PlexLibraryPaths, PlexServerPaths } from '@api-urls';
@@ -46,11 +46,11 @@ describe('LibraryAccessTimelineOverview local filters', () => {
 		const [recentLibrary, olderLibrary] = libraries.filter((library) => library.plexServerId === serverA.id);
 		const otherLibrary = libraries.find((library) => library.plexServerId === serverB.id)!;
 		if (!recentLibrary || !olderLibrary) throw new Error('Expected two libraries on the first server');
-		const now = dayjs();
+		const now = new Date();
 		const histories = [
-			{ accountId: 101, library: recentLibrary, grantedAt: now.subtract(5, 'day').toISOString(), revokedAt: now.subtract(3, 'day').toISOString() },
-			{ accountId: 102, library: olderLibrary, grantedAt: now.subtract(20, 'day').toISOString(), revokedAt: now.subtract(10, 'day').toISOString() },
-			{ accountId: 103, library: otherLibrary, grantedAt: now.subtract(4, 'day').toISOString(), revokedAt: now.subtract(2, 'day').toISOString() },
+			{ accountId: 101, library: recentLibrary, grantedAt: subDays(now, 5).toISOString(), revokedAt: subDays(now, 3).toISOString() },
+			{ accountId: 102, library: olderLibrary, grantedAt: subDays(now, 20).toISOString(), revokedAt: subDays(now, 10).toISOString() },
+			{ accountId: 103, library: otherLibrary, grantedAt: subDays(now, 4).toISOString(), revokedAt: subDays(now, 2).toISOString() },
 		];
 		let timeline: PlexLibraryAccessTimelineDTO = {
 			currentState: [],
@@ -86,7 +86,7 @@ describe('LibraryAccessTimelineOverview local filters', () => {
 		const [serverFilter, libraryFilter] = wrapper.findAllComponents({ name: 'QSelect' });
 		const zoomFilter = wrapper.findComponent({ name: 'QBtnToggle' });
 		vi.useFakeTimers();
-		vi.setSystemTime(now.toDate());
+		vi.setSystemTime(now);
 
 		// Act and assert: each public control updates the real store's interval selection.
 		serverFilter!.vm.$emit('update:modelValue', serverA.id);
