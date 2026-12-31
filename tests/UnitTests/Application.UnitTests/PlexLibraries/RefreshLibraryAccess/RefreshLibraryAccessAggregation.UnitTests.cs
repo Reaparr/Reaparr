@@ -135,8 +135,14 @@ public class RefreshLibraryAccessAggregationUnitTests : BaseUnitTest<RefreshLibr
                 .Setup(x => x.Send(new GetLibrarySectionsCommand(id, accountId), CancellationToken))
                 .ReturnsAsync(offline)
                 .Verifiable(specificServer && id != ids[0] ? Times.Never() : Times.Once());
+        var sink = new Mock<Serilog.Core.ILogEventSink>();
+        await using var logger = new Serilog.LoggerConfiguration()
+            .MinimumLevel.Warning()
+            .WriteTo.Sink(sink.Object)
+            .CreateLogger();
+        var handler = new RefreshLibraryAccessHandler(logger, executor.Object, IDbContext, executor.Object);
 
-        var result = await Sut.ExecuteAsync(
+        var result = await handler.ExecuteAsync(
             new RefreshLibraryAccessCommand(accountId, specificServer ? ids[0] : 0),
             CancellationToken
         );
@@ -159,6 +165,11 @@ public class RefreshLibraryAccessAggregationUnitTests : BaseUnitTest<RefreshLibr
             x => x.Send(It.IsAny<AddOrUpdatePlexLibrariesCommand>(), It.IsAny<CancellationToken>()),
             Times.Never
         );
+        sink.Verify(
+            x => x.Emit(It.Is<Serilog.Events.LogEvent>(e => e.Level == Serilog.Events.LogEventLevel.Warning)),
+            Times.Exactly(specificServer ? 1 : 2)
+        );
+        sink.VerifyNoOtherCalls();
     }
 
     [Test]

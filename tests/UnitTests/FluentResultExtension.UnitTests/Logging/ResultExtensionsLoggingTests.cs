@@ -570,12 +570,16 @@ public class ResultExtensionsLoggingTests : BaseUnitTest
     }
 
     [Test]
-    public void ShouldDemoteTimeoutToWarning_WhenLogIfFailedIsCalledOn408Error()
+    [Arguments(false)]
+    [Arguments(true)]
+    public void ShouldDemoteTimeoutToWarning_WhenLogIfFailedIsCalledOnTimeout(bool gateway)
     {
         using (TestCorrelator.CreateContext())
         {
             // Arrange
-            var result = ResultExtensions.Create408RequestTimeoutError("Request timed out");
+            var result = gateway
+                ? ResultExtensions.Create504GatewayTimeoutResult("Request timed out")
+                : ResultExtensions.Create408RequestTimeoutError("Request timed out");
 
             // Act
             var returned = ResultExtensions.LogIfFailed(result);
