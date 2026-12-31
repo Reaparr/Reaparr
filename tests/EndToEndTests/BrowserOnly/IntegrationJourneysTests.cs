@@ -255,9 +255,12 @@ public sealed class IntegrationJourneysTests
                     IntegrationId = Guid.Parse(id), Stage = IntegrationSetupProgressStage.Done, IsRunning = false, IsSuccess = true,
                 });
                 await Expect(page.GetByTestId("integration-setup-step-done")).ToHaveAttributeAsync("data-status", "success");
-                var refreshed = page.WaitForResponseAsync(r => r.Url == app.Url("/api/Integration"));
-                finishSetup.TrySetResult();
-                (await refreshed).Status.ShouldBe(200);
+                var refreshed = await page.RunAndWaitForResponseAsync(() =>
+                {
+                    finishSetup.SetResult();
+                    return Task.CompletedTask;
+                }, r => r.Request.Method == "GET" && r.Url == app.Url("/api/Integration"));
+                refreshed.Status.ShouldBe(200);
                 await Expect(page.GetByTestId("integration-setup-step-done")).ToHaveAttributeAsync("data-status", "success");
                 await page.GetByTestId("integration-setup-dialog").GetByTestId("dialog-close-button").ClickAsync();
                 await Expect(page.GetByTestId("integration-setup-dialog")).ToBeHiddenAsync();
@@ -324,9 +327,11 @@ public sealed class IntegrationJourneysTests
                     await Expect(page.GetByTestId("integration-save")).ToBeDisabledAsync();
                 }
                 await Loading();
-                var late = page.WaitForResponseAsync(r => r.Request.Method == "GET" && r.Url == app.Url($"/api/Integration/{provider}/{firstId}"));
-                releaseFirst.SetResult();
-                var firstResponse = await late;
+                var firstResponse = await page.RunAndWaitForResponseAsync(() =>
+                {
+                    releaseFirst.SetResult();
+                    return Task.CompletedTask;
+                }, r => r.Request.Method == "GET" && r.Url == app.Url($"/api/Integration/{provider}/{firstId}"));
                 firstResponse.Status.ShouldBe(200);
                 await BrowserApp.WaitForRequestSettlementAsync(page, firstResponse.Request);
                 await Loading();

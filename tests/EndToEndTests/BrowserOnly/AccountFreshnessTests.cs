@@ -96,9 +96,12 @@ public sealed class AccountFreshnessTests
                 await page.GetByTestId("account-form-password-input").FillAsync("NewPassword123!");
                 await validate.ClickAsync();
                 await Expect(page.GetByTestId("account-form-username-input")).ToHaveValueAsync("new-provider-user");
-                var oldResponse = page.WaitForResponseAsync(response => response.Request == oldRequest);
-                releaseOld.SetResult();
-                var payload = (await (await oldResponse).JsonAsync()).ShouldNotBeNull();
+                var oldResponse = await page.RunAndWaitForResponseAsync(() =>
+                {
+                    releaseOld.SetResult();
+                    return Task.CompletedTask;
+                }, response => response.Request == oldRequest);
+                var payload = (await oldResponse.JsonAsync()).ShouldNotBeNull();
                 payload.GetProperty("value").GetProperty("username").GetString().ShouldBe("stale-provider-user");
                 await page.EvaluateAsync("() => new Promise(resolve => requestAnimationFrame(resolve))");
             }
