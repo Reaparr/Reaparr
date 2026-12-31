@@ -17,7 +17,7 @@ export function diagnostics(log, step) {
   for (const raw of log.split('\n')) {
     const line = raw.replace(/^\S+Z\s+/, '').replace(/\x1b\[[0-9;]*m/g, '').trim();
     if (/^(?:##\[command\]|echo |printf |\$)/.test(line)) continue;
-    const path = line.match(/\b((?:src|tests|tools)\/[\w./-]+\.(?:cs|csproj|ts|vue|js|mjs|json))(?:\(|:)?(\d+)?/)?.slice(1);
+    const path = line.match(/\b((?:src|tests|tools)\/[\w./-]+\.(?:csproj|cs|ts|vue|json|js|mjs))(?=$|[\s(:,\]])(?:[(:](\d+))?/)?.slice(1);
     if (path) file = path[0];
     const code = line.match(/\b((?:CS|NU|MSB|TS|NETSDK|CA|RCS)\d{3,})\b/)?.[1]
       ?? line.match(/^(?:warning|error): ([\w.-]+) /)?.[1]

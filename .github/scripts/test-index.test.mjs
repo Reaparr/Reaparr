@@ -31,6 +31,12 @@ test('LPT preserves fixture inventory, excludes full stack and rejects isolated 
   assert.equal(recommend([run(90, 'A')], 'browser'), null);
 });
 
+test('diagnostics keep complete project and JSON locations, not extension prefixes', () => {
+  const rows = diagnostics(`src/Project.csproj(10,2): error NU1000: missing package
+src/config.json:15: error TS1001: invalid config
+tests/file.js.map:7: error TS1002: invalid map`, 'build');
+  assert.deepEqual(rows.map(row => row.source), ['src/Project.csproj:10', 'src/config.json:15', null]);
+});
 test('non-test diagnostics retain codes and locations without copying log secrets', () => {
   const data = diagnostics(`2026-01-03T03:04:05Z /runner/src/Foo.cs(38,4): error CS1000 token=private
 error NU1000: missing package
