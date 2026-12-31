@@ -93,7 +93,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     nugetHitRate: setups.length ? setups.filter(item => item.cacheHit).length / setups.length : null };
   const history = timing && run.run_attempt === 1 ? optional(() => priorRuns(run, timing)) : null;
   const indices = history?.map(row => row.index).filter(Boolean) ?? [];
-  const recommendations = Object.fromEntries(['browser', 'vitest', 'integration'].map(family => [family, optional(() => recommend(indices, family))]));
+  const recommendations = Object.fromEntries(['browser', 'vitest', 'integration'].map(family =>
+    [family, optional(() => recommend({ jobs, inventory }, indices, family))]));
   const missing = jobs.filter(j => ['missing', 'unavailable'].includes(j.evidence));
   const failed = jobs.filter(j => j.conclusion === 'failure');
   for (const [suite, prefix] of [['vitest', 'Front-End-Unit-Tests'], ['browser', 'Front-End-Integration-Tests'], ['integration', 'Back-End-Integration-Tests']]) {

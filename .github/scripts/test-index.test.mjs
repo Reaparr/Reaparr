@@ -23,12 +23,29 @@ test('LPT preserves fixture inventory, excludes full stack and rejects isolated 
   const run = (cost, third = 'C') => ({ jobs: [{ A: cost, B: 80 }, { [third]: 40 }, { Z: 999 }].map((fixtures, i) => ({
     name: `Front-End-Integration-Tests (${i === 2 ? 'full-stack' : `browser-${i}`})`, conclusion: 'success', report: { fixtures },
   })) });
-  const plan = recommend([run(90), run(100), run(9000), run(10, 'D')], 'browser');
+  const current = run(80);
+  current.inventory = { browser: { total: 4, shards: [1, 2, 1] } };
+  for (const { report } of current.jobs) report.summary = { total: Object.keys(report.fixtures).length, failed: 0 };
+  const history = [run(90), run(100), run(9000), run(10, 'D')];
+  const plan = recommend(current, history, 'browser');
   assert.equal(plan.samples, 3);
   assert.equal(plan.rebalance, true);
   assert.deepEqual(plan.proposed, [{ fixtures: ['A'], ms: 100 }, { fixtures: ['B', 'C'], ms: 120 }]);
-  assert.equal(recommend([run(9000)], 'browser').rebalance, false);
-  assert.equal(recommend([run(90, 'A')], 'browser'), null);
+  assert.equal(recommend(current, [run(9000)], 'browser').rebalance, false);
+  assert.equal(recommend(current, [run(90, 'A')], 'browser'), null);
+  current.jobs[0].report.fixtures = { B: 80, C: 40 };
+  current.jobs[1].report.fixtures = { A: 90 };
+  const balanced = recommend(current, history, 'browser');
+  assert.deepEqual(balanced.currentMs, [120, 100]);
+  assert.equal(balanced.rebalance, false);
+  current.jobs[1].report.fixtures = { New: 90 };
+  assert.equal(recommend(current, history, 'browser'), null);
+  current.jobs[1].report.fixtures = { A: 90 };
+  current.jobs[1].conclusion = 'failure';
+  assert.equal(recommend(current, history, 'browser'), null);
+  current.jobs[1].conclusion = 'success';
+  current.jobs.pop();
+  assert.equal(recommend(current, history, 'browser'), null);
 });
 
 test('diagnostics keep complete project and JSON locations, not extension prefixes', () => {
