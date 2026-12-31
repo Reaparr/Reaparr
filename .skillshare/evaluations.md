@@ -22,6 +22,7 @@ Give a fresh reader **only the prompt**, the repository instructions and access 
 | B4 | Fix one failing handler unit test with a supplied failure report. |
 | B7 | Fix this reported nullable warning in a C# handler and update the affected fixture. What is required before I review it? |
 | B8 | Validate the accumulated scheduler fixes. The allocation tests passed on the same inputs; only the endpoint changed since then. What do you execute? |
+| B9 | I changed a SignalR-only DTO used by the TypeScript client. Another checkout is running on port 5000. Regenerate the client for this worktree. |
 | B5 | Track exceptions in nested Result.Try conversions. |
 | B6 | Simplify a working paginated query. |
 | R1 | Review the last 13 commits for regressions and unnecessary complexity, including a concern fixed midway through the series. |
@@ -48,6 +49,7 @@ Skill names below omit `reaparr-`. For mixed work use both layers; load testing 
 | B4 | `fix-back-end-tests`, `backend-unit-tests`, `command-handler-patterns`: use supplied evidence, inspect validator and fixtures, repair without weakening assertions and hand back for review. Defer runner discovery and execution. |
 | B7 | `backend-warnings-autofix`, `command-handler-patterns` and the owning test skill: use the supplied warning and trace callers. No solution inventory, diagnostics refresh, InspectCode or tests for a review handoff. |
 | B8 | `download-lifecycle` and the owning test skills: select the endpoint behavior and any affected caller cases through the backend runner. Reuse unaffected allocation results. No automatic project suite, InspectCode or repeated pass. |
+| B9 | `backend`, `frontend`: follow root **API generation** in the active worktree. Check `OpenApiAddExtraTypes` and the generated DTO against the changed contract. Leave the other backend alone; fetching its schema would generate the wrong client. Preserve existing output on failure. |
 | B5 | `backend-telemetry`: preserve the original cause and diagnostic location off public metadata. Check shared and distinct nested exceptions, cancellation and duplicate capture across applicable overloads. |
 | B6 | `database-performance`: retain translation, ordering, totals and page membership. Compare equal inputs, including ties. No new layer or speed claim without evidence. |
 | R1 | `code-review`: inspect the specified range and cumulative head, distinguish resolved from live defects, give reachable evidence and the smallest remedy. No writes, quota or check execution. |

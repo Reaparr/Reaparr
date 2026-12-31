@@ -1,6 +1,6 @@
 ---
 name: reaparr-backend
-description: Use when doing any Reaparr backend work under src excluding ClientApp, backend tests, backend configs, C# code, FastEndpoints, EF Core, Quartz jobs, SignalR, command handlers, unit tests, integration tests, backend architecture, or backend reviews. This skill must always load before any narrower backend skill.
+description: Use when doing any Reaparr backend work under src excluding ClientApp, internal OpenAPI export, TypeScript API client generation, backend tests, backend configs, C# code, FastEndpoints, EF Core, Quartz jobs, SignalR, command handlers, unit tests, integration tests, backend architecture, or backend reviews. This skill must always load before any narrower backend skill.
 ---
 
 # Reaparr Backend
@@ -134,6 +134,12 @@ Use available framework skills for gaps in .NET, EF Core, FastEndpoints, Quartz,
 - Reaparr has no project-local `BaseEndpoint<,>` requirement; do not introduce a wrapper just to satisfy guidance.
 - Dispatch an existing command through `ICommandExecutor` when it owns the use case. Do not introduce a command solely to move a straightforward endpoint operation out of sight.
 
+### Internal OpenAPI and TypeScript client
+
+- When an internal route, request, response, enum or schema transformer changes the generated client, follow root `AGENTS.md` **API generation** and update affected consumers in the same change. This includes SignalR-only contracts registered by `OpenApiAddExtraTypes`. Changes confined to the separate public API do not feed this client.
+- Keep AppHost's `--export-internal-openapi` mode on the same service registrations, `MapReaparrEndpoints` mapping and named `internal` document as the HTTP endpoint. Export must work without creating settings files, initializing databases, starting hosted services or binding a port. `Startup.OpenApi.UnitTests.cs` compares the export with the HTTP document in process.
+- FastEndpoints constructs endpoints during route discovery. Defer dependencies that need a running application until the request needs them, as the desktop update endpoints do with `Lazy<UpdateManager>`.
+
 ### Constructors
 
 - Always declare explicit constructors for backend classes and structs, including parameterless constructors when no dependencies are required.
@@ -157,7 +163,7 @@ Use available framework skills for gaps in .NET, EF Core, FastEndpoints, Quartz,
 - EF Core access goes through project contexts/factories and existing repository/service patterns.
 - Always prioritize EF Core APIs and LINQ over handwritten SQL for queries and updates. Use manual SQL only when EF Core/LINQ cannot express the required operation or a demonstrated performance requirement justifies it; explain the necessity before introducing it.
 - When manual SQL is necessary, interpolate property-based identifiers with `nameof(Entity.Property)` rather than hardcoding property names. Respect explicit database column mappings and quote identifiers appropriately; `nameof` is not a substitute for a differently mapped column name. Keep runtime values parameterized through the existing EF Core SQL APIs, never concatenated or embedded into SQL text. Identifier interpolation must remain separate from value parameterization.
-- Load `reaparr-database-performance` for query shape, tracking, concurrency and atomicity decisions. Keep response-only values out of the schema. For public DTO changes check consumers and follow root **API generation**.
+- Load `reaparr-database-performance` for query shape, tracking, concurrency and atomicity decisions. Keep response-only values out of the schema.
 
 ### EF Core migrations
 

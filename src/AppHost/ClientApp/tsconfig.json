@@ -1,6 +1,7 @@
 {
 	// https://nuxt.com/docs/guide/concepts/typescript
 	"extends": "./.nuxt/tsconfig.json",
+	"files": ["./generate-api-ts.ts"],
 	"compilerOptions": {
 			"sourceMap": true,
 		"noImplicitAny": true,

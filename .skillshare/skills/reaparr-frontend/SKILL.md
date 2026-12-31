@@ -14,7 +14,8 @@ Load this skill first, then load narrower skills when the task matches.
 | Task | Load next |
 | --- | --- |
 | Vue SFCs, components, pages, composables, styling, UI behavior | `reaparr-frontend-components` |
-| Pinia stores, store setup, state, actions, getters, generated API endpoints, SignalR subscriptions, RxJS observable flows | `reaparr-pinia-store` |
+| Regenerating the TypeScript API client or changing its OpenAPI source | Root `AGENTS.md` **API generation** and `reaparr-backend` **Internal OpenAPI and TypeScript client** |
+| Pinia stores, store setup, state, actions, getters, consuming generated endpoints, SignalR subscriptions, RxJS observable flows | `reaparr-pinia-store` |
 | Frontend Vitest unit tests under `src/AppHost/ClientApp/tests/` | `reaparr-frontend-unit-tests` |
 | Playwright C# journeys, browser fixtures, focused runs and CI | `reaparr-frontend-integration-tests` |
 | Regression, diff or simplicity review | `reaparr-code-review` |
@@ -26,7 +27,7 @@ Use available generic framework skills only for gaps, not to replace project con
 
 ## Before writing or reviewing code
 
-1. Trace the actual user action from `src/pages` or `src/components` through `src/store` to the request, generated DTO (`@dto`) or live event and back to the rendered state. Check existing actions and `src/types/api` before adding a request. Confirm the wire payload before blaming reactivity. Regenerate changed contracts via root **API generation**, never patch generated files.
+1. Trace the actual user action from `src/pages` or `src/components` through `src/store` to the request, generated DTO (`@dto`) or live event and back to the rendered state. Check existing actions and `src/types/api` before adding a request. Confirm the wire payload before blaming reactivity.
 2. Render existing facts directly. Prefer a stable field on the initial resource to a second lookup, parallel ID map or larger progress message. Keep one owner for aggregation, eligibility and telemetry. Browser intent and backend outcome are different facts. Do not reconstruct a backend outcome from a click.
 3. Keep local interaction state local. Shared domain state, requests, invalidation and event reconciliation belong in the owning Pinia store, not new event buses or a page-level duplicate. Extract a composable for reusable behavior, not a forwarding call. Avoid identity-only computed wrappers and broad watchers that refetch on unrelated changes.
 4. For asynchronous work distinguish submission, acceptance, terminal outcome and refresh. Check duplicate clicks, slow requests, errors and newer events overtaking old responses where reachable. Keep independent screens usable; a failed request must not leave controls permanently busy or report completion.
