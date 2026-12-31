@@ -62,7 +62,7 @@ public class MoveDownloadFileJob : IJob
         {
             context.SetResult(JobStatus.Failed, payloadResult);
             payloadResult.LogError();
-            await QueueNextAsync();
+            await QueueNextAsync(null);
             return;
         }
 
@@ -73,12 +73,12 @@ public class MoveDownloadFileJob : IJob
         _telemetry.SetMoveDownloadJobContext(downloadTaskKey, retryCount);
         var captureTerminalException = true;
 
-        async Task QueueNextAsync()
+        async Task QueueNextAsync(Guid? executingFileId)
         {
             // An individual job cancellation must not cancel continuation of unrelated waiting moves.
             // The queue itself refuses new work once host shutdown begins.
             var queueResult = await Result.Try(() =>
-                _moveDownloadFileQueue.CheckMoveDownloadFileJobQueue(CancellationToken.None)
+                _moveDownloadFileQueue.CheckMoveDownloadFileJobQueue(CancellationToken.None, executingFileId)
             );
             queueResult.LogIfFailed();
         }
@@ -96,7 +96,6 @@ public class MoveDownloadFileJob : IJob
             if (currentTask is null)
             {
                 ResultExtensions.EntityNotFound(nameof(DownloadTaskGeneric), downloadTaskKey.Id).LogWarning();
-                await QueueNextAsync();
                 return Result.Ok();
             }
 
@@ -120,7 +119,6 @@ public class MoveDownloadFileJob : IJob
                         downloadTaskKey,
                         currentTask.DownloadStatus
                     );
-                await QueueNextAsync();
                 return Result.Ok();
             }
 
@@ -145,16 +143,6 @@ public class MoveDownloadFileJob : IJob
                         nameof(downloadTaskKey),
                         downloadTaskKey.Id
                     );
-                var status = await _dbContext.GetDownloadStatusAsync(downloadTaskKey);
-                if (
-                    status
-                    is null
-                        or DownloadStatus.MovePaused
-                        or DownloadStatus.AutoMovePaused
-                        or DownloadStatus.Stopped
-                        or DownloadStatus.Completed
-                )
-                    await QueueNextAsync();
                 return moveResult.ToResult();
             }
 
@@ -192,13 +180,14 @@ public class MoveDownloadFileJob : IJob
                 return failure;
             }
 
-            var downloadTask = await _dbContext.GetDownloadTaskFileAsync(downloadTaskKey, CancellationToken.None);
-            if (downloadTask is null)
+            // A server or library may have been disabled mid-move; check status without IsEnabled joins.
+            var finalStatus = await _dbContext.GetDownloadStatusAsync(downloadTaskKey);
+            if (finalStatus is null)
             {
                 return ResultExtensions.EntityNotFound(nameof(DownloadTaskGeneric), downloadTaskKey.Id).LogError();
             }
 
-            if (downloadTask.DownloadStatus is DownloadStatus.MoveFinished)
+            if (finalStatus is DownloadStatus.MoveFinished)
             {
                 var output = moveResult.Value;
                 var (committed, completionResult) = await _downloadTaskUpdateDispatcher.OnFileMovedAsync(
@@ -207,13 +196,7 @@ public class MoveDownloadFileJob : IJob
                     output.FinalBytes
                 );
                 if (!committed)
-                {
-                    if (completionResult.IsCancelledOrFailed)
-                        return completionResult;
-
-                    await QueueNextAsync();
-                    return Result.Ok();
-                }
+                    return completionResult;
 
                 // Clean up the Download task folders
                 var cleanupResult = await _commandExecutor.Send(
@@ -228,12 +211,11 @@ public class MoveDownloadFileJob : IJob
                             nameof(MoveDownloadFileJob),
                             downloadTaskKey
                         );
-                    // Merging a cancellation would mask a failure and bypass the failure continuation.
+                    // Merging a cancellation would mask the other operation's failure.
                     var other = cleanupResult.IsCancelled ? completionResult : cleanupResult;
                     if (other.IsFailed && !other.IsCancelled)
                         return other;
 
-                    await QueueNextAsync();
                     return completionResult.IsCancelled ? completionResult : cleanupResult;
                 }
 
@@ -246,7 +228,6 @@ public class MoveDownloadFileJob : IJob
                 }
             }
 
-            await QueueNextAsync();
             return Result.Ok();
         });
 
@@ -270,7 +251,8 @@ public class MoveDownloadFileJob : IJob
             executionResult.LogError();
             if (captureTerminalException)
                 _telemetry.CaptureErrors(executionResult, TelemetryActivity.MoveDownloadJob);
-            await QueueNextAsync();
         }
+
+        await QueueNextAsync(downloadTaskKey.Id);
     }
 }

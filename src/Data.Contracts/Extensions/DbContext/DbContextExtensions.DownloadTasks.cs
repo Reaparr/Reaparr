@@ -258,12 +258,12 @@ public static partial class DbContextExtensions
     )
         where T : DownloadTaskFileBase
     {
-        var excludedIds = excludedKeys.Where(x => x.Type == type).Select(x => x.Id).ToList();
+        var excludedIds = excludedKeys.Where(x => x.Type == type).Select(x => x.Id).Distinct().ToArray();
         var directoryMetas = await query
             .Where(x =>
                 x.DownloadStatus != DownloadStatus.Completed
                 && x.DownloadStatus != DownloadStatus.Deleted
-                && (excludedIds.Count == 0 || !excludedIds.Contains(x.Id))
+                && (excludedIds.Length == 0 || !EF.Parameter(excludedIds).Contains(x.Id))
             )
             .Select(x => x.DirectoryMeta)
             .ToListAsync(cancellationToken);
@@ -644,15 +644,15 @@ public static partial class DbContextExtensions
         async Task AddFilesAsync<T>(IQueryable<T> set, DownloadTaskType dataType)
             where T : DownloadTaskFileBase
         {
-            var ids = byType[dataType].Distinct().ToList();
-            if (ids.Count == 0)
+            var ids = byType[dataType].Distinct().ToArray();
+            if (ids.Length == 0)
                 return;
 
             if (includeDisabledLibraries || dataType == DownloadTaskType.PhotoAsset)
                 set = set.IgnoreQueryFilters(["IsEnabled"]);
 
             files.AddRange(
-                await set.Where(x => ids.Contains(x.Id))
+                await set.Where(x => EF.Parameter(ids).Contains(x.Id))
                     .Include(x => x.PlexServer)
                     .Include(x => x.PlexLibrary)
                     .ToListAsync(cancellationToken)
@@ -1554,110 +1554,26 @@ public static partial class DbContextExtensions
         }
     }
 
-    public static async Task UpdateDownloadFileTransferProgress(
+    public static Task<int> UpdateDownloadFileTransferProgress(
         this IReaparrDbContext dbContext,
         DownloadTaskKey key,
         IDownloadFileTransferProgress progress,
+        DownloadStatus expectedStatus,
         CancellationToken cancellationToken = default
     )
     {
         switch (key.Type)
         {
             case DownloadTaskType.MovieData:
-                await dbContext
-                    .DownloadTaskMovieFile.Where(x => x.Id == key.Id)
-                    .ExecuteUpdateAsync(
-                        p =>
-                            p.SetProperty(x => x.FileTransferSpeed, progress.FileTransferSpeed)
-                                .SetProperty(x => x.FileDataTransferred, progress.FileDataTransferred)
-                                .SetProperty(
-                                    x => x.CurrentFileTransferBytesOffset,
-                                    progress.CurrentFileTransferBytesOffset
-                                )
-                                .SetProperty(x => x.TimeRemaining, progress.TimeRemaining)
-                                .SetProperty(
-                                    x => x.Percentage,
-                                    x => x.DataTotal > 0 ? progress.FileDataTransferred * 100m / x.DataTotal : 0m
-                                ),
-                        cancellationToken
-                    );
-                break;
+                return UpdateAsync(dbContext.DownloadTaskMovieFile);
             case DownloadTaskType.EpisodeData:
-                await dbContext
-                    .DownloadTaskTvShowEpisodeFile.Where(x => x.Id == key.Id)
-                    .ExecuteUpdateAsync(
-                        p =>
-                            p.SetProperty(x => x.FileTransferSpeed, progress.FileTransferSpeed)
-                                .SetProperty(x => x.FileDataTransferred, progress.FileDataTransferred)
-                                .SetProperty(
-                                    x => x.CurrentFileTransferBytesOffset,
-                                    progress.CurrentFileTransferBytesOffset
-                                )
-                                .SetProperty(x => x.TimeRemaining, progress.TimeRemaining)
-                                .SetProperty(
-                                    x => x.Percentage,
-                                    x => x.DataTotal > 0 ? progress.FileDataTransferred * 100m / x.DataTotal : 0m
-                                ),
-                        cancellationToken
-                    );
-                break;
+                return UpdateAsync(dbContext.DownloadTaskTvShowEpisodeFile);
             case DownloadTaskType.PhotoAsset:
-                await dbContext
-                    .DownloadTaskPhotoImageFiles.Where(x => x.Id == key.Id)
-                    .ExecuteUpdateAsync(
-                        p =>
-                            p.SetProperty(x => x.FileTransferSpeed, progress.FileTransferSpeed)
-                                .SetProperty(x => x.FileDataTransferred, progress.FileDataTransferred)
-                                .SetProperty(
-                                    x => x.CurrentFileTransferBytesOffset,
-                                    progress.CurrentFileTransferBytesOffset
-                                )
-                                .SetProperty(x => x.TimeRemaining, progress.TimeRemaining)
-                                .SetProperty(
-                                    x => x.Percentage,
-                                    x => x.DataTotal > 0 ? progress.FileDataTransferred * 100m / x.DataTotal : 0m
-                                ),
-                        cancellationToken
-                    );
-                break;
+                return UpdateAsync(dbContext.DownloadTaskPhotoImageFiles);
             case DownloadTaskType.MusicTrackData:
-                await dbContext
-                    .DownloadTaskMusicTrackFiles.Where(x => x.Id == key.Id)
-                    .ExecuteUpdateAsync(
-                        p =>
-                            p.SetProperty(x => x.FileTransferSpeed, progress.FileTransferSpeed)
-                                .SetProperty(x => x.FileDataTransferred, progress.FileDataTransferred)
-                                .SetProperty(
-                                    x => x.CurrentFileTransferBytesOffset,
-                                    progress.CurrentFileTransferBytesOffset
-                                )
-                                .SetProperty(x => x.TimeRemaining, progress.TimeRemaining)
-                                .SetProperty(
-                                    x => x.Percentage,
-                                    x => x.DataTotal > 0 ? progress.FileDataTransferred * 100m / x.DataTotal : 0m
-                                ),
-                        cancellationToken
-                    );
-                break;
+                return UpdateAsync(dbContext.DownloadTaskMusicTrackFiles);
             case DownloadTaskType.OtherVideoData:
-                await dbContext
-                    .DownloadTaskOtherVideoFiles.Where(x => x.Id == key.Id)
-                    .ExecuteUpdateAsync(
-                        p =>
-                            p.SetProperty(x => x.FileTransferSpeed, progress.FileTransferSpeed)
-                                .SetProperty(x => x.FileDataTransferred, progress.FileDataTransferred)
-                                .SetProperty(
-                                    x => x.CurrentFileTransferBytesOffset,
-                                    progress.CurrentFileTransferBytesOffset
-                                )
-                                .SetProperty(x => x.TimeRemaining, progress.TimeRemaining)
-                                .SetProperty(
-                                    x => x.Percentage,
-                                    x => x.DataTotal > 0 ? progress.FileDataTransferred * 100m / x.DataTotal : 0m
-                                ),
-                        cancellationToken
-                    );
-                break;
+                return UpdateAsync(dbContext.DownloadTaskOtherVideoFiles);
             case DownloadTaskType.Movie:
             case DownloadTaskType.TvShow:
             case DownloadTaskType.Season:
@@ -1670,10 +1586,28 @@ public static partial class DbContextExtensions
                         key.Type,
                         nameof(UpdateDownloadFileTransferProgress)
                     );
-                return;
+                return Task.FromResult(0);
             default:
                 throw new ArgumentOutOfRangeException(nameof(key), key, "Unsupported download task type.");
         }
+
+        // Stop resets offsets outside the dispatcher gate. A late checkpoint must not restore them.
+        Task<int> UpdateAsync<T>(DbSet<T> files)
+            where T : DownloadTaskFileBase =>
+            files
+                .Where(x => x.Id == key.Id && x.DownloadStatus == expectedStatus)
+                .ExecuteUpdateAsync(
+                    p =>
+                        p.SetProperty(x => x.FileTransferSpeed, progress.FileTransferSpeed)
+                            .SetProperty(x => x.FileDataTransferred, progress.FileDataTransferred)
+                            .SetProperty(x => x.CurrentFileTransferBytesOffset, progress.CurrentFileTransferBytesOffset)
+                            .SetProperty(x => x.TimeRemaining, progress.TimeRemaining)
+                            .SetProperty(
+                                x => x.Percentage,
+                                x => x.DataTotal > 0 ? progress.FileDataTransferred * 100m / x.DataTotal : 0m
+                            ),
+                    cancellationToken
+                );
     }
 
     public static async Task<List<DownloadTaskKey>> GetDownloadableChildTaskKeys(

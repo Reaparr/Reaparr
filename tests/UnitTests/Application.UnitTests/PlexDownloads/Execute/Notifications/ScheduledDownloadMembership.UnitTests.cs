@@ -105,6 +105,7 @@ public class ScheduledDownloadMembershipUnitTests : BaseUnitTest<DownloadTaskUpd
             movies[0].ToKey(),
             new DownloadTaskProgress
             {
+                LifecycleRevision = sut.GetLifecycleRevision(movies[0].Id),
                 DataTotal = 1000,
                 DataReceived = 500,
                 Percentage = 50,

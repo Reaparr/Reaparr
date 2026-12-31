@@ -31,6 +31,10 @@ public class StopDownloadTaskCommandTvShowUnitTests : BaseUnitTest<StopDownloadT
         });
 
         var activelyDownloadingTask = downloadableTasks.First();
+        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+            .Setup(x => x.GetLifecycleRevision(activelyDownloadingTask.Id))
+            .Returns(0L)
+            .Verifiable(Times.Once());
 
         Mock.Mock<IDownloadTaskScheduler>()
             .Setup(x =>
@@ -49,7 +53,7 @@ public class StopDownloadTaskCommandTvShowUnitTests : BaseUnitTest<StopDownloadT
             )
             .ReturnsAsync(false);
         Mock.Mock<IDownloadTaskScheduler>()
-            .Setup(x => x.StopDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()))
+            .Setup(x => x.StopDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>(), true, true))
             .ReturnsAsync(Result.Ok());
         Mock.Mock<IMoveDownloadFileScheduler>()
             .Setup(x => x.IsDownloadFileMoving(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()))
@@ -80,7 +84,10 @@ public class StopDownloadTaskCommandTvShowUnitTests : BaseUnitTest<StopDownloadT
                 Times.Exactly(downloadableTasks.Count)
             );
         Mock.Mock<IDownloadTaskScheduler>()
-            .Verify(x => x.StopDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()), Times.Once);
+            .Verify(
+                x => x.StopDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>(), true, true),
+                Times.Once
+            );
         Mock.Mock<IMoveDownloadFileScheduler>()
             .Verify(
                 x => x.IsDownloadFileMoving(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()),
@@ -151,7 +158,7 @@ public class StopDownloadTaskCommandTvShowUnitTests : BaseUnitTest<StopDownloadT
             .ReturnsAsync(true)
             .ReturnsAsync(false);
         Mock.Mock<IDownloadTaskScheduler>()
-            .Setup(x => x.StopDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()))
+            .Setup(x => x.StopDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>(), true, true))
             .ReturnsAsync(Result.Ok());
         Mock.Mock<IMoveDownloadFileScheduler>()
             .Setup(x => x.IsDownloadFileMoving(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()))
@@ -171,6 +178,11 @@ public class StopDownloadTaskCommandTvShowUnitTests : BaseUnitTest<StopDownloadT
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
 
+        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+            .Setup(x => x.GetLifecycleRevision(seasonChildTasks[0].Id))
+            .Returns(0L)
+            .Verifiable(Times.Once());
+
         // Act
         var result = await Sut.ExecuteAsync(new StopDownloadTaskCommand(seasonTask.Id), CancellationToken);
 
@@ -179,7 +191,10 @@ public class StopDownloadTaskCommandTvShowUnitTests : BaseUnitTest<StopDownloadT
         Mock.Mock<IDownloadTaskScheduler>()
             .Verify(x => x.IsDownloading(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
         Mock.Mock<IDownloadTaskScheduler>()
-            .Verify(x => x.StopDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()), Times.Once);
+            .Verify(
+                x => x.StopDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>(), true, true),
+                Times.Once
+            );
         Mock.Mock<IMoveDownloadFileScheduler>()
             .Verify(
                 x => x.IsDownloadFileMoving(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()),
@@ -234,13 +249,21 @@ public class StopDownloadTaskCommandTvShowUnitTests : BaseUnitTest<StopDownloadT
                 fs.AddFile(t.DownloadFilePath, new MockFileData([]));
         });
 
+        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+            .Setup(x => x.GetLifecycleRevision(childKeys[0].Id))
+            .Returns(0L)
+            .Verifiable(Times.Once());
+        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+            .Setup(x => x.GetLifecycleRevision(childKeys[1].Id))
+            .Returns(0L)
+            .Verifiable(Times.Once());
         // First child is downloading; second child is moving
         Mock.Mock<IDownloadTaskScheduler>()
             .SetupSequence(x => x.IsDownloading(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(true)
             .ReturnsAsync(false);
         Mock.Mock<IDownloadTaskScheduler>()
-            .Setup(x => x.StopDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()))
+            .Setup(x => x.StopDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>(), true, true))
             .ReturnsAsync(Result.Ok());
         Mock.Mock<IMoveDownloadFileScheduler>()
             .SetupSequence(x => x.IsDownloadFileMoving(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()))
@@ -272,7 +295,10 @@ public class StopDownloadTaskCommandTvShowUnitTests : BaseUnitTest<StopDownloadT
         // Assert
         result.IsSuccess.ShouldBeTrue();
         Mock.Mock<IDownloadTaskScheduler>()
-            .Verify(x => x.StopDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()), Times.Once);
+            .Verify(
+                x => x.StopDownloadTaskJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>(), true, true),
+                Times.Once
+            );
         Mock.Mock<IMoveDownloadFileScheduler>()
             .Verify(
                 x => x.StopMoveDownloadFileJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()),

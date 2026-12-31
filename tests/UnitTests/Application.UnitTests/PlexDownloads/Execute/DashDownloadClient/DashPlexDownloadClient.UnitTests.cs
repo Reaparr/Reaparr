@@ -3,7 +3,6 @@ using System.Reactive.Subjects;
 using Reaparr.External.Contracts;
 using Serilog.Events;
 using Serilog.Sinks.TestCorrelator;
-using DomainDownloadStatus = Reaparr.Domain.DownloadStatus;
 
 namespace Reaparr.Application.UnitTests;
 
@@ -15,7 +14,17 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         outputFileInfoMock.Setup(x => x.Exists).Returns(true);
         outputFileInfoMock.Setup(x => x.Length).Returns(0);
 
-        Mock.Mock<IFileInfoFactory>().Setup(x => x.New(It.IsAny<string>())).Returns(outputFileInfoMock.Object);
+        var factory = Mock.Mock<IFileInfoFactory>();
+        factory.Setup(x => x.New(It.IsAny<string>())).Returns(new Mock<IFileInfo>().Object);
+        factory
+            .Setup(x =>
+                x.New(
+                    It.Is<string>(path =>
+                        !path.EndsWith(FilePathExtensions.TempDownloadFileSuffix, StringComparison.Ordinal)
+                    )
+                )
+            )
+            .Returns(outputFileInfoMock.Object);
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
                 x.PersistProgressAsync(
@@ -25,12 +34,31 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
                     It.IsAny<CancellationToken>()
                 )
             )
-            .ReturnsAsync(Result.Ok());
+            .ReturnsAsync((true, Result.Ok()));
         Mock.Mock<INotificationHubService>()
             .Setup(x => x.SendRefreshNotificationAsync(It.IsAny<RefreshDataType>()))
             .Returns(Task.CompletedTask);
 
         return Mock.Create<DashPlexDownloadClient>(new NamedParameter("dashWrapper", dashWrapperMock.Object));
+    }
+
+    private void SetupDownloadClaim(DownloadTaskKey key)
+    {
+        var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+        dispatcher.Setup(x => x.GetLifecycleRevision(key.Id)).Returns(3L);
+        dispatcher
+            .Setup(x =>
+                x.TryChangeStatusAsync(
+                    key,
+                    DownloadStatus.Queued,
+                    3L,
+                    DownloadStatus.Downloading,
+                    CancellationToken.None,
+                    null
+                )
+            )
+            .ReturnsAsync((true, Result.Ok()))
+            .Verifiable(Times.Once());
     }
 
     private void SetupCommandExecutor(Result<GetTranscodeUrlResult>? getUrlResult = null)
@@ -168,37 +196,26 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
             )
             .Returns((Activity?)null);
 
+        SetupDownloadClaim(downloadTask.ToKey());
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    It.IsAny<DownloadStatus>(),
-                    It.IsAny<CancellationToken>()
+                x.TryChangeStatusAsync(
+                    downloadTask.ToKey(),
+                    DownloadStatus.Downloading,
+                    4L,
+                    DownloadStatus.DownloadFinished,
+                    CancellationToken.None,
+                    null
                 )
             )
-            .Returns<DownloadTaskKey, DownloadStatus, CancellationToken>(
-                (_, status, _) =>
-                {
-                    if (status != DownloadStatus.DownloadFinished)
-                        return Task.CompletedTask;
-
-                    completionOrder.Add("finished");
-                    terminalWriteEntered.TrySetResult();
-                    return terminalWriteRelease.Task;
-                }
-            )
-            .Verifiable(Times.Exactly(2));
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    It.IsAny<DownloadStatus>(),
-                    It.IsAny<Result>(),
-                    It.IsAny<CancellationToken>()
-                )
-            )
-            .Returns(Task.CompletedTask)
-            .Verifiable(Times.Never());
+            .Returns(async () =>
+            {
+                completionOrder.Add("finished");
+                terminalWriteEntered.TrySetResult();
+                await terminalWriteRelease.Task;
+                return (true, Result.Ok());
+            })
+            .Verifiable(Times.Once());
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
                 x.OnProgressUpdated(
@@ -246,7 +263,7 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
                     completionOrder.Add("progress");
                 }
             )
-            .ReturnsAsync(Result.Ok())
+            .ReturnsAsync((true, Result.Ok()))
             .Verifiable(Times.Once());
 
         // Act
@@ -258,8 +275,12 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
             await stopEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
         }
         startTask.IsCompleted.ShouldBeFalse();
+        using var competing = Mock
+            .Container.Resolve<DownloadOutputPaths>()
+            .TryReservePartial(downloadTask.DownloadFilePath);
         terminalWriteRelease.TrySetResult();
         var result = await startTask.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
+        competing.ShouldBeNull();
         dashWrapperMock.Verify(x => x.StopAsync(), cancelBeforeRunnerReturns ? Times.Once() : Times.Never());
 
         // Assert
@@ -288,7 +309,8 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         verified.FileName.ShouldBe(physicalName);
         attemptEffectiveSpeedLimitBytes.ShouldBe(speedLimitBytes);
         finalProgress.ShouldNotBeNull();
-        finalProgress!.DataTotal.ShouldBe(7_654L);
+        finalProgress!.LifecycleRevision.ShouldBe(4L);
+        finalProgress.DataTotal.ShouldBe(7_654L);
         finalProgress.DataReceived.ShouldBe(7_654L);
         finalProgress.Percentage.ShouldBe(100m);
         completionOrder.ShouldBe(["progress", "finished"]);
@@ -305,16 +327,7 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
             );
         Mock.Mock<IFileInfoFactory>().Verify(x => x.New(capturedOptions!.Output), Times.Exactly(2));
 
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Verify(
-                x =>
-                    x.OnStatusChangedAsync(
-                        It.IsAny<DownloadTaskKey>(),
-                        DomainDownloadStatus.DownloadFinished,
-                        It.IsAny<CancellationToken>()
-                    ),
-                Times.Once()
-            );
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
         Mock.Mock<INotificationHubService>()
             .Verify(x => x.SendRefreshNotificationAsync(It.IsAny<RefreshDataType>()), Times.Once());
         Mock.Mock<ICommandExecutor>()
@@ -354,26 +367,19 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         SetupSpeedLimit(machineIdentifier, 0);
         SetupCommandExecutor();
 
+        SetupDownloadClaim(downloadTask.ToKey());
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    It.IsAny<DownloadStatus>(),
-                    It.IsAny<CancellationToken>()
-                )
-            )
-            .Returns(Task.CompletedTask)
-            .Verifiable(Times.Once());
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
+                x.TryChangeStatusAsync(
+                    downloadTask.ToKey(),
+                    DownloadStatus.Downloading,
+                    4L,
                     DownloadStatus.DownloadClientError,
-                    It.IsAny<Result>(),
-                    It.IsAny<CancellationToken>()
+                    CancellationToken.None,
+                    It.Is<Result>(r => r.IsFailed)
                 )
             )
-            .Returns(Task.CompletedTask)
+            .ReturnsAsync((true, Result.Ok()))
             .Verifiable(Times.Once());
 
         var completionSubject = new Subject<DashDownloadCompletedEventArgs>();
@@ -407,7 +413,13 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         else
             output.Setup(x => x.Length).Returns(outputLength.GetValueOrDefault());
         Mock.Mock<IFileInfoFactory>()
-            .SetupSequence(x => x.New(It.IsAny<string>()))
+            .SetupSequence(x =>
+                x.New(
+                    It.Is<string>(path =>
+                        !path.EndsWith(FilePathExtensions.TempDownloadFileSuffix, StringComparison.Ordinal)
+                    )
+                )
+            )
             .Returns(previous.Object)
             .Returns(output.Object);
 
@@ -427,11 +439,13 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Verify(
                 x =>
-                    x.OnStatusChangedAsync(
+                    x.TryChangeStatusAsync(
                         downloadTask.ToKey(),
+                        DownloadStatus.Downloading,
+                        4L,
                         DownloadStatus.DownloadClientError,
-                        It.Is<Result>(r => r.Errors.Single() == result.Errors.Single()),
-                        CancellationToken.None
+                        CancellationToken.None,
+                        It.Is<Result>(r => r.Errors.Single() == result.Errors.Single())
                     ),
                 Times.Once()
             );
@@ -450,17 +464,23 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Verify(
                 x =>
-                    x.OnStatusChangedAsync(
+                    x.TryChangeStatusAsync(
                         It.IsAny<DownloadTaskKey>(),
+                        It.IsAny<DownloadStatus>(),
+                        It.IsAny<long>(),
                         DownloadStatus.DownloadFinished,
-                        It.IsAny<CancellationToken>()
+                        It.IsAny<CancellationToken>(),
+                        It.IsAny<Result?>()
                     ),
                 Times.Never()
             );
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
     }
 
     [Test]
-    public async Task ShouldReportDownloadClientError_WhenFinalProgressPersistenceFails()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldReportOnlyActualWriteFailures_WhenFinalProgressDoesNotCommit(bool superseded)
     {
         // Arrange
         await SetupDatabase(12013, config =>
@@ -475,27 +495,20 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         SetupSpeedLimit(machineIdentifier, 0);
         SetupCommandExecutor();
 
+        SetupDownloadClaim(downloadTask.ToKey());
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    It.IsAny<DownloadStatus>(),
-                    It.IsAny<CancellationToken>()
-                )
-            )
-            .Returns(Task.CompletedTask)
-            .Verifiable(Times.Once());
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
+                x.TryChangeStatusAsync(
+                    downloadTask.ToKey(),
+                    DownloadStatus.Downloading,
+                    4L,
                     DownloadStatus.DownloadClientError,
-                    It.IsAny<Result>(),
-                    It.IsAny<CancellationToken>()
+                    CancellationToken.None,
+                    It.Is<Result>(r => r.IsFailed)
                 )
             )
-            .Returns(Task.CompletedTask)
-            .Verifiable(Times.Once());
+            .ReturnsAsync((true, Result.Ok()))
+            .Verifiable(superseded ? Times.Never() : Times.Once());
 
         var completionSubject = new Subject<DashDownloadCompletedEventArgs>();
         var dashWrapperMock = new Mock<IDashMpdCliWrapper>();
@@ -520,20 +533,29 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         completedFileInfo.Setup(x => x.Exists).Returns(true);
         completedFileInfo.Setup(x => x.Length).Returns(7_654L);
 
-        var fileInfoCalls = 0;
         Mock.Mock<IFileInfoFactory>()
-            .Setup(x => x.New(It.IsAny<string>()))
-            .Returns(() => ++fileInfoCalls == 1 ? preRunFileInfo.Object : completedFileInfo.Object);
+            .SetupSequence(x =>
+                x.New(
+                    It.Is<string>(path =>
+                        !path.EndsWith(FilePathExtensions.TempDownloadFileSuffix, StringComparison.Ordinal)
+                    )
+                )
+            )
+            .Returns(preRunFileInfo.Object)
+            .Returns(completedFileInfo.Object);
+        var outcome = superseded ? Result.Ok() : Result.Fail("progress persistence failed");
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
                 x.PersistProgressAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    It.IsAny<DownloadTaskProgress>(),
-                    It.IsAny<DirectDownloadSnapshot?>(),
-                    It.IsAny<CancellationToken>()
+                    downloadTask.ToKey(),
+                    It.Is<DownloadTaskProgress>(p =>
+                        p.LifecycleRevision == 4L && p.DataReceived == 7_654L && p.DataTotal == 7_654L
+                    ),
+                    null,
+                    CancellationToken.None
                 )
             )
-            .ReturnsAsync(Result.Fail("progress persistence failed"))
+            .ReturnsAsync((false, outcome))
             .Verifiable(Times.Once());
 
         // Act
@@ -541,22 +563,213 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
 
         // Assert
         result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBe(superseded);
         result.Errors.Count.ShouldBe(1);
+        result.Successes.ShouldBeEmpty();
+        if (superseded)
+            result.Errors.Single().ShouldBeOfType<DownloadSupersededError>();
+        else
+            result.Errors.Single().ShouldBeSameAs(outcome.Errors.Single());
         Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Verify(
                 x =>
-                    x.OnStatusChangedAsync(
+                    x.TryChangeStatusAsync(
                         It.IsAny<DownloadTaskKey>(),
+                        It.IsAny<DownloadStatus>(),
+                        It.IsAny<long>(),
                         DownloadStatus.DownloadFinished,
-                        It.IsAny<CancellationToken>()
+                        It.IsAny<CancellationToken>(),
+                        It.IsAny<Result?>()
                     ),
                 Times.Never()
             );
     }
 
     [Test]
-    public async Task ShouldPersistActualOutputProgressBeforeDownloadFinishedStatus()
+    [Arguments(false, false)]
+    [Arguments(false, true)]
+    [Arguments(true, true)]
+    [Arguments(true, false, "cancelled")]
+    [Arguments(true, false, "failed")]
+    [Arguments(false, false, "failed")]
+    [Arguments(false, true, "cancelled")]
+    [Arguments(false, true, "failed")]
+    public async Task ShouldOnlyHandOffDashOutput_WhenFinishedWriteCommits(
+        bool committed,
+        bool failed,
+        string runner = "success"
+    )
+    {
+        // Arrange
+        await SetupDatabase(12025, config => config.MovieDownloadTasksCount = 1);
+        var file = await IDbContext.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        var key = file.ToKey();
+        file.DownloadStatus.ShouldBe(DownloadStatus.Queued);
+        var outcome = failed ? Result.Fail("Status persistence failed") : Result.Ok();
+        var exit = runner switch
+        {
+            "cancelled" => ResultExtensions.TaskIsCancelled("Runner cancelled after exit"),
+            "failed" => Result.Fail("Runner failed after exit"),
+            _ => Result.Ok(),
+        };
+        using var completed = new Subject<DashDownloadCompletedEventArgs>();
+        var wrapper = new Mock<IDashMpdCliWrapper>(MockBehavior.Strict);
+        wrapper.SetupGet(x => x.Progress).Returns(Observable.Empty<DashDownloadProgress>());
+        wrapper.SetupGet(x => x.DownloadCompleted).Returns(completed);
+        wrapper
+            .Setup(x => x.StartAsync(It.Is<DashMpdCliOptions>(o => o.MpdUrl == "https://plex.example/start.mpd")))
+            .Callback(() => completed.OnNext(new DashDownloadCompletedEventArgs(false, 0, Result.Ok())))
+            .ReturnsAsync(exit)
+            .Verifiable(Times.Once());
+        wrapper.Setup(x => x.DisposeAsync()).Returns(ValueTask.CompletedTask);
+        SetupSpeedLimit(await IDbContext.GetPlexServerMachineIdentifierById(key.PlexServerId));
+        SetupCommandExecutor();
+        SetupDownloadClaim(key);
+        var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+        dispatcher
+            .Setup(x =>
+                x.TryChangeStatusAsync(
+                    key,
+                    DownloadStatus.Downloading,
+                    4L,
+                    DownloadStatus.DownloadFinished,
+                    CancellationToken.None,
+                    null
+                )
+            )
+            .ReturnsAsync((committed, outcome))
+            .Verifiable(Times.Once());
+        await using var sut = CreateSut(wrapper);
+        var output = new Mock<IFileInfo>();
+        output.SetupSequence(x => x.Exists).Returns(false).Returns(true);
+        output.Setup(x => x.Length).Returns(7654L);
+        Mock.Mock<IFileInfoFactory>()
+            .Setup(x =>
+                x.New(
+                    It.Is<string>(path =>
+                        !path.EndsWith(FilePathExtensions.TempDownloadFileSuffix, StringComparison.Ordinal)
+                    )
+                )
+            )
+            .Returns(output.Object);
+
+        // Act
+        var result = await sut.Start(key, CancellationToken);
+
+        // Assert
+        result.IsSuccess.ShouldBe(committed);
+        result.IsCancelled.ShouldBe(!committed && !failed);
+        result.Errors.Count.ShouldBe(committed ? 0 : 1);
+        if (committed)
+            result.Successes.ShouldHaveSingleItem().ShouldBeOfType<VerifiedDownload>().SizeBytes.ShouldBe(7654L);
+        else
+        {
+            result.Successes.ShouldBeEmpty();
+            if (failed)
+                result.Errors.Single().ShouldBeSameAs(outcome.Errors.Single());
+            else
+                result.HasError<DownloadSupersededError>().ShouldBeTrue();
+        }
+        dispatcher.Verify(
+            x =>
+                x.PersistProgressAsync(
+                    key,
+                    It.Is<DownloadTaskProgress>(p =>
+                        p.DataReceived == 7654 && p.DataTotal == 7654 && p.Percentage == 100
+                    ),
+                    null,
+                    CancellationToken.None
+                ),
+            Times.Once()
+        );
+        dispatcher.Verify();
+        wrapper.Verify();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldPreserveNameAndSkipDash_WhenStopWinsDuringUrlResolution(bool requeued)
+    {
+        // Arrange
+        await SetupDatabase(12026, config => config.MovieDownloadTasksCount = 1);
+        using var db = IDbContext;
+        var file = await db.DownloadTaskMovieFile.AsTracking().SingleAsync(CancellationToken);
+        var key = file.ToKey();
+        file.DownloadStatus.ShouldBe(DownloadStatus.Queued);
+        file.FileName = "Example.Release.1080p.mp4";
+        await db.SaveChangesAsync(CancellationToken);
+        var resolving = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resolved = new TaskCompletionSource<Result<GetTranscodeUrlResult>>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var wrapper = new Mock<IDashMpdCliWrapper>(MockBehavior.Strict);
+        wrapper.Setup(x => x.DisposeAsync()).Returns(ValueTask.CompletedTask);
+        var commands = Mock.Mock<ICommandExecutor>();
+        commands
+            .Setup(x => x.Send(It.Is<GetTranscodeUrlCommand>(c => c.DownloadTaskKey == key), CancellationToken))
+            .Callback(() => resolving.SetResult())
+            .Returns(resolved.Task)
+            .Verifiable(Times.Once());
+        commands
+            .Setup(x =>
+                x.Send(new EnsureDownloadDirectoryCommand(file.DownloadDirectory, file.DataTotal), CancellationToken)
+            )
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        Mock.Mock<IFileInfoFactory>().Setup(x => x.New(It.IsAny<string>())).Returns(new Mock<IFileInfo>().Object);
+        using var dispatcher = Mock.Create<DownloadTaskUpdateDispatcher>();
+        await using var client = Mock.Create<DashPlexDownloadClient>(
+            new NamedParameter("dashWrapper", wrapper.Object),
+            new NamedParameter("downloadTaskUpdateDispatcher", dispatcher)
+        );
+
+        // Act
+        var running = client.Start(key, CancellationToken);
+        try
+        {
+            await resolving.Task.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
+            (await db.SetDownloadStatus(key, DownloadStatus.Stopped, DownloadStatus.Queued)).ShouldBe(1);
+            if (requeued)
+                await dispatcher.OnStatusChangedAsync(key, DownloadStatus.Queued, CancellationToken);
+        }
+        finally
+        {
+            resolved.TrySetResult(
+                Result.Ok(
+                    new GetTranscodeUrlResult
+                    {
+                        DownloadUrl = "https://plex.example/start.mpd",
+                        TranscodedQuality = VideoQuality.SD,
+                    }
+                )
+            );
+        }
+        var result = await running.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
+
+        // Assert
+        result.IsCancelled.ShouldBeTrue();
+        result
+            .Errors.ShouldHaveSingleItem()
+            .ShouldBeOfType<DownloadSupersededError>()
+            .Exception.ShouldBeOfType<OperationCanceledException>();
+        var saved = await IDbContext.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        (saved.ToKey(), saved.DownloadStatus, saved.Title, saved.FileName).ShouldBe(
+            (key, requeued ? DownloadStatus.Queued : DownloadStatus.Stopped, file.Title, file.FileName)
+        );
+        dispatcher.GetLifecycleRevision(key.Id).ShouldBe(requeued ? 1L : 0L);
+        wrapper.Verify(x => x.StartAsync(It.IsAny<DashMpdCliOptions>()), Times.Never());
+        Mock.Mock<INotificationHubService>().VerifyNoOtherCalls();
+        Mock.Mock<INotificationIntegration>().VerifyNoOtherCalls();
+        commands.Verify();
+        commands.VerifyNoOtherCalls();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldPersistActualOutputProgressBeforeDownloadFinishedStatus(bool deliveryFails)
     {
         // Arrange
         await SetupDatabase(12011, config =>
@@ -587,6 +800,7 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
             .Verifiable(Times.Once());
 
         var patches = new List<IReadOnlyCollection<DownloadPatchDTO>>();
+        var failedDeliveries = 0;
         var finishedPatchEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         Mock.Mock<IDownloadHubService>()
             .Setup(x =>
@@ -602,6 +816,18 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
                 (_, _, upserts, _, _) =>
                 {
                     patches.Add(upserts);
+                    if (
+                        deliveryFails
+                        && upserts.Any(x =>
+                            x.Id == downloadTask.Id
+                            && x.Status == DownloadStatus.Downloading
+                            && x.DataReceived == 7_654L
+                        )
+                    )
+                    {
+                        failedDeliveries++;
+                        throw new IOException("Progress delivery failed");
+                    }
                     if (upserts.Any(x => x.Id == downloadTask.Id && x.Status == DownloadStatus.DownloadFinished))
                         finishedPatchEntered.TrySetResult();
                 }
@@ -616,10 +842,17 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         completedFileInfo.Setup(x => x.Exists).Returns(true);
         completedFileInfo.Setup(x => x.Length).Returns(7_654L);
 
-        var fileInfoCalls = 0;
+        Mock.Mock<IFileInfoFactory>().Setup(x => x.New(It.IsAny<string>())).Returns(preRunFileInfo.Object);
         Mock.Mock<IFileInfoFactory>()
-            .Setup(x => x.New(It.IsAny<string>()))
-            .Returns(() => ++fileInfoCalls == 1 ? preRunFileInfo.Object : completedFileInfo.Object);
+            .SetupSequence(x =>
+                x.New(
+                    It.Is<string>(path =>
+                        !path.EndsWith(FilePathExtensions.TempDownloadFileSuffix, StringComparison.Ordinal)
+                    )
+                )
+            )
+            .Returns(preRunFileInfo.Object)
+            .Returns(completedFileInfo.Object);
 
         var progressSubject = new Subject<DashDownloadProgress>();
         var outputSubject = new Subject<string>();
@@ -655,15 +888,25 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
             new NamedParameter("downloadTaskUpdateDispatcher", dispatcher)
         );
 
-        await dispatcher.StartAsync(CancellationToken.None);
-        // Act
+        // Act — terminal progress publishes inline; keep the status reader out of that delivery.
         var result = await client.Start(downloadTask.ToKey(), CancellationToken);
-        await finishedPatchEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
-        await dispatcher.StopAsync(CancellationToken.None);
+        result.IsSuccess.ShouldBeTrue(result.ToString());
+        result.Errors.Count.ShouldBe(0);
+        await dispatcher.StartAsync(CancellationToken.None);
+        try
+        {
+            await finishedPatchEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
+        }
+        finally
+        {
+            await dispatcher.StopAsync(CancellationToken.None);
+        }
 
         // Assert
-        result.IsSuccess.ShouldBeTrue();
-        result.Errors.Count.ShouldBe(0);
+        failedDeliveries.ShouldBe(deliveryFails ? 1 : 0);
+        result.Successes.ShouldHaveSingleItem().ShouldBeOfType<VerifiedDownload>().SizeBytes.ShouldBe(7_654L);
+        dispatcher.GetLifecycleRevision(downloadTask.Id).ShouldBe(2L);
+        dashWrapperMock.Verify(x => x.StartAsync(It.IsAny<DashMpdCliOptions>()), Times.Once());
         var persisted = await IDbContext.GetDownloadTaskFileAsync(downloadTask.ToKey(), CancellationToken);
         persisted.ShouldNotBeNull();
         persisted.DownloadStatus.ShouldBe(DownloadStatus.DownloadFinished);
@@ -705,36 +948,6 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
 
         SetupCommandExecutor();
 
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    It.IsAny<DownloadStatus>(),
-                    It.IsAny<CancellationToken>()
-                )
-            )
-            .Returns(Task.CompletedTask)
-            .Verifiable(Times.Once());
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    It.IsAny<DownloadStatus>(),
-                    It.IsAny<Result>(),
-                    It.IsAny<CancellationToken>()
-                )
-            )
-            .Returns(Task.CompletedTask)
-            .Verifiable(Times.Once());
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x =>
-                x.OnProgressUpdated(
-                    It.IsAny<DownloadTaskKey>(),
-                    It.IsAny<DownloadTaskProgress>(),
-                    It.IsAny<DirectDownloadSnapshot?>()
-                )
-            );
-
         var key = new DownloadTaskKey
         {
             Type = DownloadTaskType.MovieData,
@@ -753,6 +966,7 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
 
         result.IsFailed.ShouldBeTrue();
         result.Errors.ShouldContain(x => x.Message.Contains(nameof(DownloadTaskGeneric)));
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().VerifyNoOtherCalls();
         Mock.Mock<ICommandExecutor>()
             .Verify(
                 x => x.Send(It.IsAny<ICommand<Result<GetTranscodeUrlResult>>>(), It.IsAny<CancellationToken>()),
@@ -760,6 +974,157 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
             );
         Mock.Mock<INotificationHubService>()
             .Verify(x => x.SendRefreshNotificationAsync(It.IsAny<RefreshDataType>()), Times.Never());
+    }
+
+    [Test]
+    [Arguments("existing")]
+    [Arguments("saved")]
+    [Arguments("saved-elsewhere")]
+    [Arguments("original")]
+    [Arguments("normalized")]
+    [Arguments("duringRun")]
+    public async Task ShouldPreserveBothFilesAndBlockHandoff_WhenDashConflictsWithAPartial(string conflict)
+    {
+        // Arrange
+        await SetupDatabase(12027, config => config.MovieDownloadTasksCount = 1);
+        using var db = IDbContext;
+        var task = await db.DownloadTaskMovieFile.AsTracking().SingleAsync(CancellationToken);
+        var key = task.ToKey();
+        task.DownloadStatus.ShouldBe(DownloadStatus.Queued);
+        var savedResume = conflict is "saved" or "saved-elsewhere";
+        var duringRun = conflict == "duringRun";
+        task.FileName = "Example.Release.1080p.mp4";
+        var partial = conflict switch
+        {
+            "saved-elsewhere" => Path.Combine(task.DownloadDirectory, "previous.mp4.reaptemp"),
+            "normalized" => Path.Combine(task.DownloadDirectory, "Example.Release.WEB-DL.480p.mkv.reaptemp"),
+            _ => task.DownloadFilePath,
+        };
+        var plain = partial.RemoveReapTempSuffix();
+        byte[] completedBytes = [11, 22, 33, 44];
+        byte[] partialBytes = [11, 22, 0, 0];
+        task.DataTotal = completedBytes.Length;
+        task.DataReceived = savedResume || conflict == "original" ? 2 : 0;
+        task.DirectDownloadSnapshot = savedResume
+            ? new DirectDownloadSnapshot
+            {
+                SaveProgress = 50,
+                Status = (int)Downloader.DownloadStatus.Stopped,
+                Urls = ["https://plex.example/download.mp4"],
+                TotalFileSize = 4,
+                FileName = plain,
+                DownloadingFileExtension = FilePathExtensions.TempDownloadFileSuffix,
+                IsSupportDownloadInRange = true,
+                Chunks =
+                [
+                    new DirectDownloadSnapshotChunk
+                    {
+                        Id = "0",
+                        Start = 0,
+                        End = 3,
+                        Position = 2,
+                        MaxTryAgainOnFailure = 3,
+                        Timeout = 1000,
+                    },
+                ],
+            }
+            : null;
+        await db.SaveChangesAsync(CancellationToken);
+        var calendar = new Mock<IServerDownloadCalendar>(MockBehavior.Strict);
+        SetupFileSystem();
+        SetupDependencies(builder => builder.RegisterInstance(calendar.Object).As<IServerDownloadCalendar>());
+        var fs = Mock.Container.Resolve<IFileSystem>();
+        fs.Directory.CreateDirectory(task.DownloadDirectory);
+        if (!duringRun)
+        {
+            await fs.File.WriteAllBytesAsync(partial, partialBytes, CancellationToken);
+            await fs.File.WriteAllBytesAsync(plain, completedBytes, CancellationToken);
+        }
+        SetupCommandExecutor(
+            Result.Ok(
+                new GetTranscodeUrlResult
+                {
+                    DownloadUrl = "https://plex.example/start.mpd",
+                    TranscodedQuality = VideoQuality.SD,
+                    VideoDecision = savedResume || conflict is "original" or "normalized" ? "transcode" : "copy",
+                    AudioDecision = "copy",
+                }
+            )
+        );
+        var notifications = Mock.Mock<INotificationIntegration>();
+        notifications
+            .Setup(x => x.TrackDownloadFailedAsync(key.Id, key.Type, DownloadStatus.IntegrityError))
+            .ReturnsAsync(true)
+            .Verifiable(Times.Once());
+        using var completion = new Subject<DashDownloadCompletedEventArgs>();
+        var wrapper = new Mock<IDashMpdCliWrapper>(MockBehavior.Strict);
+        wrapper.Setup(x => x.DisposeAsync()).Returns(ValueTask.CompletedTask).Verifiable(Times.Once());
+        if (duringRun)
+        {
+            SetupSpeedLimit(await db.GetPlexServerMachineIdentifierById(key.PlexServerId));
+            Mock.Mock<IDownloadTaskScheduler>()
+                .Setup(x => x.IsServerDownloading(key.PlexServerId))
+                .ReturnsAsync(false)
+                .Verifiable(Times.Once());
+            calendar
+                .Setup(x => x.UpdateScheduledLimitsAsync(null, CancellationToken.None))
+                .ReturnsAsync(Result.Ok())
+                .Verifiable(Times.Once());
+            notifications
+                .Setup(x => x.TrackDownloadStartedAsync(key.Id, key.Type))
+                .ReturnsAsync(true)
+                .Verifiable(Times.Once());
+            wrapper.SetupGet(x => x.Progress).Returns(Observable.Empty<DashDownloadProgress>());
+            wrapper.SetupGet(x => x.DownloadCompleted).Returns(completion);
+            wrapper
+                .Setup(x => x.StartAsync(It.Is<DashMpdCliOptions>(o => o.Output == plain)))
+                .Returns(async () =>
+                {
+                    await fs.File.WriteAllBytesAsync(plain, completedBytes, CancellationToken);
+                    await fs.File.WriteAllBytesAsync(partial, partialBytes, CancellationToken);
+                    completion.OnNext(new DashDownloadCompletedEventArgs(false, 0, Result.Ok()));
+                    return Result.Ok();
+                })
+                .Verifiable(Times.Once());
+        }
+        using var dispatcher = Mock.Create<DownloadTaskUpdateDispatcher>();
+        var client = Mock.Create<DashPlexDownloadClient>(
+            new NamedParameter("dashWrapper", wrapper.Object),
+            new NamedParameter("downloadTaskUpdateDispatcher", dispatcher),
+            new NamedParameter("fileInfoFactory", fs.FileInfo)
+        );
+
+        // Act
+        Result result;
+        await using (client)
+            result = await client.Start(key, CancellationToken);
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeFalse();
+        result.Errors.ShouldHaveSingleItem().Message.ShouldContain("partial");
+        result.Successes.ShouldBeEmpty();
+        using var after = IDbContext;
+        var saved = await after.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        (saved.ToKey(), saved.DownloadStatus, saved.DataReceived, saved.DataTotal).ShouldBe(
+            (key, DownloadStatus.IntegrityError, task.DataReceived, task.DataTotal)
+        );
+        (saved.Title, saved.FileName).ShouldBe((task.Title, task.FileName));
+        JsonSerializer
+            .Serialize(saved.DirectDownloadSnapshot)
+            .ShouldBe(JsonSerializer.Serialize(task.DirectDownloadSnapshot));
+        (await after.GetDownloadStatusAsync(task.ToParentKey())).ShouldBe(DownloadStatus.IntegrityError);
+        (await fs.File.ReadAllBytesAsync(plain, CancellationToken)).ShouldBe(completedBytes);
+        (await fs.File.ReadAllBytesAsync(partial, CancellationToken)).ShouldBe(partialBytes);
+        using var released = Mock.Container.Resolve<DownloadOutputPaths>().TryReservePartial(partial);
+        released.ShouldNotBeNull();
+        wrapper.Verify(x => x.StartAsync(It.IsAny<DashMpdCliOptions>()), duringRun ? Times.Once() : Times.Never());
+        wrapper.Verify();
+        calendar.Verify();
+        Mock.Mock<IDownloadTaskScheduler>().Verify();
+        Mock.Mock<INotificationHubService>().VerifyNoOtherCalls();
+        notifications.Verify();
+        notifications.VerifyNoOtherCalls();
     }
 
     [Test]
@@ -802,11 +1167,19 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         SetupFileSystem(fs => fs.AddFile(path, new MockFileData(bytes)));
         SetupCommandExecutor();
         var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+        dispatcher.Setup(x => x.GetLifecycleRevision(key.Id)).Returns(3L).Verifiable(Times.Once());
         dispatcher
             .Setup(x =>
-                x.OnStatusChangedAsync(key, DownloadStatus.StorageError, It.IsAny<Result>(), CancellationToken.None)
+                x.TryChangeStatusAsync(
+                    key,
+                    DownloadStatus.Queued,
+                    3L,
+                    DownloadStatus.StorageError,
+                    CancellationToken.None,
+                    It.IsAny<Result>()
+                )
             )
-            .Returns(Task.CompletedTask);
+            .ReturnsAsync((true, Result.Ok()));
         var wrapper = new Mock<IDashMpdCliWrapper>(MockBehavior.Strict);
         wrapper.Setup(x => x.DisposeAsync()).Returns(ValueTask.CompletedTask);
         await using var sut = CreateSut(wrapper);
@@ -815,8 +1188,17 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
 
         result.IsFailed.ShouldBeTrue();
         result.Errors.ShouldHaveSingleItem().ShouldBeOfType<ExceptionalError>().Exception.ShouldBeOfType<IOException>();
+        dispatcher.Verify();
         dispatcher.Verify(
-            x => x.OnStatusChangedAsync(key, DownloadStatus.StorageError, result, CancellationToken.None),
+            x =>
+                x.TryChangeStatusAsync(
+                    key,
+                    DownloadStatus.Queued,
+                    3L,
+                    DownloadStatus.StorageError,
+                    CancellationToken.None,
+                    result
+                ),
             Times.Once()
         );
         dispatcher.VerifyNoOtherCalls();
@@ -879,9 +1261,19 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
             )
             .Verifiable(Times.Once());
         var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+        dispatcher.Setup(x => x.GetLifecycleRevision(key.Id)).Returns(3L).Verifiable(Times.Once());
         dispatcher
-            .Setup(x => x.OnStatusChangedAsync(key, expected, It.IsAny<Result>(), CancellationToken.None))
-            .Returns(Task.CompletedTask);
+            .Setup(x =>
+                x.TryChangeStatusAsync(
+                    key,
+                    DownloadStatus.Queued,
+                    3L,
+                    expected,
+                    CancellationToken.None,
+                    It.IsAny<Result>()
+                )
+            )
+            .ReturnsAsync((true, Result.Ok()));
         var wrapper = new Mock<IDashMpdCliWrapper>(MockBehavior.Strict);
         wrapper.Setup(x => x.DisposeAsync()).Returns(ValueTask.CompletedTask);
         await using var sut = CreateSut(wrapper);
@@ -901,7 +1293,11 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
                 .Reasons.ShouldHaveSingleItem()
                 .ShouldBeOfType<ExceptionalError>()
                 .Exception.ShouldBeSameAs(failure);
-        dispatcher.Verify(x => x.OnStatusChangedAsync(key, expected, result, CancellationToken.None), Times.Once());
+        dispatcher.Verify();
+        dispatcher.Verify(
+            x => x.TryChangeStatusAsync(key, DownloadStatus.Queued, 3L, expected, CancellationToken.None, result),
+            Times.Once()
+        );
         dispatcher.VerifyNoOtherCalls();
         executor.Verify();
         Mock.Mock<IDirectory>().Verify(x => x.CreateDirectory(directory), Times.Once());
@@ -930,12 +1326,25 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         using var completed = new Subject<DashDownloadCompletedEventArgs>();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var runner = new TaskCompletionSource<Result>(TaskCreationOptions.RunContinuationsAsynchronously);
+        dispatcher
+            .Setup(x => x.GetLifecycleRevision(key.Id))
+            .Returns(3L)
+            .Verifiable(Times.Exactly(duringLookup ? 1 : 2));
         if (!duringLookup)
         {
             SetupSpeedLimit(await IDbContext.GetPlexServerMachineIdentifierById(key.PlexServerId));
             dispatcher
-                .Setup(x => x.OnStatusChangedAsync(key, DomainDownloadStatus.Downloading, CancellationToken.None))
-                .Returns(Task.CompletedTask)
+                .Setup(x =>
+                    x.TryChangeStatusAsync(
+                        key,
+                        DownloadStatus.Queued,
+                        3L,
+                        DownloadStatus.Downloading,
+                        CancellationToken.None,
+                        null
+                    )
+                )
+                .ReturnsAsync((true, Result.Ok()))
                 .Verifiable(Times.Once());
             wrapper.Setup(x => x.Progress).Returns(Observable.Empty<DashDownloadProgress>());
             wrapper.Setup(x => x.StandardOutput).Returns(Observable.Empty<string>());
@@ -983,36 +1392,21 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
             ? Result.Fail("No authorized Plex account").AddPlex401UnauthorizedError()
             : Result.Fail("Could not get DASH URL");
         SetupCommandExecutor(failure.ToResult<GetTranscodeUrlResult>());
-
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
+        var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+        dispatcher.Setup(x => x.GetLifecycleRevision(downloadTask.Id)).Returns(3L).Verifiable(Times.Once());
+        dispatcher
             .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    It.IsAny<DownloadStatus>(),
-                    It.IsAny<CancellationToken>()
+                x.TryChangeStatusAsync(
+                    downloadTask.ToKey(),
+                    DownloadStatus.Queued,
+                    3L,
+                    expected,
+                    CancellationToken.None,
+                    It.Is<Result>(r => r.Errors.Single() == failure.Errors.Single())
                 )
             )
-            .Returns(Task.CompletedTask)
+            .ReturnsAsync((true, Result.Ok()))
             .Verifiable(Times.Once());
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    It.IsAny<DownloadStatus>(),
-                    It.IsAny<Result>(),
-                    It.IsAny<CancellationToken>()
-                )
-            )
-            .Returns(Task.CompletedTask)
-            .Verifiable(Times.Once());
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x =>
-                x.OnProgressUpdated(
-                    It.IsAny<DownloadTaskKey>(),
-                    It.IsAny<DownloadTaskProgress>(),
-                    It.IsAny<DirectDownloadSnapshot?>()
-                )
-            );
 
         var dashWrapperMock = new Mock<IDashMpdCliWrapper>();
         dashWrapperMock.Setup(x => x.Progress).Returns(Observable.Empty<DashDownloadProgress>());
@@ -1025,17 +1419,8 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         result.IsFailed.ShouldBeTrue();
         result.Errors.Count.ShouldBe(1);
         result.HasPlex401UnauthorizedError().ShouldBe(missingGrant);
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Verify(
-                x =>
-                    x.OnStatusChangedAsync(
-                        downloadTask.ToKey(),
-                        expected,
-                        It.Is<Result>(r => r.HasPlex401UnauthorizedError() == missingGrant),
-                        CancellationToken.None
-                    ),
-                Times.Once()
-            );
+        dispatcher.Verify();
+        dispatcher.VerifyNoOtherCalls();
         dashWrapperMock.Verify(x => x.StartAsync(It.IsAny<DashMpdCliOptions>()), Times.Never());
         Mock.Mock<ICommandExecutor>()
             .Verify(
@@ -1063,26 +1448,19 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         SetupSpeedLimit(serverMachineIdentifier, 0);
         SetupCommandExecutor();
 
+        SetupDownloadClaim(downloadTask.ToKey());
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
+                x.TryChangeStatusAsync(
+                    downloadTask.ToKey(),
+                    DownloadStatus.Downloading,
+                    4L,
                     It.IsAny<DownloadStatus>(),
-                    It.IsAny<CancellationToken>()
+                    CancellationToken.None,
+                    It.Is<Result>(r => r.IsFailed)
                 )
             )
-            .Returns(Task.CompletedTask)
-            .Verifiable(Times.Once());
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    It.IsAny<DownloadStatus>(),
-                    It.IsAny<Result>(),
-                    It.IsAny<CancellationToken>()
-                )
-            )
-            .Returns(Task.CompletedTask)
+            .ReturnsAsync((true, Result.Ok()))
             .Verifiable(Times.Once());
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
@@ -1129,11 +1507,13 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Verify(
                 x =>
-                    x.OnStatusChangedAsync(
-                        It.IsAny<DownloadTaskKey>(),
-                        DomainDownloadStatus.ServerUnreachable,
-                        It.IsAny<Result>(),
-                        It.IsAny<CancellationToken>()
+                    x.TryChangeStatusAsync(
+                        downloadTask.ToKey(),
+                        DownloadStatus.Downloading,
+                        4L,
+                        DownloadStatus.ServerUnreachable,
+                        CancellationToken.None,
+                        result
                     ),
                 Times.Once()
             );
@@ -1145,6 +1525,7 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
                 Times.Once()
             );
         dashWrapperMock.Verify(x => x.StartAsync(It.IsAny<DashMpdCliOptions>()), Times.Once());
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
     }
 
     [Test]
@@ -1167,26 +1548,19 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         SetupSpeedLimit(serverMachineIdentifier, 0);
         SetupCommandExecutor();
 
+        SetupDownloadClaim(downloadTask.ToKey());
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
+                x.TryChangeStatusAsync(
+                    downloadTask.ToKey(),
+                    DownloadStatus.Downloading,
+                    4L,
                     It.IsAny<DownloadStatus>(),
-                    It.IsAny<CancellationToken>()
+                    CancellationToken.None,
+                    It.Is<Result>(r => r.IsFailed)
                 )
             )
-            .Returns(Task.CompletedTask)
-            .Verifiable(Times.Once());
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    It.IsAny<DownloadStatus>(),
-                    It.IsAny<Result>(),
-                    It.IsAny<CancellationToken>()
-                )
-            )
-            .Returns(Task.CompletedTask)
+            .ReturnsAsync((true, Result.Ok()))
             .Verifiable(Times.Once());
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
@@ -1243,11 +1617,13 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Verify(
                 x =>
-                    x.OnStatusChangedAsync(
-                        It.IsAny<DownloadTaskKey>(),
-                        DomainDownloadStatus.SourceUnavailable,
-                        It.IsAny<Result>(),
-                        It.IsAny<CancellationToken>()
+                    x.TryChangeStatusAsync(
+                        downloadTask.ToKey(),
+                        DownloadStatus.Downloading,
+                        4L,
+                        DownloadStatus.SourceUnavailable,
+                        CancellationToken.None,
+                        rejection
                     ),
                 Times.Once()
             );
@@ -1258,6 +1634,7 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
                 x => x.Send(It.IsAny<ICommand<Result<GetTranscodeUrlResult>>>(), It.IsAny<CancellationToken>()),
                 Times.Once()
             );
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
     }
 
     [Test]
@@ -1277,26 +1654,19 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         SetupSpeedLimit(serverMachineIdentifier, 0);
         SetupCommandExecutor();
 
+        SetupDownloadClaim(downloadTask.ToKey());
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
+                x.TryChangeStatusAsync(
+                    downloadTask.ToKey(),
+                    DownloadStatus.Downloading,
+                    4L,
                     It.IsAny<DownloadStatus>(),
-                    It.IsAny<CancellationToken>()
+                    CancellationToken.None,
+                    It.Is<Result>(r => r.IsFailed)
                 )
             )
-            .Returns(Task.CompletedTask)
-            .Verifiable(Times.Once());
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    It.IsAny<DownloadStatus>(),
-                    It.IsAny<Result>(),
-                    It.IsAny<CancellationToken>()
-                )
-            )
-            .Returns(Task.CompletedTask)
+            .ReturnsAsync((true, Result.Ok()))
             .Verifiable(Times.Once());
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
@@ -1339,11 +1709,13 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Verify(
                 x =>
-                    x.OnStatusChangedAsync(
-                        It.IsAny<DownloadTaskKey>(),
-                        DomainDownloadStatus.ServerUnreachable,
-                        It.IsAny<Result>(),
-                        It.IsAny<CancellationToken>()
+                    x.TryChangeStatusAsync(
+                        downloadTask.ToKey(),
+                        DownloadStatus.Downloading,
+                        4L,
+                        DownloadStatus.ServerUnreachable,
+                        CancellationToken.None,
+                        result
                     ),
                 Times.Once()
             );
@@ -1354,6 +1726,7 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
                 x => x.Send(It.IsAny<ICommand<Result<GetTranscodeUrlResult>>>(), It.IsAny<CancellationToken>()),
                 Times.Once()
             );
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
     }
 
     [Test]
@@ -1372,16 +1745,7 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         SetupSpeedLimit(serverMachineIdentifier, 0);
         SetupCommandExecutor();
 
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    It.IsAny<DownloadStatus>(),
-                    It.IsAny<CancellationToken>()
-                )
-            )
-            .Returns(Task.CompletedTask)
-            .Verifiable(Times.Once());
+        SetupDownloadClaim(downloadTask.ToKey());
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
                 x.OnProgressUpdated(
@@ -1430,7 +1794,11 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
                     x.OnProgressUpdated(
                         It.Is<DownloadTaskKey>(k => k.Id == downloadTask.Id),
                         It.Is<DownloadTaskProgress>(p =>
-                            p.DataReceived > 0 && p.DownloadSpeed >= 0 && p.Percentage == 50 && p.TimeRemaining == 1
+                            p.LifecycleRevision == 4L
+                            && p.DataReceived == downloadTask.DataTotal / 2
+                            && p.DownloadSpeed == 1024
+                            && p.Percentage == 50
+                            && p.TimeRemaining == 1
                         ),
                         It.IsAny<DirectDownloadSnapshot?>()
                     ),
@@ -1443,6 +1811,7 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
             );
         Mock.Mock<INotificationHubService>()
             .Verify(x => x.SendRefreshNotificationAsync(It.IsAny<RefreshDataType>()), Times.Once());
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
     }
 
     [Test]
@@ -1461,16 +1830,7 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         SetupSpeedLimit(serverMachineIdentifier, 0);
         SetupCommandExecutor();
 
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    It.IsAny<DownloadStatus>(),
-                    It.IsAny<CancellationToken>()
-                )
-            )
-            .Returns(Task.CompletedTask)
-            .Verifiable(Times.Once());
+        SetupDownloadClaim(downloadTask.ToKey());
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
                 x.OnProgressUpdated(
@@ -1532,6 +1892,7 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
             );
         Mock.Mock<INotificationHubService>()
             .Verify(x => x.SendRefreshNotificationAsync(It.IsAny<RefreshDataType>()), Times.Once());
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
     }
 
     [Test]
@@ -1550,16 +1911,7 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         SetupSpeedLimit(serverMachineIdentifier, 0);
         SetupCommandExecutor();
 
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    It.IsAny<DownloadStatus>(),
-                    It.IsAny<CancellationToken>()
-                )
-            )
-            .Returns(Task.CompletedTask)
-            .Verifiable(Times.Once());
+        SetupDownloadClaim(downloadTask.ToKey());
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
                 x.OnProgressUpdated(
@@ -1605,10 +1957,13 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Verify(
                 x =>
-                    x.OnStatusChangedAsync(
+                    x.TryChangeStatusAsync(
                         It.IsAny<DownloadTaskKey>(),
-                        DomainDownloadStatus.DownloadFinished,
-                        It.IsAny<CancellationToken>()
+                        It.IsAny<DownloadStatus>(),
+                        It.IsAny<long>(),
+                        DownloadStatus.DownloadFinished,
+                        It.IsAny<CancellationToken>(),
+                        It.IsAny<Result?>()
                     ),
                 Times.Never()
             );
@@ -1619,6 +1974,7 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
             );
         Mock.Mock<INotificationHubService>()
             .Verify(x => x.SendRefreshNotificationAsync(It.IsAny<RefreshDataType>()), Times.Once());
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
     }
 
     [Test]
@@ -1691,16 +2047,7 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
             )
         );
 
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    It.IsAny<DownloadStatus>(),
-                    It.IsAny<CancellationToken>()
-                )
-            )
-            .Returns(Task.CompletedTask)
-            .Verifiable(Times.Once());
+        SetupDownloadClaim(downloadTask.ToKey());
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
                 x.OnProgressUpdated(
@@ -1767,6 +2114,7 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
                 x => x.SendRefreshNotificationAsync(It.IsAny<RefreshDataType>()),
                 preserveName ? Times.Never() : Times.Once()
             );
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
     }
 
     [Test]
@@ -1789,15 +2137,7 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         var runnerStopRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var completionSubject = new Subject<DashDownloadCompletedEventArgs>();
 
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    It.IsAny<DownloadStatus>(),
-                    It.IsAny<CancellationToken>()
-                )
-            )
-            .Returns(Task.CompletedTask);
+        SetupDownloadClaim(downloadTask.ToKey());
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
                 x.OnProgressUpdated(
@@ -1848,13 +2188,17 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Verify(
                 x =>
-                    x.OnStatusChangedAsync(
+                    x.TryChangeStatusAsync(
                         It.IsAny<DownloadTaskKey>(),
-                        DomainDownloadStatus.DownloadFinished,
-                        It.IsAny<CancellationToken>()
+                        It.IsAny<DownloadStatus>(),
+                        It.IsAny<long>(),
+                        DownloadStatus.DownloadFinished,
+                        It.IsAny<CancellationToken>(),
+                        It.IsAny<Result?>()
                     ),
                 Times.Never()
             );
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
     }
 
     [Test]
@@ -1877,22 +2221,19 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
             new ExceptionalError(new IOException("Write failed", new UnauthorizedAccessException("Permission denied")))
         );
 
+        SetupDownloadClaim(downloadTask.ToKey());
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
-                x.OnStatusChangedAsync(downloadTask.ToKey(), DownloadStatus.Downloading, It.IsAny<CancellationToken>())
-            )
-            .Returns(Task.CompletedTask)
-            .Verifiable(Times.Once());
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x =>
-                x.OnStatusChangedAsync(
+                x.TryChangeStatusAsync(
                     downloadTask.ToKey(),
+                    DownloadStatus.Downloading,
+                    4L,
                     DownloadStatus.Paused,
-                    It.Is<Result>(r => r.IsFailed),
-                    CancellationToken.None
+                    CancellationToken.None,
+                    accessDeniedFailure
                 )
             )
-            .Returns(Task.CompletedTask)
+            .ReturnsAsync((true, Result.Ok()))
             .Verifiable(Times.Once());
 
         var dashWrapperMock = new Mock<IDashMpdCliWrapper>();

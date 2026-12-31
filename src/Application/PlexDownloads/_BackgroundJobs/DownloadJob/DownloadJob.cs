@@ -5,6 +5,12 @@ namespace Reaparr.Application;
 
 public sealed record DownloadJobPayload(DownloadTaskKey DownloadTaskKey);
 
+internal sealed class DownloadSupersededError : ExceptionalError
+{
+    public DownloadSupersededError()
+        : base(new OperationCanceledException("Download attempt was superseded.")) { }
+}
+
 internal sealed class VerifiedDownload(string fileName, long sizeBytes) : Success("Download verified")
 {
     public string FileName { get; } = fileName;
@@ -23,6 +29,7 @@ public class DownloadJob : IJob
     private readonly ITelemetry _telemetry;
     private readonly IHostApplicationLifetime _appLifetime;
     private readonly IServerDownloadCalendar _calendar;
+    private readonly DownloadAdmission _admission;
 
     public DownloadJob(
         ILogger log,
@@ -33,6 +40,7 @@ public class DownloadJob : IJob
         IIndex<PlexDownloadClientType, IPlexDownloadClient> plexDownloadClientFactory,
         IHostApplicationLifetime appLifetime,
         IServerDownloadCalendar calendar,
+        DownloadAdmission admission,
         ITelemetry telemetry
     )
     {
@@ -44,6 +52,7 @@ public class DownloadJob : IJob
         _plexDownloadClientFactory = plexDownloadClientFactory;
         _appLifetime = appLifetime;
         _calendar = calendar;
+        _admission = admission;
         _telemetry = telemetry;
     }
 
@@ -66,6 +75,7 @@ public class DownloadJob : IJob
         // https://www.quartz-scheduler.net/documentation/best-practices.html#throwing-exceptions
         var executionResult = await Result.Try(async Task<Result> () =>
         {
+            using var execution = await _admission.EnterJobAsync(downloadTaskKey.PlexServerId, cancellationToken);
             _log.Here()
                 .Debug(
                     "Executing job: {DownloadJobName} for {DownloadTaskIdName} with id: {DownloadTaskId}",
@@ -95,22 +105,20 @@ public class DownloadJob : IJob
                     .LogWarning();
             }
 
+            var initialStatus = downloadTask.DownloadStatus;
+            var initialRevision = _downloadTaskUpdateDispatcher.GetLifecycleRevision(downloadTaskKey.Id);
             var result = await SetDownloadAndDestination(downloadTask, cancellationToken);
             if (result.IsCancelledOrFailed)
             {
                 if (!result.IsCancelled && !cancellationToken.IsCancellationRequested)
                 {
-                    await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
-                        downloadTaskKey,
+                    await FinishClientAsync(
+                        initialStatus,
+                        initialRevision,
+                        result.ToResult(),
                         result.HasError<DownloadDirectoryInvalidPathError>()
                             ? DownloadStatus.Paused
-                            : DownloadStatus.StorageError,
-                        result.ToResult(),
-                        cancellationToken
-                    );
-                    await _eventPublisher.PublishAsync(
-                        new SendNotificationResult(result.ToResult()),
-                        cancellationToken
+                            : DownloadStatus.StorageError
                     );
                 }
 
@@ -151,6 +159,12 @@ public class DownloadJob : IJob
                     .LogWarning();
             }
 
+            if (
+                currentStatus != initialStatus
+                || _downloadTaskUpdateDispatcher.GetLifecycleRevision(downloadTaskKey.Id) != initialRevision
+            )
+                return Result.Fail(new DownloadSupersededError());
+
             if (clientTypeResult.IsFailed)
             {
                 var failure = clientTypeResult.ToResult();
@@ -160,13 +174,7 @@ public class DownloadJob : IJob
                         ? DownloadStatus.SourceUnavailable
                     : failure.IsServerUnreachable() ? DownloadStatus.ServerUnreachable
                     : DownloadStatus.DownloadClientError;
-                await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
-                    downloadTask.ToKey(),
-                    status,
-                    failure,
-                    cancellationToken
-                );
-                await _eventPublisher.PublishAsync(new SendNotificationResult(failure), cancellationToken);
+                await FinishClientAsync(initialStatus, initialRevision, failure, status);
                 return failure;
             }
 
@@ -179,9 +187,114 @@ public class DownloadJob : IJob
                     downloadTask.FullTitle
                 );
 
-            await using var plexDownloadClient = _plexDownloadClientFactory[clientType];
+            // Keep the execution slot through disposal and reconciliation. Only this worker can own Downloading.
+            Result? clientResult = null;
+            var attempt = await Result.Try(async Task () =>
+            {
+                await using var client = _plexDownloadClientFactory[clientType];
+                clientResult = await RunClientAsync(client, downloadTask, clientType, initialRevision);
+            });
+            if (attempt.IsSuccess)
+                return clientResult!;
+
+            // Disposal failed after the client committed the handoff. Keep the error, not a second job outcome.
+            if (clientResult is { IsSuccess: true } && clientResult.Reasons.Any(reason => reason is VerifiedDownload))
+            {
+                attempt.LogIfFailed();
+                if (attempt.Reasons is [ExceptionalError error] && !attempt.IsCancelled)
+                    _telemetry.CaptureException(error.Exception, TelemetryActivity.Download);
+                return clientResult;
+            }
+
+            return await ReconcileClientFailureAsync(attempt);
+        });
+
+        _telemetry.CompleteDownloadJob(Activity.Current, executionResult);
+
+        if (executionResult.IsCancelledOrFailed)
+        {
+            context.SetResult(executionResult.IsCancelled ? JobStatus.Cancelled : JobStatus.Failed, executionResult);
+            ResultExtensions.LogIfFailed(executionResult);
+            _telemetry.CaptureErrors(executionResult, TelemetryActivity.Download);
+        }
+
+        _log.Here()
+            .Debug(
+                "Exiting job: {DownloadJobName} for {DownloadTaskName} with id: {DownloadTaskId}",
+                nameof(DownloadJob),
+                nameof(DownloadTaskGeneric),
+                downloadTaskKey
+            );
+
+        async Task<Result> ReconcileClientFailureAsync(Result failure)
+        {
+            if (cancellationToken.IsCancellationRequested)
+                return failure;
+
+            // A secondary database or notification failure must not replace the client exception in Quartz.
+            var cleanup = await Result.Try(async Task () =>
+            {
+                if (await _dbContext.GetDownloadStatusAsync(downloadTaskKey) != DownloadStatus.Downloading)
+                    return;
+
+                await FinishClientAsync(
+                    DownloadStatus.Downloading,
+                    _downloadTaskUpdateDispatcher.GetLifecycleRevision(downloadTaskKey.Id),
+                    failure
+                );
+            });
+            cleanup.LogIfFailed();
+            return failure;
+        }
+
+        async Task FinishClientAsync(
+            DownloadStatus expected,
+            long revision,
+            Result result,
+            DownloadStatus failureStatus = DownloadStatus.DownloadClientError
+        )
+        {
+            var cancelled = result.IsCancelled;
+            var status = cancelled
+                ? await GetInterruptionStatusAsync(_dbContext, _appLifetime, downloadTaskKey.PlexServerId)
+                : failureStatus;
+            if (cancellationToken.IsCancellationRequested)
+                return;
+
+            var (committed, outcome) = await _downloadTaskUpdateDispatcher.TryChangeStatusAsync(
+                downloadTaskKey,
+                expected,
+                revision,
+                status,
+                CancellationToken.None,
+                cancelled ? null : result
+            );
+            outcome.LogIfFailed();
+            if (
+                !cancelled
+                && (
+                    committed
+                    || (
+                        expected == status
+                        && outcome.IsSuccess
+                        && _downloadTaskUpdateDispatcher.GetLifecycleRevision(downloadTaskKey.Id) == revision
+                    )
+                )
+            )
+                await _eventPublisher.PublishAsync(new SendNotificationResult(result), cancellationToken);
+        }
+
+        async Task<Result> RunClientAsync(
+            IPlexDownloadClient plexDownloadClient,
+            DownloadTaskFileBase downloadTask,
+            PlexDownloadClientType clientType,
+            long initialRevision
+        )
+        {
             var started = Stopwatch.GetTimestamp();
             var startResult = await plexDownloadClient.Start(downloadTask.ToKey(), cancellationToken);
+            if (startResult.HasError<DownloadSupersededError>())
+                return startResult;
 
             if (startResult.IsCancelled)
             {
@@ -197,14 +310,24 @@ public class DownloadJob : IJob
                 if (!cancellationToken.IsCancellationRequested)
                 {
                     var stopped = await plexDownloadClient.StopAsync();
+                    if (stopped.HasError<DownloadSupersededError>())
+                        return stopped;
                     if (stopped.IsCancelledOrFailed)
-                        return stopped.LogIfFailed();
+                        return await ReconcileClientFailureAsync(stopped.LogIfFailed());
 
-                    await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
-                        downloadTaskKey,
-                        await GetInterruptionStatusAsync(_dbContext, _appLifetime, downloadTaskKey.PlexServerId),
-                        CancellationToken.None
-                    );
+                    // DASH can finish verifying the output while StopAsync drains its completion callback.
+                    if (stopped.Reasons.Any(reason => reason is VerifiedDownload))
+                        return stopped;
+
+                    var current = await _dbContext.GetDownloadStatusAsync(downloadTaskKey);
+                    if (current == DownloadStatus.Downloading)
+                        await FinishClientAsync(
+                            DownloadStatus.Downloading,
+                            _downloadTaskUpdateDispatcher.GetLifecycleRevision(downloadTaskKey.Id),
+                            startResult
+                        );
+                    else if (current == downloadTask.DownloadStatus)
+                        await FinishClientAsync(downloadTask.DownloadStatus, initialRevision, startResult);
                 }
             }
             else if (startResult.IsFailed)
@@ -230,27 +353,48 @@ public class DownloadJob : IJob
                         ? DownloadStatus.StorageError
                     : DownloadStatus.DownloadClientError;
 
-                var persistedStatus = await _dbContext.GetDownloadTaskStatusAsync(
-                    downloadTask.ToKey(),
-                    CancellationToken.None
-                );
-                // DASH reports missing, empty or stale output as a client failure, even for an IOException.
-                var dashOutputFailure =
-                    clientType == PlexDownloadClientType.Dash
-                    && persistedStatus == DownloadStatus.DownloadClientError
-                    && failedStatus == DownloadStatus.StorageError
-                    && !startResult.HasError<DownloadDirectoryStorageError>();
-                if (persistedStatus != failedStatus && !dashOutputFailure)
-                {
-                    await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
-                        downloadTask.ToKey(),
-                        failedStatus,
-                        startResult,
-                        CancellationToken.None
-                    );
-                }
+                if (cancellationToken.IsCancellationRequested)
+                    return startResult;
 
-                await _eventPublisher.PublishAsync(new SendNotificationResult(startResult), cancellationToken);
+                var persistedStatus = await _dbContext.GetDownloadStatusAsync(downloadTaskKey);
+                var canOverwriteInitialStatus =
+                    persistedStatus == downloadTask.DownloadStatus
+                    && persistedStatus != failedStatus
+                    && !(
+                        failedStatus == DownloadStatus.DownloadClientError
+                        && persistedStatus
+                            is DownloadStatus.IntegrityError
+                                or DownloadStatus.SourceUnavailable
+                                or DownloadStatus.Error
+                    )
+                    && !(
+                        clientType == PlexDownloadClientType.Dash
+                        && persistedStatus == DownloadStatus.DownloadClientError
+                        && failedStatus == DownloadStatus.StorageError
+                        && !startResult.HasError<DownloadDirectoryStorageError>()
+                    )
+                    && _downloadTaskUpdateDispatcher.GetLifecycleRevision(downloadTaskKey.Id) == initialRevision;
+                if (persistedStatus == DownloadStatus.Downloading)
+                    await FinishClientAsync(
+                        DownloadStatus.Downloading,
+                        _downloadTaskUpdateDispatcher.GetLifecycleRevision(downloadTaskKey.Id),
+                        startResult,
+                        failedStatus
+                    );
+                else if (canOverwriteInitialStatus)
+                    await FinishClientAsync(downloadTask.DownloadStatus, initialRevision, startResult, failedStatus);
+                else if (
+                    persistedStatus == failedStatus
+                    || (
+                        persistedStatus is { } status
+                        && status is not (DownloadStatus.Queued or DownloadStatus.AutoPaused)
+                        && CanStartDownload(status)
+                    )
+                )
+                {
+                    // The client may have classified its output more precisely than the worker can.
+                    await _eventPublisher.PublishAsync(new SendNotificationResult(startResult), cancellationToken);
+                }
             }
             else if (
                 _log.IsEnabled(Serilog.Events.LogEventLevel.Information)
@@ -276,24 +420,73 @@ public class DownloadJob : IJob
             }
 
             return startResult;
-        });
-
-        _telemetry.CompleteDownloadJob(Activity.Current, executionResult);
-
-        if (executionResult.IsCancelledOrFailed)
-        {
-            context.SetResult(executionResult.IsCancelled ? JobStatus.Cancelled : JobStatus.Failed, executionResult);
-            ResultExtensions.LogIfFailed(executionResult);
-            _telemetry.CaptureErrors(executionResult, TelemetryActivity.Download);
         }
+    }
 
-        _log.Here()
-            .Debug(
-                "Exiting job: {DownloadJobName} for {DownloadTaskName} with id: {DownloadTaskId}",
-                nameof(DownloadJob),
-                nameof(DownloadTaskGeneric),
-                downloadTaskKey
-            );
+    internal static async Task<Result<long>> BeginDownloadAsync(
+        IReaparrDbContext db,
+        IDownloadTaskUpdateDispatcher dispatcher,
+        DownloadTaskFileBase file,
+        long revision
+    )
+    {
+        var key = file.ToKey();
+        var (committed, outcome) = await dispatcher.TryChangeStatusAsync(
+            key,
+            file.DownloadStatus,
+            revision,
+            DownloadStatus.Downloading,
+            CancellationToken.None
+        );
+        if (outcome.IsCancelledOrFailed)
+            return outcome.LogIfFailed().ToResult<long>();
+        if (committed)
+            return Result.Ok(revision + 1);
+
+        // Re-entering Downloading refreshes scheduled limits without a transition.
+        if (
+            file.DownloadStatus == DownloadStatus.Downloading
+            && await db.GetDownloadStatusAsync(key) == DownloadStatus.Downloading
+            && dispatcher.GetLifecycleRevision(key.Id) == revision
+        )
+            return Result.Ok(revision);
+
+        return Result.Fail<long>(new DownloadSupersededError());
+    }
+
+    internal static async Task<Result> EndDownloadAsync(
+        IReaparrDbContext db,
+        IDownloadTaskUpdateDispatcher dispatcher,
+        DownloadTaskKey key,
+        DownloadStatus expected,
+        long revision,
+        DownloadStatus status,
+        Result result
+    )
+    {
+        var (committed, outcome) = await dispatcher.TryChangeStatusAsync(
+            key,
+            expected,
+            revision,
+            status,
+            CancellationToken.None,
+            result.IsFailed && !result.IsCancelled ? result : null
+        );
+        outcome.LogIfFailed();
+        // A failed follow-up cannot undo a verified handoff. A failed write must never claim one.
+        if (committed)
+            return result;
+        if (outcome.IsCancelledOrFailed)
+            return result.IsFailed ? result : outcome;
+        if (
+            expected == status
+            && dispatcher.GetLifecycleRevision(key.Id) == revision
+            && await db.GetDownloadStatusAsync(key) == expected
+        )
+            return result;
+
+        result.LogIfFailed();
+        return Result.Fail(new DownloadSupersededError());
     }
 
     internal static async Task<DownloadStatus> GetInterruptionStatusAsync(
@@ -305,11 +498,10 @@ public class DownloadJob : IJob
             ? DownloadStatus.AutoPaused
             : DownloadStatus.Paused;
 
-    private static bool CanStartDownload(DownloadStatus status) =>
+    internal static bool CanStartDownload(DownloadStatus status) =>
         status
             is DownloadStatus.Queued
                 or DownloadStatus.AutoPaused
-                or DownloadStatus.Restarting
                 or DownloadStatus.Error
                 or DownloadStatus.ServerUnreachable
                 or DownloadStatus.AuthError

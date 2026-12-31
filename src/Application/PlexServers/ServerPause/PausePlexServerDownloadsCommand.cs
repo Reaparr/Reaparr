@@ -19,6 +19,7 @@ public class PausePlexServerDownloadsCommandHandler : ICommandHandler<PausePlexS
     private readonly IReaparrDbContext _dbContext;
     private readonly ICommandExecutor _commandExecutor;
     private readonly IDownloadTaskScheduler _downloadTaskScheduler;
+    private readonly DownloadAdmission _admission;
     private readonly ITelemetry _telemetry;
 
     public PausePlexServerDownloadsCommandHandler(
@@ -26,6 +27,7 @@ public class PausePlexServerDownloadsCommandHandler : ICommandHandler<PausePlexS
         IReaparrDbContext dbContext,
         ICommandExecutor commandExecutor,
         IDownloadTaskScheduler downloadTaskScheduler,
+        DownloadAdmission admission,
         ITelemetry telemetry
     )
     {
@@ -33,6 +35,7 @@ public class PausePlexServerDownloadsCommandHandler : ICommandHandler<PausePlexS
         _dbContext = dbContext;
         _commandExecutor = commandExecutor;
         _downloadTaskScheduler = downloadTaskScheduler;
+        _admission = admission;
         _telemetry = telemetry;
     }
 
@@ -58,6 +61,10 @@ public class PausePlexServerDownloadsCommandHandler : ICommandHandler<PausePlexS
             .ExecuteUpdateAsync(p => p.SetProperty(x => x.IsDownloadsPausedByUser, true), cancellationToken);
         if (updated == 0)
             return ResultExtensions.EntityNotFound(nameof(PlexServer), command.PlexServerId).LogError();
+
+        // Wait for any in-flight automatic queue check to finish scheduling before snapshotting Quartz.
+        var drained = await _admission.DrainQueueAdmissionAsync(command.PlexServerId, CancellationToken.None);
+        drained.LogIfFailed();
 
         // The hold is committed. A disconnected browser must not leave the active transfer running.
         var result = await PauseActiveDownloadsAsync(command.PlexServerId, CancellationToken.None);

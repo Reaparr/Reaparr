@@ -116,6 +116,416 @@ public class PauseDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Pa
     }
 
     [Test]
+    [Arguments(DownloadStatus.Stopped, false)]
+    [Arguments(DownloadStatus.Restarting, false)]
+    [Arguments(DownloadStatus.Paused, false)]
+    [Arguments(DownloadStatus.Stopped, true)]
+    [Arguments(DownloadStatus.Restarting, true)]
+    [Arguments(DownloadStatus.Paused, true)]
+    public async Task ShouldIgnoreObsoleteSchedulerEntry_WhenCompetingFileAlreadyChanged(
+        DownloadStatus status,
+        bool shutdown
+    )
+    {
+        // Arrange
+        await SetupDatabase(33012, config => config.MovieDownloadTasksCount = 1);
+        var db = IDbContext;
+        var key = (await db.DownloadTaskMovieFile.SingleAsync(CancellationToken)).ToKey();
+        (await db.SetDownloadStatus(key, status, DownloadStatus.Queued)).ShouldBe(1);
+        await db.DetermineDownloadStatus(key, CancellationToken);
+
+        // Act
+        var result = await TestHandlerExecuteAsync(
+            new PauseDownloadTaskCommand(key.Id, shutdown) { DownloadOnly = !shutdown }
+        );
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        (await db.GetDownloadStatusAsync(key)).ShouldBe(status);
+        (await db.DownloadTaskMovie.SingleAsync(CancellationToken)).DownloadStatus.ShouldBe(status);
+        Mock.Mock<IDownloadTaskScheduler>().VerifyNoOtherCalls();
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().VerifyNoOtherCalls();
+        Mock.Mock<IMoveDownloadFileScheduler>().VerifyNoOtherCalls();
+        Mock.Mock<IMoveDownloadFileQueue>().VerifyNoOtherCalls();
+    }
+
+    [Test]
+    [Arguments(DownloadStatus.Stopped, false)]
+    [Arguments(DownloadStatus.Restarting, false)]
+    [Arguments(DownloadStatus.Queued, false)]
+    [Arguments(DownloadStatus.Downloading, false)]
+    [Arguments(DownloadStatus.Queued, true)]
+    [Arguments(DownloadStatus.Downloading, true)]
+    public async Task ShouldPauseOnlyTheInterruptedDownload_WhenItsLifecycleChangesDuringStop(
+        DownloadStatus next,
+        bool automatic
+    )
+    {
+        // Arrange
+        await SetupDatabase(33010, config => config.MovieDownloadTasksCount = 1);
+        var db = IDbContext;
+        var file = await db.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        var key = file.ToKey();
+        (await db.GetDownloadStatusAsync(key)).ShouldBe(DownloadStatus.Queued);
+        SetupDependencies(b =>
+            b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>().SingleInstance()
+        );
+        var dispatcher = Mock.Container.Resolve<IDownloadTaskUpdateDispatcher>();
+        var scheduler = Mock.Mock<IDownloadTaskScheduler>();
+        scheduler.Setup(x => x.IsDownloading(key, CancellationToken)).ReturnsAsync(true).Verifiable(Times.Once());
+        if (next == DownloadStatus.Downloading)
+        {
+            scheduler
+                .Setup(x => x.IsDownloading(key, CancellationToken.None))
+                .ReturnsAsync(false)
+                .Verifiable(Times.Once());
+            scheduler.Setup(x => x.IsServerDownloading(key.PlexServerId)).ReturnsAsync(false).Verifiable(Times.Once());
+            Mock.Mock<INotificationIntegration>()
+                .Setup(x => x.TrackDownloadStartedAsync(key.Id, key.Type))
+                .ReturnsAsync(true)
+                .Verifiable(Times.Once());
+            if (automatic)
+                Mock.Mock<INotificationIntegration>()
+                    .Setup(x => x.TrackDownloadPausedAsync(key.Id, key.Type, DownloadStatus.AutoPaused))
+                    .ReturnsAsync(true)
+                    .Verifiable(Times.Once());
+        }
+        scheduler
+            .Setup(x => x.StopDownloadTaskJob(key, CancellationToken, true, true))
+            .Returns(async () =>
+            {
+                if (next == DownloadStatus.Queued)
+                    await dispatcher.OnStatusChangedAsync(key, DownloadStatus.Restarting, CancellationToken);
+                await dispatcher.OnStatusChangedAsync(key, next, CancellationToken);
+                (await db.GetDownloadStatusAsync(key)).ShouldBe(next);
+                return Result.Ok();
+            })
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync(
+            new PauseDownloadTaskCommand(key.Id, automatic) { DownloadOnly = true }
+        );
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        var expected =
+            next != DownloadStatus.Downloading ? next
+            : automatic ? DownloadStatus.AutoPaused
+            : DownloadStatus.Paused;
+        (await db.GetDownloadStatusAsync(key)).ShouldBe(expected);
+        (await db.DownloadTaskMovie.SingleAsync(CancellationToken)).DownloadStatus.ShouldBe(expected);
+        scheduler.Verify();
+        scheduler.VerifyNoOtherCalls();
+        Mock.Mock<INotificationIntegration>().Verify();
+        Mock.Mock<IMoveDownloadFileScheduler>().VerifyNoOtherCalls();
+        Mock.Mock<IMoveDownloadFileQueue>().VerifyNoOtherCalls();
+    }
+
+    [Test]
+    public async Task ShouldNotPauseResumedDownload_WhenReplacementJobIsRunningAfterStopInDownloadOnlyPause()
+    {
+        // Arrange
+        await SetupDatabase(33012, config => config.MovieDownloadTasksCount = 1);
+        var db = IDbContext;
+        var file = await db.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        var key = file.ToKey();
+        (await db.SetDownloadStatus(key, DownloadStatus.Downloading)).ShouldBe(1);
+        SetupDependencies(b =>
+            b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>().SingleInstance()
+        );
+        var dispatcher = Mock.Container.Resolve<IDownloadTaskUpdateDispatcher>();
+        var scheduler = Mock.Mock<IDownloadTaskScheduler>();
+        scheduler.Setup(x => x.IsDownloading(key, CancellationToken)).ReturnsAsync(true).Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.StopDownloadTaskJob(key, CancellationToken, true, true))
+            .Returns(async () =>
+            {
+                // Simulate a competing server resume + new DownloadJob starting before Pause writes.
+                await dispatcher.OnStatusChangedAsync(key, DownloadStatus.Paused, CancellationToken);
+                await dispatcher.OnStatusChangedAsync(key, DownloadStatus.Downloading, CancellationToken);
+                return Result.Ok();
+            })
+            .Verifiable(Times.Once());
+        scheduler.Setup(x => x.IsDownloading(key, CancellationToken.None)).ReturnsAsync(true).Verifiable(Times.Once());
+        scheduler.Setup(x => x.IsServerDownloading(key.PlexServerId)).ReturnsAsync(true);
+
+        // Act
+        var result = await TestHandlerExecuteAsync(
+            new PauseDownloadTaskCommand(key.Id, AutoPause: true) { DownloadOnly = true }
+        );
+
+        // Assert
+        (result.IsSuccess, result.Errors.Count).ShouldBe((true, 0));
+        (await db.GetDownloadStatusAsync(key)).ShouldBe(DownloadStatus.Downloading);
+        dispatcher.GetLifecycleRevision(key.Id).ShouldBe(2L);
+        scheduler.Verify();
+        Mock.Mock<IMoveDownloadFileScheduler>().VerifyNoOtherCalls();
+        Mock.Mock<IMoveDownloadFileQueue>().VerifyNoOtherCalls();
+    }
+
+    [Test]
+    [Arguments(true, false, true, false)]
+    [Arguments(false, true, true, false)]
+    [Arguments(true, false, false, false)]
+    [Arguments(false, true, false, false)]
+    [Arguments(true, true, false, true)]
+    [Arguments(false, false, false, true)]
+    public async Task ShouldReportPauseFailure_WhenStatusCannotBePersisted(
+        bool active,
+        bool cancelled,
+        bool downloadOnly,
+        bool automatic
+    )
+    {
+        // Arrange
+        await SetupDatabase(33011, config => config.MovieDownloadTasksCount = 1);
+        var db = IDbContext;
+        var key = (await db.DownloadTaskMovieFile.SingleAsync(CancellationToken)).ToKey();
+        var before = active ? DownloadStatus.Downloading : DownloadStatus.Queued;
+        (await db.SetDownloadStatus(key, before)).ShouldBe(1);
+        (await db.GetDownloadStatusAsync(key)).ShouldBe(before);
+        var scheduler = Mock.Mock<IDownloadTaskScheduler>();
+        scheduler.Setup(x => x.IsDownloading(key, CancellationToken)).ReturnsAsync(active).Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.StopDownloadTaskJob(key, CancellationToken, true, true))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(active ? Times.Once() : Times.Never());
+        var error = cancelled ? ResultExtensions.TaskIsCancelled("Pause") : Result.Fail("Write failed");
+        var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+        var token = active ? CancellationToken.None : CancellationToken;
+        if (downloadOnly)
+        {
+            dispatcher.Setup(x => x.GetLifecycleRevision(key.Id)).Returns(7L).Verifiable(Times.Exactly(active ? 2 : 1));
+            dispatcher
+                .Setup(x => x.TryChangeStatusAsync(key, before, 7L, DownloadStatus.Paused, token))
+                .ReturnsAsync((false, error))
+                .Verifiable(Times.Once());
+        }
+        else
+        {
+            var pause = automatic ? DownloadStatus.AutoPaused : DownloadStatus.Paused;
+            dispatcher
+                .Setup(x => x.TryChangeStatusAsync(key, pause, token))
+                .ReturnsAsync((false, error))
+                .Verifiable(Times.Once());
+        }
+
+        // Act
+        var result = await TestHandlerExecuteAsync(
+            new PauseDownloadTaskCommand(key.Id, automatic) { DownloadOnly = downloadOnly }
+        );
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBe(cancelled);
+        result.Errors.ShouldHaveSingleItem().ShouldBeSameAs(error.Errors.Single());
+        (await db.GetDownloadStatusAsync(key)).ShouldBe(before);
+        dispatcher.Verify();
+        dispatcher.VerifyNoOtherCalls();
+        scheduler.Verify();
+        scheduler.VerifyNoOtherCalls();
+        Mock.Mock<IMoveDownloadFileScheduler>().VerifyNoOtherCalls();
+        Mock.Mock<IMoveDownloadFileQueue>().VerifyNoOtherCalls();
+    }
+
+    [Test]
+    [Arguments(false, false)]
+    [Arguments(false, true)]
+    [Arguments(true, false)]
+    [Arguments(true, true)]
+    public async Task ShouldReportMovePauseFailureAndReleaseQueueOnlyForCommittedManualPause(
+        bool automatic,
+        bool committed
+    )
+    {
+        // Arrange
+        await SetupDatabase(33013, config => config.MovieDownloadTasksCount = 1);
+        var db = IDbContext;
+        var file = await db.DownloadTaskMovieFile.AsTracking().SingleAsync(CancellationToken);
+        var key = file.ToKey();
+        file.DownloadStatus = DownloadStatus.Moving;
+        file.DataTotal = file.DataReceived = 1000;
+        file.FileDataTransferred = file.CurrentFileTransferBytesOffset = 250;
+        file.FileTransferSpeed = 100;
+        await db.SaveChangesAsync(CancellationToken);
+        await db.DetermineDownloadStatus(key, CancellationToken);
+        var pause = automatic ? DownloadStatus.AutoMovePaused : DownloadStatus.MovePaused;
+        var error = committed ? Result.Fail("Follow-up failed") : ResultExtensions.TaskIsCancelled("Pause move");
+        var moves = Mock.Mock<IMoveDownloadFileScheduler>();
+        moves.Setup(x => x.IsDownloadFileMoving(key, CancellationToken)).ReturnsAsync(true).Verifiable(Times.Once());
+        moves
+            .Setup(x => x.StopMoveDownloadFileJob(key, CancellationToken))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        using var real = Mock.Create<DownloadTaskUpdateDispatcher>();
+        var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+        dispatcher
+            .Setup(x => x.TryChangeStatusAsync(key, pause, CancellationToken.None))
+            .Returns(async () =>
+            {
+                if (!committed)
+                    return (false, error);
+                var change = await real.TryChangeStatusAsync(key, pause, CancellationToken.None);
+                change.Committed.ShouldBeTrue();
+                change.Outcome.IsSuccess.ShouldBeTrue();
+                change.Outcome.Errors.Count.ShouldBe(0);
+                return (true, error);
+            })
+            .Verifiable(Times.Once());
+        var queue = Mock.Mock<IMoveDownloadFileQueue>();
+        queue
+            .Setup(x => x.CheckMoveDownloadFileJobQueue(CancellationToken.None))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(committed && !automatic ? Times.Once() : Times.Never());
+        var notifications = Mock.Mock<INotificationIntegration>();
+        notifications
+            .Setup(x => x.TrackDownloadPausedAsync(key.Id, key.Type, pause))
+            .ReturnsAsync(true)
+            .Verifiable(committed && automatic ? Times.Once() : Times.Never());
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new PauseDownloadTaskCommand(key.Id, automatic));
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBe(!committed);
+        result.Errors.ShouldHaveSingleItem().ShouldBeSameAs(error.Errors.Single());
+        var saved = (await db.GetDownloadTaskFileAsync(key, CancellationToken)).ShouldNotBeNull();
+        var expected = committed ? pause : DownloadStatus.Moving;
+        (
+            saved.ToKey(),
+            saved.DownloadStatus,
+            saved.DataReceived,
+            saved.FileDataTransferred,
+            saved.CurrentFileTransferBytesOffset,
+            saved.FileTransferSpeed
+        ).ShouldBe((key, expected, 1000L, 250L, 250L, committed ? 0L : 100L));
+        (await db.GetDownloadStatusAsync(file.ToParentKey())).ShouldBe(expected);
+        dispatcher.Verify();
+        dispatcher.VerifyNoOtherCalls();
+        moves.Verify();
+        moves.VerifyNoOtherCalls();
+        queue.Verify();
+        queue.VerifyNoOtherCalls();
+        notifications.Verify();
+        notifications.VerifyNoOtherCalls();
+        Mock.Mock<IDownloadTaskScheduler>().VerifyNoOtherCalls();
+    }
+
+    [Test]
+    [Arguments(DownloadStatus.Queued)]
+    [Arguments(DownloadStatus.Downloading)]
+    [Arguments(DownloadStatus.Completed)]
+    public async Task ShouldFollowCurrentPhase_WhenMovePauseLosesTheStatusWrite(DownloadStatus next)
+    {
+        // Arrange
+        await SetupDatabase(33014, config => config.MovieDownloadTasksCount = 1);
+        var db = IDbContext;
+        var file = await db.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        var key = file.ToKey();
+        (await db.SetDownloadStatus(key, DownloadStatus.DownloadFinished, DownloadStatus.Queued)).ShouldBe(1);
+        await db.DetermineDownloadStatus(key, CancellationToken);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var real = Mock.Create<DownloadTaskUpdateDispatcher>();
+        var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
+        dispatcher
+            .Setup(x => x.TryChangeStatusAsync(key, DownloadStatus.MovePaused, CancellationToken.None))
+            .Returns(async () =>
+            {
+                entered.SetResult();
+                await release.Task.WaitAsync(CancellationToken);
+                return await real.TryChangeStatusAsync(key, DownloadStatus.MovePaused, CancellationToken.None);
+            })
+            .Verifiable(Times.Once());
+        dispatcher
+            .Setup(x => x.TryChangeStatusAsync(key, DownloadStatus.Paused, CancellationToken.None))
+            .Returns(() => real.TryChangeStatusAsync(key, DownloadStatus.Paused, CancellationToken.None))
+            .Verifiable(next == DownloadStatus.Completed ? Times.Never() : Times.Once());
+        var downloads = Mock.Mock<IDownloadTaskScheduler>();
+        downloads
+            .Setup(x => x.IsDownloading(key, CancellationToken))
+            .ReturnsAsync(next == DownloadStatus.Downloading)
+            .Verifiable(next == DownloadStatus.Completed ? Times.Never() : Times.Once());
+        downloads
+            .Setup(x => x.StopDownloadTaskJob(key, CancellationToken, true, true))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(next == DownloadStatus.Downloading ? Times.Once() : Times.Never());
+        var moves = Mock.Mock<IMoveDownloadFileScheduler>();
+        moves.Setup(x => x.IsDownloadFileMoving(key, CancellationToken)).ReturnsAsync(false).Verifiable(Times.Once());
+
+        // Act
+        var pending = TestHandlerExecuteAsync(new PauseDownloadTaskCommand(file.ParentId));
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
+            (await db.SetDownloadStatus(key, next, DownloadStatus.DownloadFinished)).ShouldBe(1);
+            await db.DetermineDownloadStatus(key, CancellationToken);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+        var result = await pending.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
+        var expected = next == DownloadStatus.Completed ? next : DownloadStatus.Paused;
+        (await db.GetDownloadStatusAsync(key)).ShouldBe(expected);
+        (await db.GetDownloadStatusAsync(file.ToParentKey())).ShouldBe(expected);
+        dispatcher.Verify();
+        dispatcher.VerifyNoOtherCalls();
+        moves.Verify();
+        moves.VerifyNoOtherCalls();
+        downloads.Verify();
+        downloads.VerifyNoOtherCalls();
+        Mock.Mock<IMoveDownloadFileQueue>().VerifyNoOtherCalls();
+    }
+
+    [Test]
+    public async Task ShouldPreserveEarlierFailureAndStopFanout_WhenNextDownloadProbeThrowsCancellation()
+    {
+        // Arrange
+        await SetupDatabase(33015, config =>
+        {
+            config.TvShowDownloadTasksCount = 1;
+            config.TvShowSeasonDownloadTasksCount = 1;
+            config.TvShowEpisodeDownloadTasksCount = 3;
+        });
+        var db = IDbContext;
+        var show = await db.DownloadTaskTvShow.SingleAsync(CancellationToken);
+        var keys = await db.GetDownloadableChildTaskKeys(show.ToKey(), CancellationToken);
+        keys.Count.ShouldBe(3);
+        var failure = new Quartz.SchedulerException("Lookup failed");
+        var cancellation = new OperationCanceledException(CancellationToken);
+        var scheduler = Mock.Mock<IDownloadTaskScheduler>();
+        scheduler.Setup(x => x.IsDownloading(keys[0], CancellationToken)).ThrowsAsync(failure).Verifiable(Times.Once());
+        scheduler
+            .Setup(x => x.IsDownloading(keys[1], CancellationToken))
+            .ThrowsAsync(cancellation)
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new PauseDownloadTaskCommand(show.Id));
+
+        // Assert
+        result.IsFailed.ShouldBeTrue();
+        result.IsCancelled.ShouldBeTrue();
+        result.Errors.Select(x => x.ShouldBeOfType<ExceptionalError>().Exception).ShouldBe([failure, cancellation]);
+        var files = await db.GetDownloadableChildTasks(show.ToKey(), CancellationToken);
+        files.Select(x => (x.ToKey(), x.DownloadStatus)).ShouldBe(keys.Select(x => (x, DownloadStatus.Queued)));
+        scheduler.Verify();
+        scheduler.VerifyNoOtherCalls();
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().VerifyNoOtherCalls();
+        Mock.Mock<IMoveDownloadFileScheduler>().VerifyNoOtherCalls();
+        Mock.Mock<IMoveDownloadFileQueue>().VerifyNoOtherCalls();
+    }
+
+    [Test]
     [Arguments(DownloadStatus.MoveFinished, false, false)]
     [Arguments(DownloadStatus.Completed, true, false)]
     [Arguments(DownloadStatus.MoveFinished, true, true)]
@@ -167,11 +577,7 @@ public class PauseDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Pa
         ).ShouldBe((key.Id, final, 4000L, 4000L, 4000L));
         (await db.DownloadTaskMovie.AsNoTracking().SingleAsync(CancellationToken)).DownloadStatus.ShouldBe(final);
         Mock.Mock<IMoveDownloadFileScheduler>().Verify();
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Verify(
-                x => x.OnStatusChangedAsync(key, It.IsAny<DownloadStatus>(), It.IsAny<CancellationToken>()),
-                Times.Never()
-            );
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().VerifyNoOtherCalls();
     }
 
     [Test]
@@ -246,9 +652,12 @@ public class PauseDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Pa
     [Arguments(false, true)]
     [Arguments(true, false)]
     [Arguments(true, true)]
+    [Arguments(true, false, false)]
+    [Arguments(false, true, false)]
     public async Task ShouldStopRestartedDownload_WhenEpisodeLeavesTransferDuringPause(
         bool duringMoveStop,
-        bool automatic
+        bool automatic,
+        bool active = true
     )
     {
         // Arrange
@@ -270,7 +679,7 @@ public class PauseDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Pa
         calendar
             .Setup(x => x.UpdateScheduledLimitsAsync(null, CancellationToken.None))
             .ReturnsAsync(Result.Ok())
-            .Verifiable(Times.Once());
+            .Verifiable(active ? Times.Once() : Times.Never());
         SetupDependencies(b =>
         {
             b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>();
@@ -282,7 +691,10 @@ public class PauseDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Pa
                 .DownloadTaskTvShowEpisodeFile.Where(x => x.Id == later.Id)
                 .ExecuteUpdateAsync(
                     p =>
-                        p.SetProperty(x => x.DownloadStatus, DownloadStatus.Downloading)
+                        p.SetProperty(
+                                x => x.DownloadStatus,
+                                active ? DownloadStatus.Downloading : DownloadStatus.Queued
+                            )
                             .SetProperty(x => x.DataTotal, 1000L)
                             .SetProperty(x => x.DataReceived, 375L)
                             .SetProperty(x => x.DownloadSpeed, 128L)
@@ -301,12 +713,12 @@ public class PauseDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Pa
             .Verifiable(Times.Once());
         Mock.Mock<IDownloadTaskScheduler>()
             .Setup(x => x.IsDownloading(later, CancellationToken))
-            .ReturnsAsync(true)
+            .ReturnsAsync(active)
             .Verifiable(Times.Once());
         Mock.Mock<IDownloadTaskScheduler>()
             .Setup(x => x.StopDownloadTaskJob(later, CancellationToken, true, true))
             .ReturnsAsync(Result.Ok())
-            .Verifiable(Times.Once());
+            .Verifiable(active ? Times.Once() : Times.Never());
         var moves = Mock.Mock<IMoveDownloadFileScheduler>();
         moves
             .Setup(x => x.IsDownloadFileMoving(later, CancellationToken))
@@ -783,5 +1195,49 @@ public class PauseDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Pa
                     ),
                 Times.Never()
             );
+    }
+
+    [Test]
+    public async Task ShouldStopRacingMoveJob_WhenTaskTransitionsToMovingAfterIsDownloadFileMovingProbe()
+    {
+        // Arrange
+        await SetupDatabase(33020, config => config.MovieDownloadTasksCount = 1);
+        var db = IDbContext;
+        var file = await db.DownloadTaskMovieFile.AsTracking().SingleAsync(CancellationToken);
+        var key = file.ToKey();
+        file.DownloadStatus = DownloadStatus.DownloadFinished;
+        file.DataReceived = file.DataTotal = 1000;
+        await db.SaveChangesAsync(CancellationToken);
+        SetupDependencies(b =>
+            b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>().SingleInstance()
+        );
+        var moves = Mock.Mock<IMoveDownloadFileScheduler>();
+        moves
+            .Setup(x => x.IsDownloadFileMoving(key, CancellationToken))
+            .Returns(async () =>
+            {
+                // Simulate a competing move job claiming Moving right as the probe returns false.
+                (await db.SetDownloadStatus(key, DownloadStatus.Moving, DownloadStatus.DownloadFinished)).ShouldBe(1);
+                return false;
+            })
+            .Verifiable(Times.Once());
+        moves
+            .Setup(x => x.StopMoveDownloadFileJob(key, CancellationToken))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        Mock.Mock<IMoveDownloadFileQueue>()
+            .Setup(x => x.CheckMoveDownloadFileJobQueue(CancellationToken.None))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new PauseDownloadTaskCommand(key.Id));
+
+        // Assert
+        (result.IsSuccess, result.Errors.Count).ShouldBe((true, 0));
+        (await db.GetDownloadStatusAsync(key)).ShouldBe(DownloadStatus.MovePaused);
+        moves.Verify();
+        moves.VerifyNoOtherCalls();
+        Mock.Mock<IMoveDownloadFileQueue>().Verify();
     }
 }

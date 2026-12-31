@@ -253,6 +253,7 @@ public class DownloadTaskUpdateDispatcherEpisodeUnitTests : BaseUnitTest<Downloa
             completedEpisodeFile.ToKey(),
             new DownloadTaskProgress
             {
+                LifecycleRevision = sut.GetLifecycleRevision(completedEpisodeFile.Id),
                 DataTotal = 1_000,
                 DataReceived = 300,
                 Percentage = 30,
@@ -266,6 +267,7 @@ public class DownloadTaskUpdateDispatcherEpisodeUnitTests : BaseUnitTest<Downloa
             siblingEpisodeFile.ToKey(),
             new DownloadTaskProgress
             {
+                LifecycleRevision = sut.GetLifecycleRevision(siblingEpisodeFile.Id),
                 DataTotal = 2_000,
                 DataReceived = 400,
                 Percentage = 20,
@@ -279,6 +281,7 @@ public class DownloadTaskUpdateDispatcherEpisodeUnitTests : BaseUnitTest<Downloa
             completedEpisodeFile.ToKey(),
             new DownloadTaskProgress
             {
+                LifecycleRevision = sut.GetLifecycleRevision(completedEpisodeFile.Id),
                 DataTotal = 1_000,
                 DataReceived = 1_000,
                 Percentage = 100,
@@ -292,6 +295,7 @@ public class DownloadTaskUpdateDispatcherEpisodeUnitTests : BaseUnitTest<Downloa
             siblingEpisodeFile.ToKey(),
             new DownloadTaskProgress
             {
+                LifecycleRevision = sut.GetLifecycleRevision(siblingEpisodeFile.Id),
                 DataTotal = 2_000,
                 DataReceived = 500,
                 Percentage = 25,
@@ -397,6 +401,7 @@ public class DownloadTaskUpdateDispatcherEpisodeUnitTests : BaseUnitTest<Downloa
             completedEpisodeFile.ToKey(),
             new DownloadTaskProgress
             {
+                LifecycleRevision = sut.GetLifecycleRevision(completedEpisodeFile.Id),
                 DataTotal = 1_000,
                 DataReceived = 300,
                 Percentage = 30,
@@ -408,6 +413,7 @@ public class DownloadTaskUpdateDispatcherEpisodeUnitTests : BaseUnitTest<Downloa
             siblingEpisodeFile.ToKey(),
             new DownloadTaskProgress
             {
+                LifecycleRevision = sut.GetLifecycleRevision(siblingEpisodeFile.Id),
                 DataTotal = 2_000,
                 DataReceived = 400,
                 Percentage = 20,
@@ -431,6 +437,7 @@ public class DownloadTaskUpdateDispatcherEpisodeUnitTests : BaseUnitTest<Downloa
             completedEpisodeFile.ToKey(),
             new DownloadTaskProgress
             {
+                LifecycleRevision = sut.GetLifecycleRevision(completedEpisodeFile.Id),
                 DataTotal = 1_000,
                 DataReceived = 1_000,
                 Percentage = 100,
@@ -443,6 +450,7 @@ public class DownloadTaskUpdateDispatcherEpisodeUnitTests : BaseUnitTest<Downloa
             siblingEpisodeFile.ToKey(),
             new DownloadTaskProgress
             {
+                LifecycleRevision = sut.GetLifecycleRevision(siblingEpisodeFile.Id),
                 DataTotal = 2_000,
                 DataReceived = 500,
                 Percentage = 25,

@@ -3,9 +3,13 @@ namespace Reaparr.Application.UnitTests;
 public class RestartDownloadTaskCommandSourceScopeUnitTests : BaseCommandUnitTest<RestartDownloadTaskCommand>
 {
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task ShouldKeepEarlierRefreshAndLeaveRemainingEpisodesUntouched_WhenSecondStopFails(bool cancelled)
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    public async Task ShouldKeepEarlierRefreshAndLeaveRemainingEpisodesUntouched_WhenSecondStopFails(
+        bool cancelled,
+        bool wakeFails
+    )
     {
         // Arrange
         await SetupDatabase(88403, config =>
@@ -44,7 +48,7 @@ public class RestartDownloadTaskCommandSourceScopeUnitTests : BaseCommandUnitTes
                         FileLocationUrl = $"/old/{i}",
                     }
                 );
-            file.DownloadStatus = DownloadStatus.Paused;
+            file.DownloadStatus = i == 0 ? DownloadStatus.Stopped : DownloadStatus.Paused;
             file.DataReceived = 100 + i;
         }
         await db.SaveChangesAsync(CancellationToken);
@@ -65,6 +69,18 @@ public class RestartDownloadTaskCommandSourceScopeUnitTests : BaseCommandUnitTes
         executor
             .Setup(x => x.Send(new StopDownloadTaskCommand(keys[1]), CancellationToken))
             .ReturnsAsync(failure)
+            .Verifiable(Times.Once());
+        var publisher = Mock.Mock<IEventPublisher>();
+        publisher
+            .Setup(x =>
+                x.PublishAsync(
+                    It.Is<CheckDownloadQueueEvent>(e => e.PlexServerIds.SequenceEqual(new[] { show.PlexServerId })),
+                    CancellationToken.None
+                )
+            )
+            .Returns(() =>
+                wakeFails ? Task.FromException(new InvalidOperationException("Queue check failed")) : Task.CompletedTask
+            )
             .Verifiable(Times.Once());
 
         // Act
@@ -97,11 +113,9 @@ public class RestartDownloadTaskCommandSourceScopeUnitTests : BaseCommandUnitTes
             x => x.Send(It.IsAny<StopDownloadTaskCommand>(), It.IsAny<CancellationToken>()),
             Times.Exactly(2)
         );
-        Mock.Mock<IEventPublisher>()
-            .Verify(
-                x => x.PublishAsync(It.IsAny<CheckDownloadQueueEvent>(), It.IsAny<CancellationToken>()),
-                Times.Never()
-            );
+        publisher.Verify();
+        publisher.VerifyNoOtherCalls();
+        Mock.Mock<INotificationHubService>().VerifyNoOtherCalls();
     }
 
     [Test]
@@ -143,7 +157,7 @@ public class RestartDownloadTaskCommandSourceScopeUnitTests : BaseCommandUnitTes
                         FileLocationUrl = $"/old/{i}",
                     }
                 );
-            file.DownloadStatus = DownloadStatus.Paused;
+            file.DownloadStatus = DownloadStatus.Stopped;
             file.DataReceived = 100 + i;
         }
         db.PlexTvShowEpisodeData.Remove(sources[1]);
@@ -170,7 +184,7 @@ public class RestartDownloadTaskCommandSourceScopeUnitTests : BaseCommandUnitTes
             .Setup(x =>
                 x.PublishAsync(
                     It.Is<CheckDownloadQueueEvent>(e => e.PlexServerIds.SequenceEqual(new[] { show.PlexServerId })),
-                    CancellationToken
+                    CancellationToken.None
                 )
             )
             .Returns(Task.CompletedTask)
@@ -299,7 +313,7 @@ public class RestartDownloadTaskCommandSourceScopeUnitTests : BaseCommandUnitTes
             .Setup(x =>
                 x.PublishAsync(
                     It.Is<CheckDownloadQueueEvent>(e => e.PlexServerIds.SequenceEqual(new[] { key.PlexServerId })),
-                    CancellationToken
+                    CancellationToken.None
                 )
             )
             .Returns(Task.CompletedTask)
@@ -533,7 +547,7 @@ public class RestartDownloadTaskCommandSourceScopeUnitTests : BaseCommandUnitTes
                     It.Is<CheckDownloadQueueEvent>(message =>
                         message.PlexServerIds.SequenceEqual(new[] { key.PlexServerId })
                     ),
-                    CancellationToken
+                    CancellationToken.None
                 )
             )
             .Returns(Task.CompletedTask)

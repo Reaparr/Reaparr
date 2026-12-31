@@ -392,7 +392,7 @@ public class StartDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<StartD
             .ReturnsAsync([startedKey, activeKey])
             .Verifiable(Times.Once());
         Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(new PauseDownloadTaskCommand(activeKey.Id), CancellationToken))
+            .Setup(x => x.Send(new PauseDownloadTaskCommand(activeKey.Id) { DownloadOnly = true }, CancellationToken))
             .ReturnsAsync(Result.Fail(pauseError))
             .Verifiable(Times.Once());
         Mock.Mock<IDownloadTaskScheduler>()
@@ -536,6 +536,7 @@ public class StartDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<StartD
         var before = await dbContext
             .DownloadTaskPhotoImageFiles.Select(x => new { x.Id, x.DownloadStatus })
             .ToListAsync(CancellationToken);
+        SetupDependencies(b => b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>());
 
         // Act
         var result = await TestHandlerExecuteAsync(new StartDownloadTaskCommand(folder.Id));

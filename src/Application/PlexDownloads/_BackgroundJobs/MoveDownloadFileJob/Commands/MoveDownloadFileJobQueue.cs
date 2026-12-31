@@ -13,28 +13,46 @@ public class MoveDownloadFileJobQueue : IMoveDownloadFileQueue
     private readonly IReaparrDbContextFactory _dbContextFactory;
     private readonly IMoveDownloadFileScheduler _moveDownloadFileScheduler;
     private readonly IHostApplicationLifetime _appLifetime;
+    private readonly DownloadAdmission _admission;
 
     public MoveDownloadFileJobQueue(
         ILogger log,
         IReaparrDbContextFactory dbContextFactory,
         IMoveDownloadFileScheduler moveDownloadFileScheduler,
-        IHostApplicationLifetime appLifetime
+        IHostApplicationLifetime appLifetime,
+        DownloadAdmission admission
     )
     {
         _log = log.ForContext<MoveDownloadFileJobQueue>();
         _dbContextFactory = dbContextFactory;
         _moveDownloadFileScheduler = moveDownloadFileScheduler;
         _appLifetime = appLifetime;
+        _admission = admission;
     }
+
+    /// <inheritdoc/>
+    public IAsyncDisposable DeferChecks() =>
+        _admission.DeferMoveQueue(async () =>
+        {
+            var recheck = await Result.Try(() => CheckMoveDownloadFileJobQueue(CancellationToken.None));
+            recheck.LogIfFailed();
+        });
 
     /// <inheritdoc/>
     public Task<Result> CheckMoveDownloadFileJobQueue() => CheckMoveDownloadFileJobQueue(CancellationToken.None);
 
     /// <inheritdoc/>
-    public async Task<Result> CheckMoveDownloadFileJobQueue(CancellationToken cancellationToken)
+    public async Task<Result> CheckMoveDownloadFileJobQueue(
+        CancellationToken cancellationToken,
+        Guid? executingFileId = null
+    )
     {
         if (_appLifetime.ApplicationStopping.IsCancellationRequested)
             return ResultExtensions.TaskIsCancelled(nameof(CheckMoveDownloadFileJobQueue));
+
+        using var admission = _admission.TryEnterMoveQueue();
+        if (admission is null)
+            return Result.Ok();
 
         // Create a new DbContext for this operation to avoid threading issues
         using var dbContext = await _dbContextFactory.CreateAsync();
@@ -94,13 +112,22 @@ public class MoveDownloadFileJobQueue : IMoveDownloadFileQueue
                 Type = DownloadTaskType.OtherVideoData,
                 x.CreatedAt,
             });
-        var activeServers = dbContext.PlexServers.IgnoreIsEnabledFilter();
         var key = await movieCandidates
             .Concat(episodeCandidates)
             .Concat(photoCandidates)
             .Concat(musicCandidates)
             .Concat(otherVideoCandidates)
-            .Where(x => activeServers.Any(server => server.Id == x.PlexServerId))
+            .Where(x => x.Id != executingFileId)
+            // Match GetDownloadTaskFileAsync: only photos bypass enablement, never server deletion.
+            .IgnoreQueryFilters([nameof(PlexServer.IsEnabled)])
+            .Where(x =>
+                dbContext.PlexServers.Any(server =>
+                    server.Id == x.PlexServerId && (x.Type == DownloadTaskType.PhotoAsset || server.IsEnabled)
+                )
+                && dbContext.PlexLibraries.Any(library =>
+                    library.Id == x.PlexLibraryId && (x.Type == DownloadTaskType.PhotoAsset || library.IsEnabled)
+                )
+            )
             .OrderBy(x => x.CreatedAt)
             .Select(x => new DownloadTaskKey
             {

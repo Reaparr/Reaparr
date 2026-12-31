@@ -564,7 +564,8 @@ public class StartDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         var completedPath = Path.Combine(task.DownloadDirectory, task.FileName);
         task.DataTotal = payload.Length;
         task.DataReceived = 17;
-        task.DownloadStatus = DownloadStatus.Paused;
+        // Manual resume queues the paused file before handing it to the client.
+        task.DownloadStatus = DownloadStatus.Queued;
         task.DirectDownloadSnapshot = new DirectDownloadSnapshot
         {
             SaveProgress = 17 * 100.0 / payload.Length,
@@ -599,23 +600,12 @@ public class StartDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
 
         var key = task.ToKey();
         container.Resolve<IDownloadManagerSettings>().DownloadSegments = 2;
-        var dispatcher = new Mock<IDownloadTaskUpdateDispatcher>(MockBehavior.Strict);
-        dispatcher
-            .Setup(x => x.OnStatusChangedAsync(key, DownloadStatus.Downloading, CancellationToken.None))
-            .Returns(Task.CompletedTask)
-            .Verifiable(Times.Once());
-        dispatcher
-            .Setup(x => x.OnStatusChangedAsync(key, DownloadStatus.DownloadFinished, CancellationToken.None))
-            .Returns(Task.CompletedTask)
-            .Verifiable(Times.Once());
-        dispatcher
-            .Setup(x => x.OnProgressUpdated(key, It.IsAny<DownloadTaskProgress>(), It.IsAny<DirectDownloadSnapshot?>()))
-            .Verifiable(Times.AtLeastOnce());
+        var dispatcher = container.Resolve<IDownloadTaskUpdateDispatcher>();
         await using var sut = new DirectPlexDownloadClient(
             container.Resolve<ILogger>(),
             container.Resolve<IReaparrDbContextFactory>(),
             container.Resolve<ICommandExecutor>(),
-            dispatcher.Object,
+            dispatcher,
             container.Resolve<IDownloadManagerSettings>(),
             container.Resolve<IDownloadSpeedLimitProvider>(),
             container.Resolve<IFile>(),
@@ -633,28 +623,22 @@ public class StartDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
+        using var afterContext = await container.Resolve<IReaparrDbContextFactory>().CreateAsync();
+        var after = await afterContext.DownloadTaskMovieFile.SingleAsync(x => x.Id == key.Id, CancellationToken);
+        (after.DownloadStatus, after.DataReceived, after.DataTotal, after.Percentage).ShouldBe(
+            (DownloadStatus.DownloadFinished, payload.Length, payload.Length, 100m)
+        );
+        after.DirectDownloadSnapshot.ShouldNotBeNull();
+        after.DirectDownloadSnapshot.TotalFileSize.ShouldBe(payload.Length);
+        after.DirectDownloadSnapshot.Status.ShouldBe((int)Downloader.DownloadStatus.Completed);
         var end = payload.Length - 1;
         server.ProbeRequestCount.ShouldBe(1);
         server
             .RequestedRanges.ToArray()
             .ShouldBe(truncate ? [$"bytes=17-{end}", $"bytes=49-{end}"] : [$"bytes=17-{end}"]);
         server.FullRequestCount.ShouldBe(truncate ? 0 : 1);
-        dispatcher.Verify(
-            x =>
-                x.OnProgressUpdated(
-                    key,
-                    It.Is<DownloadTaskProgress>(p =>
-                        p.DataTotal == payload.Length && p.DataReceived == payload.Length && p.Percentage == 100
-                    ),
-                    It.Is<DirectDownloadSnapshot>(s =>
-                        s.TotalFileSize == payload.Length && s.Status == (int)Downloader.DownloadStatus.Completed
-                    )
-                ),
-            Times.Once()
-        );
         fileSystem.File.Exists(task.DownloadFilePath).ShouldBeFalse();
         (await fileSystem.File.ReadAllBytesAsync(completedPath, CancellationToken)).ShouldBe(payload);
-        dispatcher.Verify();
     }
 
     [Test]

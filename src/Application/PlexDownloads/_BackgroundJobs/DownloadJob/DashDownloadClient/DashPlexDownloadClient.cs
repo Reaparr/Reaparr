@@ -23,7 +23,6 @@ public class DashPlexDownloadClient : IPlexDownloadClient
     private readonly ITelemetry _telemetry;
     private readonly DownloadOutputPaths _outputs;
     private IDisposable? _reservation;
-    private DownloadTaskKey? _downloadTaskKey;
     private string? _dashOutputFilePath;
     private (long Length, DateTime LastWriteTimeUtc)? _outputBeforeRun;
     private long _effectiveSpeedLimitBytes;
@@ -33,7 +32,6 @@ public class DashPlexDownloadClient : IPlexDownloadClient
     private int _completionObserved;
     private int _stopRequested;
     private bool _disposed;
-    private DownloadTaskProgress _lastProgressUpdate = new();
 
     public DashPlexDownloadClient(
         IReaparrDbContextFactory dbContextFactory,
@@ -60,8 +58,6 @@ public class DashPlexDownloadClient : IPlexDownloadClient
 
     public async Task<Result> Start(DownloadTaskKey downloadTaskKey, CancellationToken cancellationToken = default)
     {
-        _downloadTaskKey = downloadTaskKey;
-
         var downloadTask = await _dbContext.GetDownloadTaskFileAsync(downloadTaskKey, cancellationToken);
         if (downloadTask is null)
         {
@@ -69,6 +65,22 @@ public class DashPlexDownloadClient : IPlexDownloadClient
                 .EntityNotFound(nameof(DownloadTaskGeneric), downloadTaskKey.ToString())
                 .LogWarning();
         }
+
+        var expected = downloadTask.DownloadStatus;
+        if (expected != DownloadStatus.Downloading && !DownloadJob.CanStartDownload(expected))
+            return Result.Fail(new DownloadSupersededError());
+        var revision = _downloadTaskUpdateDispatcher.GetLifecycleRevision(downloadTaskKey.Id);
+
+        Task<Result> FailAsync(DownloadStatus status, Result failure) =>
+            DownloadJob.EndDownloadAsync(
+                _dbContext,
+                _downloadTaskUpdateDispatcher,
+                downloadTaskKey,
+                expected,
+                revision,
+                status,
+                failure
+            );
 
         // Get transcoding download url
         var downloadUrlResult = await _commandExecutor.Send(
@@ -89,11 +101,7 @@ public class DashPlexDownloadClient : IPlexDownloadClient
                 downloadUrlResult.HasPlex401UnauthorizedError() ? DownloadStatus.AuthError
                 : downloadUrlResult.ToResult().IsServerUnreachable() ? DownloadStatus.ServerUnreachable
                 : DownloadStatus.SourceUnavailable;
-            var statusResult = await SetDownloadStatusAsync(status, downloadUrlResult.ToResult());
-            if (statusResult.IsFailed)
-                return statusResult.LogIfFailed();
-
-            return downloadUrlResult.ToResult();
+            return await FailAsync(status, downloadUrlResult.ToResult());
         }
 
         // Ensure the download directory exists and has enough disk space
@@ -111,11 +119,7 @@ public class DashPlexDownloadClient : IPlexDownloadClient
                 || ensureDirectoryResult.HasError<DownloadDirectoryInvalidPathError>()
                     ? DownloadStatus.Paused
                     : DownloadStatus.StorageError;
-            var storageErrorResult = await SetDownloadStatusAsync(status, ensureDirectoryResult);
-            if (storageErrorResult.IsFailed)
-                return storageErrorResult.LogIfFailed();
-
-            return ensureDirectoryResult;
+            return await FailAsync(status, ensureDirectoryResult);
         }
 
         var stream = downloadUrlResult.Value;
@@ -132,30 +136,68 @@ public class DashPlexDownloadClient : IPlexDownloadClient
         }
         using var clientActivity = _telemetry.StartDashDownload(downloadTask, outputQuality);
         var renamed = downloadTask.FileName != normalizedFileName;
+        var originalPartial = renamed ? downloadTask.DownloadFilePath : null;
         downloadTask.FileName = normalizedFileName;
 
-        _reservation = await _outputs.TryReserveAsync(_dbContext, downloadTask, cancellationToken);
+        _reservation = await _outputs.TryReserveAsync(_dbContext, downloadTask, cancellationToken, originalPartial);
         if (_reservation is null)
         {
             var conflict = Result.Fail(
                 new ExceptionalError(new IOException("Another download owns this output file."))
             );
-            await SetDownloadStatusAsync(DownloadStatus.StorageError, conflict);
-            return conflict;
+            return await FailAsync(DownloadStatus.StorageError, conflict);
         }
+
+        // A DASH progress update clears the direct snapshot. A rename must not orphan its partial.
+        var partialPath = downloadTask.DownloadFilePath;
+        var savedPath = downloadTask.DirectDownloadSnapshot is { Chunks.Count: > 0 } snapshot
+            ? snapshot.FileName + snapshot.DownloadingFileExtension
+            : null;
+        if (
+            _fileInfoFactory.New(partialPath).Exists
+            || (
+                originalPartial is not null
+                && originalPartial != partialPath
+                && _fileInfoFactory.New(originalPartial).Exists
+            )
+            || (
+                savedPath is not null
+                && savedPath != partialPath
+                && savedPath != originalPartial
+                && _fileInfoFactory.New(savedPath).Exists
+            )
+        )
+            return await FailAsync(
+                DownloadStatus.IntegrityError,
+                Result
+                    .Fail(
+                        "Cannot start DASH while a partial download exists. Resolve the partial file before restarting."
+                    )
+                    .LogError()
+            );
 
         if (renamed)
         {
-            await PersistDashOutputFileName(downloadTask, normalizedFileName, cancellationToken);
+            if (
+                _downloadTaskUpdateDispatcher.GetLifecycleRevision(downloadTaskKey.Id) != revision
+                || await PersistDashOutputFileName(downloadTask, normalizedFileName, cancellationToken) != 1
+            )
+                return Result.Fail(new DownloadSupersededError());
             await _notificationHubService.SendRefreshNotificationAsync(RefreshDataType.DownloadTasks);
         }
 
-        SetupDownloadListeners(downloadTaskKey);
+        var claim = await DownloadJob.BeginDownloadAsync(
+            _dbContext,
+            _downloadTaskUpdateDispatcher,
+            downloadTask,
+            revision
+        );
+        if (claim.IsCancelledOrFailed)
+            return claim.ToResult();
 
-        // Execute dash stream download
-        var downloadingResult = await SetDownloadStatusAsync(DownloadStatus.Downloading);
-        if (downloadingResult.IsFailed)
-            return downloadingResult.LogIfFailed();
+        expected = DownloadStatus.Downloading;
+        revision = claim.Value;
+        SetupDownloadListeners(downloadTaskKey, revision);
 
         await LogStreamDetailsAsync(downloadTaskKey, downloadUrlResult.Value);
         var options = await CreateDashOptions(downloadTask, downloadUrlResult.Value.DownloadUrl);
@@ -167,8 +209,7 @@ public class DashPlexDownloadClient : IPlexDownloadClient
         });
         if (capture.IsCancelledOrFailed)
         {
-            await SetDownloadStatusAsync(DownloadStatus.DownloadClientError, capture);
-            return capture.LogIfFailed();
+            return await FailAsync(DownloadStatus.DownloadClientError, capture.LogIfFailed());
         }
         using var attemptActivity = _telemetry.StartDashDownloadAttempt(downloadTask, _effectiveSpeedLimitBytes);
         if (cancellationToken.IsCancellationRequested)
@@ -178,15 +219,7 @@ public class DashPlexDownloadClient : IPlexDownloadClient
         try
         {
             var startResult = await dashStartTask.WaitAsync(cancellationToken);
-            var terminalResult = await AwaitTerminalWorkAsync();
-            if (startResult.IsFailed)
-                return startResult;
-            if (terminalResult.IsFailed)
-                return terminalResult;
-
-            startResult.WithSuccesses(terminalResult.Successes);
-
-            return startResult;
+            return await AwaitTerminalWorkAsync(startResult);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -209,20 +242,27 @@ public class DashPlexDownloadClient : IPlexDownloadClient
     {
         Interlocked.Exchange(ref _stopRequested, 1);
 
-        var stopResult = await _dashWrapper.StopAsync();
-        if (stopResult.IsFailed && !stopResult.IsCancelled)
-            return stopResult;
-
-        return await AwaitTerminalWorkAsync();
+        var stopResult = await Result.Try(_dashWrapper.StopAsync);
+        return await AwaitTerminalWorkAsync(stopResult.IsCancelled ? null : stopResult);
     }
 
-    private async Task<Result> AwaitTerminalWorkAsync()
+    private async Task<Result> AwaitTerminalWorkAsync(Result? runner = null)
     {
         var terminalWorkCompletion = _terminalWorkCompletion;
         if (Volatile.Read(ref _completionObserved) == 0 || terminalWorkCompletion is null)
-            return Result.Ok();
+            return runner ?? Result.Ok();
 
-        return await Result.Try(async Task<Result> () => await terminalWorkCompletion.Task);
+        var terminal = await Result.Try(async Task<Result> () => await terminalWorkCompletion.Task);
+        if (runner is null || runner.IsSuccess || terminal.HasError<DownloadSupersededError>())
+            return terminal;
+        if (terminal.IsFailed)
+            return terminal.IsCancelled && !runner.IsCancelled ? runner : terminal;
+        if (!terminal.Reasons.Any(reason => reason is VerifiedDownload))
+            return runner;
+
+        // A successful exit can commit the file before the runner finishes draining process events.
+        runner.LogIfFailed();
+        return terminal;
     }
 
     private async Task LogStreamDetailsAsync(DownloadTaskKey key, GetTranscodeUrlResult result)
@@ -285,73 +325,36 @@ public class DashPlexDownloadClient : IPlexDownloadClient
         };
     }
 
-    private async Task PersistDashOutputFileName(
+    private Task<int> PersistDashOutputFileName(
         DownloadTaskFileBase downloadTask,
         string normalizedFileName,
         CancellationToken cancellationToken
     )
     {
-        switch (downloadTask.DownloadTaskType)
+        return downloadTask.DownloadTaskType switch
         {
-            case DownloadTaskType.MovieData:
-                await _dbContext
-                    .DownloadTaskMovieFile.Where(x => x.Id == downloadTask.Id)
-                    .ExecuteUpdateAsync(
-                        patch =>
-                            patch
-                                .SetProperty(x => x.Title, normalizedFileName)
-                                .SetProperty(x => x.FileName, normalizedFileName),
-                        cancellationToken
-                    );
-                break;
-            case DownloadTaskType.EpisodeData:
-                await _dbContext
-                    .DownloadTaskTvShowEpisodeFile.Where(x => x.Id == downloadTask.Id)
-                    .ExecuteUpdateAsync(
-                        patch =>
-                            patch
-                                .SetProperty(x => x.Title, normalizedFileName)
-                                .SetProperty(x => x.FileName, normalizedFileName),
-                        cancellationToken
-                    );
-                break;
-            case DownloadTaskType.MusicTrackData:
-                await _dbContext
-                    .DownloadTaskMusicTrackFiles.Where(x => x.Id == downloadTask.Id)
-                    .ExecuteUpdateAsync(
-                        patch =>
-                            patch
-                                .SetProperty(x => x.Title, normalizedFileName)
-                                .SetProperty(x => x.FileName, normalizedFileName),
-                        cancellationToken
-                    );
-                break;
-            case DownloadTaskType.PhotoAsset:
-                await _dbContext
-                    .DownloadTaskPhotoImageFiles.Where(x => x.Id == downloadTask.Id)
-                    .ExecuteUpdateAsync(
-                        patch =>
-                            patch
-                                .SetProperty(x => x.Title, normalizedFileName)
-                                .SetProperty(x => x.FileName, normalizedFileName),
-                        cancellationToken
-                    );
-                break;
-            case DownloadTaskType.OtherVideoData:
-                await _dbContext
-                    .DownloadTaskOtherVideoFiles.Where(x => x.Id == downloadTask.Id)
-                    .ExecuteUpdateAsync(
-                        patch =>
-                            patch
-                                .SetProperty(x => x.Title, normalizedFileName)
-                                .SetProperty(x => x.FileName, normalizedFileName),
-                        cancellationToken
-                    );
-                break;
-        }
+            DownloadTaskType.MovieData => UpdateAsync(_dbContext.DownloadTaskMovieFile),
+            DownloadTaskType.EpisodeData => UpdateAsync(_dbContext.DownloadTaskTvShowEpisodeFile),
+            DownloadTaskType.MusicTrackData => UpdateAsync(_dbContext.DownloadTaskMusicTrackFiles),
+            DownloadTaskType.PhotoAsset => UpdateAsync(_dbContext.DownloadTaskPhotoImageFiles),
+            DownloadTaskType.OtherVideoData => UpdateAsync(_dbContext.DownloadTaskOtherVideoFiles),
+            _ => throw new ArgumentOutOfRangeException(nameof(downloadTask)),
+        };
+
+        Task<int> UpdateAsync<T>(DbSet<T> files)
+            where T : DownloadTaskFileBase =>
+            files
+                .Where(x => x.Id == downloadTask.Id && x.DownloadStatus == downloadTask.DownloadStatus)
+                .ExecuteUpdateAsync(
+                    patch =>
+                        patch
+                            .SetProperty(x => x.Title, normalizedFileName)
+                            .SetProperty(x => x.FileName, normalizedFileName),
+                    cancellationToken
+                );
     }
 
-    private void SetupDownloadListeners(DownloadTaskKey key)
+    private void SetupDownloadListeners(DownloadTaskKey key, long revision)
     {
         var terminalWorkCompletion = new TaskCompletionSource<Result>(
             TaskCreationOptions.RunContinuationsAsynchronously
@@ -365,8 +368,9 @@ public class DashPlexDownloadClient : IPlexDownloadClient
                 .Progress.TakeUntil(_destroy)
                 .Subscribe(progress =>
                 {
-                    _lastProgressUpdate = new DownloadTaskProgress
+                    var estimate = new DownloadTaskProgress
                     {
+                        LifecycleRevision = revision,
                         DataTotal = progress.TotalBytes,
                         Percentage = Convert.ToDecimal(progress.Percent),
                         DataReceived = progress.DownloadedBytes,
@@ -374,7 +378,7 @@ public class DashPlexDownloadClient : IPlexDownloadClient
                         TimeRemaining = progress.Eta,
                     };
 
-                    _downloadTaskUpdateDispatcher.OnProgressUpdated(key, _lastProgressUpdate);
+                    _downloadTaskUpdateDispatcher.OnProgressUpdated(key, estimate);
                 })
         );
 
@@ -383,7 +387,7 @@ public class DashPlexDownloadClient : IPlexDownloadClient
                 .DownloadCompleted.Take(1)
                 .TakeUntil(_destroy)
                 .Do(_ => Volatile.Write(ref _completionObserved, 1))
-                .Select(completed => Observable.FromAsync(async _ => await HandleDownloadCompleted(key, completed)))
+                .Select(completed => Observable.FromAsync(_ => HandleDownloadCompleted(key, revision, completed)))
                 .Concat()
                 .Do(terminalResult => terminalWorkCompletion.TrySetResult(terminalResult))
                 .Subscribe(
@@ -398,13 +402,28 @@ public class DashPlexDownloadClient : IPlexDownloadClient
         result.Has400BadRequestError()
         || result.Errors.Any(error => error is PlexError { Code: PlexErrorCodes.TooManyActiveStreams });
 
-    private async Task<Result> HandleDownloadCompleted(DownloadTaskKey key, DashDownloadCompletedEventArgs completed)
+    private async Task<Result> HandleDownloadCompleted(
+        DownloadTaskKey key,
+        long revision,
+        DashDownloadCompletedEventArgs completed
+    )
     {
         if (Volatile.Read(ref _stopRequested) != 0 || Volatile.Read(ref _disposed))
             return Result.Ok();
 
         if (completed.Cancelled)
             return completed.Result.IsCancelled ? completed.Result : ResultExtensions.TaskIsCancelled(nameof(Start));
+
+        Task<Result> FinishAsync(DownloadStatus status, Result result) =>
+            DownloadJob.EndDownloadAsync(
+                _dbContext,
+                _downloadTaskUpdateDispatcher,
+                key,
+                DownloadStatus.Downloading,
+                revision,
+                status,
+                result
+            );
 
         if (!completed.IsSuccess)
         {
@@ -415,59 +434,45 @@ public class DashPlexDownloadClient : IPlexDownloadClient
                 : DownloadDirectoryAccessDeniedError.IsAccessDenied(completed.Result) ? DownloadStatus.Paused
                 : completed.Result.HasStorageError() ? DownloadStatus.StorageError
                 : DownloadStatus.DownloadClientError;
-            var statusResult = await SetDownloadStatusAsync(status, completed.Result);
-            if (statusResult.IsFailed)
-                return statusResult.LogError();
-
-            return completed.Result;
+            return await FinishAsync(status, completed.Result);
         }
+
+        // The move worker would prefer this partial over the plain file verified by DASH.
+        if (_fileInfoFactory.New(_dashOutputFilePath + FilePathExtensions.TempDownloadFileSuffix).Exists)
+            return await FinishAsync(
+                DownloadStatus.IntegrityError,
+                Result
+                    .Fail("A partial file appeared during the DASH download. Refusing to move either file.")
+                    .LogError()
+            );
 
         var outputFileLengthResult = GetDashOutputFileLength();
-        if (outputFileLengthResult.IsFailed)
-        {
-            var outputFailureResult = await SetDownloadStatusAsync(
-                DownloadStatus.DownloadClientError,
-                outputFileLengthResult.ToResult()
-            );
-            if (outputFailureResult.IsFailed)
-                return outputFailureResult.LogError();
-
-            return outputFileLengthResult.ToResult();
-        }
+        if (outputFileLengthResult.IsCancelledOrFailed)
+            return await FinishAsync(DownloadStatus.DownloadClientError, outputFileLengthResult.ToResult());
 
         // dash-mpd-cli reports an estimated total. The completed file is authoritative.
-        _lastProgressUpdate = new DownloadTaskProgress
+        var finalProgress = new DownloadTaskProgress
         {
+            LifecycleRevision = revision,
             DataTotal = outputFileLengthResult.Value,
             DataReceived = outputFileLengthResult.Value,
             Percentage = 100m,
             DownloadSpeed = 0,
             TimeRemaining = 0,
         };
-        var finalProgressResult = await _downloadTaskUpdateDispatcher.PersistProgressAsync(
+        var (committed, outcome) = await _downloadTaskUpdateDispatcher.PersistProgressAsync(
             key,
-            _lastProgressUpdate,
+            finalProgress,
             cancellationToken: CancellationToken.None
         );
-        if (finalProgressResult.IsCancelledOrFailed)
-        {
-            var progressFailureResult = await SetDownloadStatusAsync(
-                DownloadStatus.DownloadClientError,
-                finalProgressResult
-            );
-            if (progressFailureResult.IsFailed)
-                return progressFailureResult.LogError();
+        outcome.LogIfFailed();
+        if (!committed)
+            return outcome.IsCancelledOrFailed
+                ? await FinishAsync(DownloadStatus.DownloadClientError, outcome)
+                : Result.Fail(new DownloadSupersededError());
 
-            return finalProgressResult;
-        }
-
-        var finishedResult = await SetDownloadStatusAsync(DownloadStatus.DownloadFinished);
-        if (finishedResult.IsFailed)
-            return finishedResult.LogError();
-
-        return Result
-            .Ok()
-            .WithSuccess(new VerifiedDownload(Path.GetFileName(_dashOutputFilePath!), outputFileLengthResult.Value));
+        var verified = new VerifiedDownload(Path.GetFileName(_dashOutputFilePath!), outputFileLengthResult.Value);
+        return await FinishAsync(DownloadStatus.DownloadFinished, Result.Ok().WithSuccess(verified));
     }
 
     private Result<long> GetDashOutputFileLength()
@@ -496,27 +501,6 @@ public class DashPlexDownloadClient : IPlexDownloadClient
         });
     }
 
-    private async Task<Result> SetDownloadStatusAsync(DownloadStatus status, Result? errorResult = null)
-    {
-        if (_downloadTaskKey is null || Volatile.Read(ref _disposed))
-            return Result.Ok();
-
-        if (errorResult is null)
-        {
-            await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(_downloadTaskKey, status, CancellationToken.None);
-            return Result.Ok();
-        }
-
-        await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
-            _downloadTaskKey,
-            status,
-            errorResult,
-            CancellationToken.None
-        );
-
-        return Result.Ok();
-    }
-
     public async ValueTask DisposeAsync()
     {
         if (_disposed)
@@ -527,10 +511,10 @@ public class DashPlexDownloadClient : IPlexDownloadClient
         try
         {
             await _dashWrapper.DisposeAsync();
-            await AwaitTerminalWorkAsync();
         }
         finally
         {
+            await AwaitTerminalWorkAsync();
             _reservation?.Dispose();
             _destroy.OnNext(Unit.Default);
             _destroy.OnCompleted();

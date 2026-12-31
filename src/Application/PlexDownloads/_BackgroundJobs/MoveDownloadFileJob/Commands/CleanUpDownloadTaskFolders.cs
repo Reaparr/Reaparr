@@ -42,7 +42,13 @@ public class CleanUpDownloadTaskFoldersCommandHandler : ICommandHandler<CleanUpD
     )
     {
         var downloadTaskKey = command.DownloadTaskKey;
-        var downloadTask = await _dbContext.GetDownloadTaskFileAsync(downloadTaskKey, cancellationToken);
+        var downloadTask = (
+            await _dbContext.GetDownloadTaskFilesAsync(
+                [downloadTaskKey],
+                includeDisabledLibraries: true,
+                cancellationToken
+            )
+        ).FirstOrDefault();
 
         if (downloadTask is null)
             return ResultExtensions.EntityNotFound(nameof(DownloadTaskGeneric), downloadTaskKey.Id).LogError();

@@ -196,11 +196,7 @@ public class PauseDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<PauseD
             (key, finalStatus, file.DataTotal, file.DataTotal)
         );
         Mock.Mock<IMoveDownloadFileScheduler>().Verify();
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Verify(
-                x => x.OnStatusChangedAsync(key, It.IsAny<DownloadStatus>(), It.IsAny<CancellationToken>()),
-                Times.Never
-            );
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().VerifyNoOtherCalls();
     }
 
     [Test]
@@ -503,16 +499,6 @@ public class PauseDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<PauseD
             .Setup(x => x.StopDownloadTaskJob(file.ToKey(), CancellationToken, true, true))
             .ReturnsAsync(stopError)
             .Verifiable(Times.Once());
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    It.IsAny<DownloadStatus>(),
-                    It.IsAny<CancellationToken>()
-                )
-            )
-            .Returns(Task.CompletedTask)
-            .Verifiable(Times.Never());
 
         // Act
         var result = await TestHandlerExecuteAsync(new PauseDownloadTaskCommand(file.Id));
@@ -526,7 +512,7 @@ public class PauseDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<PauseD
         after.DownloadStatus.ShouldBe(DownloadStatus.Downloading);
         after.DataReceived.ShouldBe(321);
         Mock.Mock<IDownloadTaskScheduler>().Verify();
-        Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().VerifyNoOtherCalls();
         Mock.Mock<IMoveDownloadFileScheduler>()
             .Verify(
                 x => x.StopMoveDownloadFileJob(It.IsAny<DownloadTaskKey>(), It.IsAny<CancellationToken>()),
@@ -558,16 +544,6 @@ public class PauseDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<PauseD
             .Setup(x => x.StopDownloadTaskJob(file.ToKey(), CancellationToken, true, true))
             .ReturnsAsync(cancelled)
             .Verifiable(Times.Once());
-        Mock.Mock<IDownloadTaskUpdateDispatcher>()
-            .Setup(x =>
-                x.OnStatusChangedAsync(
-                    It.IsAny<DownloadTaskKey>(),
-                    It.IsAny<DownloadStatus>(),
-                    It.IsAny<CancellationToken>()
-                )
-            )
-            .Returns(Task.CompletedTask)
-            .Verifiable(Times.Never());
 
         // Act
         var result = await TestHandlerExecuteAsync(new PauseDownloadTaskCommand(file.Id));
@@ -581,6 +557,6 @@ public class PauseDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<PauseD
         after.DownloadStatus.ShouldBe(DownloadStatus.Downloading);
         after.DataReceived.ShouldBe(654);
         Mock.Mock<IDownloadTaskScheduler>().Verify();
-        Mock.Mock<IDownloadTaskUpdateDispatcher>().Verify();
+        Mock.Mock<IDownloadTaskUpdateDispatcher>().VerifyNoOtherCalls();
     }
 }

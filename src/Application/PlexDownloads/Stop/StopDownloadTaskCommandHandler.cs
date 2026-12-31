@@ -17,6 +17,7 @@ public class StopDownloadTaskCommandHandler : ICommandHandler<StopDownloadTaskCo
     private readonly IDownloadTaskScheduler _downloadTaskScheduler;
     private readonly IMoveDownloadFileScheduler _moveDownloadFileScheduler;
     private readonly IMoveDownloadFileQueue _moveDownloadFileQueue;
+    private readonly DownloadAdmission _admission;
 
     public StopDownloadTaskCommandHandler(
         ILogger log,
@@ -25,7 +26,8 @@ public class StopDownloadTaskCommandHandler : ICommandHandler<StopDownloadTaskCo
         ICommandExecutor commandExecutor,
         IDownloadTaskScheduler downloadTaskScheduler,
         IMoveDownloadFileScheduler moveDownloadFileScheduler,
-        IMoveDownloadFileQueue moveDownloadFileQueue
+        IMoveDownloadFileQueue moveDownloadFileQueue,
+        DownloadAdmission admission
     )
     {
         _log = log.ForContext<StopDownloadTaskCommandHandler>();
@@ -35,6 +37,7 @@ public class StopDownloadTaskCommandHandler : ICommandHandler<StopDownloadTaskCo
         _downloadTaskScheduler = downloadTaskScheduler;
         _moveDownloadFileScheduler = moveDownloadFileScheduler;
         _moveDownloadFileQueue = moveDownloadFileQueue;
+        _admission = admission;
     }
 
     public async Task<Result> ExecuteAsync(StopDownloadTaskCommand command, CancellationToken cancellationToken)
@@ -49,15 +52,267 @@ public class StopDownloadTaskCommandHandler : ICommandHandler<StopDownloadTaskCo
         if (selection is null)
             return ResultExtensions.EntityNotFound(nameof(DownloadTaskGeneric), command.DownloadTaskGuid).LogError();
 
-        var downloadTasks = selection.GetDownloadableChildTaskKeys();
-        if (command.SelectedDescendantIds is { } selected)
-            downloadTasks.RemoveAll(x => !selected.Contains(x.Id));
-        var filesById = (
-            await _dbContext.GetDownloadTaskFilesAsync(downloadTasks, includeDisabledLibraries: true, cancellationToken)
-        ).ToDictionary(x => x.Id);
+        using var deferred = _admission.DeferQueue(selection.PlexServerId);
         var continueMoveQueue = false;
-        async Task<Result> FinishAsync(Result result)
+        using var moveDeferred = _admission.DeferMoveQueue(() => continueMoveQueue = true);
+        try
         {
+            var drained = await _admission.DrainQueueAdmissionAsync(selection.PlexServerId, cancellationToken);
+            if (drained.IsCancelledOrFailed)
+                return drained.LogIfFailed();
+            var moveDrained = await _admission.DrainMoveQueueAdmissionAsync(cancellationToken);
+            if (moveDrained.IsCancelledOrFailed)
+                return moveDrained.LogIfFailed();
+            var downloadTasks = selection.GetDownloadableChildTaskKeys();
+            if (command.SelectedDescendantIds is { } selected)
+                downloadTasks.RemoveAll(x => !selected.Contains(x.Id));
+            var group = selection.DownloadTaskType.IsParent();
+            var filesById = (
+                await _dbContext.GetDownloadTaskFilesAsync(
+                    downloadTasks,
+                    includeDisabledLibraries: true,
+                    cancellationToken
+                )
+            ).ToDictionary(
+                x => x.Id,
+                x =>
+                    (
+                        File: x,
+                        RestartRevision: group && x.DownloadStatus == DownloadStatus.Restarting
+                            ? _downloadTaskUpdateDispatcher.GetLifecycleRevision(x.Id)
+                            : (long?)null
+                    )
+            );
+            (DownloadTaskKey Key, long Revision, bool Move)? interrupted = null;
+            async Task<Result> FinishAsync(Result result)
+            {
+                if (interrupted is { } stopped && result.IsCancelledOrFailed)
+                {
+                    // A failed cleanup must not strand an interrupted worker or restart its cancelled trigger.
+                    var status = await _dbContext.GetDownloadStatusAsync(stopped.Key);
+                    var needsPause = stopped.Move
+                        ? status
+                            is DownloadStatus.Moving
+                                or DownloadStatus.DownloadFinished
+                                or DownloadStatus.AutoMovePaused
+                        : status is DownloadStatus.Downloading or DownloadStatus.Queued or DownloadStatus.AutoPaused;
+                    if (needsPause && status is { } current)
+                    {
+                        var (_, pause) = await _downloadTaskUpdateDispatcher.TryChangeStatusAsync(
+                            stopped.Key,
+                            current,
+                            stopped.Revision,
+                            stopped.Move ? DownloadStatus.MovePaused : DownloadStatus.Paused,
+                            CancellationToken.None
+                        );
+                        if (pause.IsCancelledOrFailed)
+                            result = Result.Merge(result, pause.LogIfFailed());
+                    }
+                }
+
+                return result;
+            }
+
+            foreach (var downloadTaskKey in downloadTasks)
+            {
+                if (!filesById.TryGetValue(downloadTaskKey.Id, out var selectedFile))
+                {
+                    ResultExtensions.EntityNotFound(nameof(DownloadTaskGeneric), downloadTaskKey.Id).LogError();
+                    continue;
+                }
+
+                var downloadTask = selectedFile.File;
+                interrupted = null;
+                var downloadProbe = await Result.Try(() =>
+                    _downloadTaskScheduler.IsDownloading(downloadTaskKey, cancellationToken)
+                );
+                if (downloadProbe.IsCancelledOrFailed)
+                    return await FinishAsync(downloadProbe.ToResult().LogIfFailed());
+                var isDownloading = downloadProbe.Value;
+                if (isDownloading)
+                {
+                    var stopResult = await _downloadTaskScheduler.StopDownloadTaskJob(
+                        downloadTaskKey,
+                        cancellationToken,
+                        completeAfterInterrupt: true
+                    );
+                    if (stopResult.IsCancelledOrFailed && stopResult.Reasons is not [QuartzJobNotScheduledError])
+                        return await FinishAsync(stopResult.LogIfFailed());
+
+                    _admission.Recheck(selection.PlexServerId);
+                    interrupted = (
+                        downloadTaskKey,
+                        _downloadTaskUpdateDispatcher.GetLifecycleRevision(downloadTaskKey.Id),
+                        false
+                    );
+                    if (cancellationToken.IsCancellationRequested)
+                        return await FinishAsync(
+                            ResultExtensions.TaskIsCancelled(nameof(StopDownloadTaskCommand)).LogIfFailed()
+                        );
+                }
+
+                // A download can hand off to a move while Stop is waiting for its job to finish.
+                var moveProbe = await Result.Try(() =>
+                    _moveDownloadFileScheduler.IsDownloadFileMoving(downloadTaskKey, cancellationToken)
+                );
+                if (moveProbe.IsCancelledOrFailed)
+                    return await FinishAsync(moveProbe.ToResult().LogIfFailed());
+                var isMoving = moveProbe.Value;
+                if (group && !isDownloading && !isMoving)
+                {
+                    // A restart has already cleaned up the previous download and has no job during source refresh.
+                    if (selectedFile.RestartRevision is { } revision)
+                    {
+                        var (_, outcome) = await _downloadTaskUpdateDispatcher.TryChangeStatusAsync(
+                            downloadTaskKey,
+                            DownloadStatus.Restarting,
+                            revision,
+                            DownloadStatus.Stopped,
+                            cancellationToken
+                        );
+                        if (outcome.IsCancelledOrFailed)
+                            return await FinishAsync(outcome.LogIfFailed());
+                        continue;
+                    }
+
+                    await _dbContext.CreateDownloadClientLog(
+                        downloadTaskKey,
+                        NotificationLevel.Debug,
+                        downloadTask.DownloadStatus,
+                        $"Stop requested but skipped because task is not active (status: {downloadTask.DownloadStatus})"
+                    );
+                    continue;
+                }
+
+                _log.Here().Information("Stopping {DownloadTaskFullTitle}", downloadTask.FullTitle);
+                if (isMoving)
+                {
+                    var stopMoveResult = await Result.Try(() =>
+                        _moveDownloadFileScheduler.StopMoveDownloadFileJob(downloadTaskKey, cancellationToken)
+                    );
+                    if (
+                        stopMoveResult.IsCancelledOrFailed && stopMoveResult.Reasons is not [QuartzJobNotScheduledError]
+                    )
+                        return await FinishAsync(stopMoveResult.LogIfFailed());
+
+                    continueMoveQueue = true;
+                    interrupted = (
+                        downloadTaskKey,
+                        _downloadTaskUpdateDispatcher.GetLifecycleRevision(downloadTaskKey.Id),
+                        true
+                    );
+                    if (cancellationToken.IsCancellationRequested)
+                        return await FinishAsync(
+                            ResultExtensions.TaskIsCancelled(nameof(StopDownloadTaskCommand)).LogIfFailed()
+                        );
+                }
+
+                // The job can write bytes or finish a rename while Stop waits for cancellation.
+                IQueryable<DownloadTaskFileBase> files = downloadTaskKey.Type switch
+                {
+                    DownloadTaskType.MovieData => _dbContext.DownloadTaskMovieFile,
+                    DownloadTaskType.EpisodeData => _dbContext.DownloadTaskTvShowEpisodeFile,
+                    DownloadTaskType.PhotoAsset => _dbContext.DownloadTaskPhotoImageFiles,
+                    DownloadTaskType.MusicTrackData => _dbContext.DownloadTaskMusicTrackFiles,
+                    DownloadTaskType.OtherVideoData => _dbContext.DownloadTaskOtherVideoFiles,
+                    _ => throw new InvalidOperationException($"Unexpected download file type: {downloadTaskKey.Type}"),
+                };
+                var current = await files
+                    .Where(x => x.Id == downloadTaskKey.Id)
+                    .Select(x => new { x.DownloadStatus, x.DataReceived })
+                    .FirstOrDefaultAsync(CancellationToken.None);
+                if (current is null)
+                    continue;
+                var status = current.DownloadStatus;
+                if (!isDownloading && status is DownloadStatus.Downloading or DownloadStatus.AutoPaused)
+                    _admission.Recheck(selection.PlexServerId);
+                var deleteFiles =
+                    command.DeleteFiles
+                    && (
+                        command.DeleteCompletedFile
+                        || status is not (DownloadStatus.Completed or DownloadStatus.MoveFinished)
+                    );
+                if (deleteFiles)
+                {
+                    _log.Here()
+                        .Debug(
+                            "Deleting partially downloaded files of {DownloadTaskFullTitle}",
+                            downloadTask.FullTitle
+                        );
+
+                    var deleteFilesResult = await _commandExecutor.Send(
+                        new DeleteDownloadTaskFilesCommand([downloadTaskKey])
+                        {
+                            PartialsOnly = command.PartialsOnly,
+                            SkipCompletedFiles = !command.DeleteCompletedFile,
+                            // A previous Stop resets completion evidence, even if a subsequent restart lost its source.
+                            PreservePlainFile =
+                                !command.DeleteCompletedFile
+                                && (
+                                    status
+                                        is DownloadStatus.Stopped
+                                            or DownloadStatus.SourceUnavailable
+                                            or DownloadStatus.Restarting
+                                    || (
+                                        current.DataReceived == 0
+                                        // Cancellation during URL lookup can pause a queued restart before any write.
+                                        && (
+                                            !isDownloading
+                                            || status == DownloadStatus.Queued
+                                            || downloadTask.DownloadStatus == DownloadStatus.Queued
+                                        )
+                                        && status.ToDownloadTaskPhase() != DownloadTaskPhase.FileTransfer
+                                    )
+                                ),
+                        },
+                        cancellationToken
+                    );
+                    // Cleanup reconciles lost resume data even if a later unlink fails.
+                    var reconciled =
+                        status != DownloadStatus.Stopped
+                        && await _dbContext.GetDownloadStatusAsync(downloadTaskKey) == DownloadStatus.Stopped;
+                    if (reconciled)
+                    {
+                        interrupted = null;
+                        continueMoveQueue |= status.ToDownloadTaskPhase() == DownloadTaskPhase.FileTransfer;
+                    }
+                    if (deleteFilesResult.IsCancelledOrFailed)
+                        return await FinishAsync(deleteFilesResult.LogIfFailed());
+                    if (reconciled)
+                        continue;
+                }
+
+                _log.Here()
+                    .Debug(
+                        "Resetting download progress for {Guid} ({DownloadTaskFileName})",
+                        downloadTaskKey.Id,
+                        downloadTask.FileName
+                    );
+
+                // An accepted interruption or completed unlink must reach the database even after disconnect.
+                var settlementToken =
+                    isDownloading || isMoving || deleteFiles ? CancellationToken.None : cancellationToken;
+                var resetResult = await _dbContext.ResetDownloadTaskProgress(
+                    downloadTaskKey,
+                    DownloadStatus.Stopped,
+                    settlementToken
+                );
+                if (resetResult.IsCancelledOrFailed)
+                    return await FinishAsync(resetResult.LogIfFailed());
+                interrupted = null;
+                await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
+                    downloadTaskKey,
+                    DownloadStatus.Stopped,
+                    settlementToken
+                );
+                continueMoveQueue |= status.ToDownloadTaskPhase() == DownloadTaskPhase.FileTransfer;
+            }
+
+            return await FinishAsync(Result.Ok());
+        }
+        finally
+        {
+            moveDeferred.Dispose();
             if (continueMoveQueue)
             {
                 var queueResult = await Result.Try(() =>
@@ -65,142 +320,6 @@ public class StopDownloadTaskCommandHandler : ICommandHandler<StopDownloadTaskCo
                 );
                 queueResult.LogIfFailed();
             }
-
-            return result;
         }
-
-        foreach (var downloadTaskKey in downloadTasks)
-        {
-            if (!filesById.TryGetValue(downloadTaskKey.Id, out var downloadTask))
-            {
-                ResultExtensions.EntityNotFound(nameof(DownloadTaskGeneric), downloadTaskKey.Id).LogError();
-                continue;
-            }
-
-            var isDownloading = await _downloadTaskScheduler.IsDownloading(downloadTaskKey, cancellationToken);
-            if (isDownloading)
-            {
-                var stopResult = await _downloadTaskScheduler.StopDownloadTaskJob(downloadTaskKey, cancellationToken);
-                if (stopResult.IsCancelledOrFailed && stopResult.Reasons is not [QuartzJobNotScheduledError])
-                    return await FinishAsync(stopResult.LogIfFailed());
-            }
-
-            // A download can hand off to a move while Stop is waiting for its job to finish.
-            var isMoving = await _moveDownloadFileScheduler.IsDownloadFileMoving(downloadTaskKey, cancellationToken);
-            if (selection.DownloadTaskType.IsParent() && !isDownloading && !isMoving)
-            {
-                await _dbContext.CreateDownloadClientLog(
-                    downloadTaskKey,
-                    NotificationLevel.Debug,
-                    downloadTask.DownloadStatus,
-                    $"Stop requested but skipped because task is not active (status: {downloadTask.DownloadStatus})"
-                );
-                continue;
-            }
-
-            _log.Here().Information("Stopping {DownloadTaskFullTitle}", downloadTask.FullTitle);
-            if (isMoving)
-            {
-                var stopMoveResult = await _moveDownloadFileScheduler.StopMoveDownloadFileJob(
-                    downloadTaskKey,
-                    cancellationToken
-                );
-                if (stopMoveResult.IsCancelledOrFailed && stopMoveResult.Reasons is not [QuartzJobNotScheduledError])
-                    return await FinishAsync(stopMoveResult.LogIfFailed());
-            }
-
-            // The job can write bytes or finish a rename while Stop waits for cancellation.
-            IQueryable<DownloadTaskFileBase> files = downloadTaskKey.Type switch
-            {
-                DownloadTaskType.MovieData => _dbContext.DownloadTaskMovieFile,
-                DownloadTaskType.EpisodeData => _dbContext.DownloadTaskTvShowEpisodeFile,
-                DownloadTaskType.PhotoAsset => _dbContext.DownloadTaskPhotoImageFiles,
-                DownloadTaskType.MusicTrackData => _dbContext.DownloadTaskMusicTrackFiles,
-                DownloadTaskType.OtherVideoData => _dbContext.DownloadTaskOtherVideoFiles,
-                _ => throw new InvalidOperationException($"Unexpected download file type: {downloadTaskKey.Type}"),
-            };
-            var current = await files
-                .Where(x => x.Id == downloadTaskKey.Id)
-                .Select(x => new { x.DownloadStatus, x.DataReceived })
-                .FirstOrDefaultAsync(CancellationToken.None);
-            if (current is null)
-                continue;
-            var status = current.DownloadStatus;
-            if (
-                command.DeleteFiles
-                && (
-                    command.DeleteCompletedFile
-                    || status is not (DownloadStatus.Completed or DownloadStatus.MoveFinished)
-                )
-            )
-            {
-                _log.Here()
-                    .Debug("Deleting partially downloaded files of {DownloadTaskFullTitle}", downloadTask.FullTitle);
-
-                var deleteFilesResult = await _commandExecutor.Send(
-                    new DeleteDownloadTaskFilesCommand([downloadTaskKey])
-                    {
-                        PartialsOnly = command.PartialsOnly,
-                        SkipCompletedFiles = !command.DeleteCompletedFile,
-                        // A previous Stop resets completion evidence, even if a subsequent restart lost its source.
-                        PreservePlainFile =
-                            !command.DeleteCompletedFile
-                            && (
-                                status
-                                    is DownloadStatus.Stopped
-                                        or DownloadStatus.SourceUnavailable
-                                        or DownloadStatus.Restarting
-                                || (
-                                    current.DataReceived == 0
-                                    // Cancellation during URL lookup can pause a queued restart before any write.
-                                    && (
-                                        !isDownloading
-                                        || status == DownloadStatus.Queued
-                                        || downloadTask.DownloadStatus == DownloadStatus.Queued
-                                    )
-                                    && status.ToDownloadTaskPhase() != DownloadTaskPhase.FileTransfer
-                                )
-                            ),
-                    },
-                    cancellationToken
-                );
-                // Cleanup reconciles lost resume data even if a later unlink fails.
-                var reconciled =
-                    (
-                        status is DownloadStatus.Paused or DownloadStatus.AutoPaused
-                        || status.ToDownloadTaskPhase() == DownloadTaskPhase.FileTransfer
-                    )
-                    && await _dbContext.GetDownloadStatusAsync(downloadTaskKey) == DownloadStatus.Stopped;
-                if (reconciled)
-                    continueMoveQueue |= isMoving || status.ToDownloadTaskPhase() == DownloadTaskPhase.FileTransfer;
-                if (deleteFilesResult.IsCancelledOrFailed)
-                    return await FinishAsync(deleteFilesResult.LogIfFailed());
-                if (reconciled)
-                    continue;
-            }
-
-            _log.Here()
-                .Debug(
-                    "Resetting download progress for {Guid} ({DownloadTaskFileName})",
-                    downloadTaskKey.Id,
-                    downloadTask.FileName
-                );
-
-            var resetResult = await _dbContext.ResetDownloadTaskProgress(
-                downloadTaskKey,
-                DownloadStatus.Stopped,
-                cancellationToken
-            );
-            if (resetResult.IsFailed)
-                return await FinishAsync(resetResult.LogIfFailed());
-            await _downloadTaskUpdateDispatcher.OnStatusChangedAsync(
-                downloadTaskKey,
-                DownloadStatus.Stopped,
-                cancellationToken
-            );
-            continueMoveQueue |= isMoving || status.ToDownloadTaskPhase() == DownloadTaskPhase.FileTransfer;
-        }
-
-        return await FinishAsync(Result.Ok());
     }
 }

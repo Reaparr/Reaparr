@@ -47,8 +47,8 @@ public class RestartDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<Rest
         root.DownloadStatus = DownloadStatus.Completed;
         nested.DownloadStatus = DownloadStatus.Completed;
         root.Files.Single().DownloadStatus = DownloadStatus.Completed;
-        target.DownloadStatus = DownloadStatus.Completed;
-        sibling.DownloadStatus = DownloadStatus.Completed;
+        target.DownloadStatus = DownloadStatus.Stopped;
+        sibling.DownloadStatus = selectFile ? DownloadStatus.Completed : DownloadStatus.Stopped;
         target.DataReceived = target.DataTotal;
         target.FileDataTransferred = target.DataTotal;
         target.CurrentFileTransferBytesOffset = target.DataTotal;
@@ -169,7 +169,7 @@ public class RestartDownloadTaskCommandPhotoUnitTests : BaseCommandUnitTest<Rest
             .Setup(x =>
                 x.PublishAsync(
                     It.Is<CheckDownloadQueueEvent>(e => e.PlexServerIds.SequenceEqual(new[] { library.PlexServerId })),
-                    CancellationToken
+                    CancellationToken.None
                 )
             )
             .Returns(Task.CompletedTask)

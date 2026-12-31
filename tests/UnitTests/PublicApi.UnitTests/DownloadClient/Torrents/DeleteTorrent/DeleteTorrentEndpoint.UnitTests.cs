@@ -11,6 +11,12 @@ public class DeleteTorrentEndpointUnitTests : BaseEndpointUnitTest<DeleteTorrent
                 x.Send(It.IsAny<ClearCompletedDownloadTasksByDownloadTaskKeyCommand>(), It.IsAny<CancellationToken>())
             )
             .ReturnsAsync(Result.Ok());
+        Mock.Mock<IDownloadQueue>()
+            .Setup(x => x.DeferChecks(It.IsAny<IEnumerable<int>>()))
+            .Returns(System.Reactive.Disposables.Disposable.Empty);
+        Mock.Mock<IMoveDownloadFileQueue>()
+            .Setup(x => x.DeferChecks())
+            .Returns(() => new AsyncActionDisposable(() => ValueTask.CompletedTask));
     }
 
     [Test]
@@ -472,6 +478,10 @@ public class DeleteTorrentEndpointUnitTests : BaseEndpointUnitTest<DeleteTorrent
     [Arguments(DownloadStatus.Downloading)]
     [Arguments(DownloadStatus.DownloadFinished)]
     [Arguments(DownloadStatus.MoveError)]
+    [Arguments(DownloadStatus.ServerUnreachable)]
+    [Arguments(DownloadStatus.DownloadClientError)]
+    [Arguments(DownloadStatus.Error)]
+    [Arguments(DownloadStatus.StorageError)]
     public async Task ShouldPassDeleteFilesFalseToStop_WhenHashesRawIsAll(DownloadStatus status)
     {
         // Arrange
@@ -491,13 +501,68 @@ public class DeleteTorrentEndpointUnitTests : BaseEndpointUnitTest<DeleteTorrent
                 CancellationToken
             );
 
-        Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.IsAny<StopDownloadTaskCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Ok());
+        var queueDeferred = false;
+        var queueDisposed = false;
+        Mock.Mock<IDownloadQueue>()
+            .Setup(x =>
+                x.DeferChecks(It.Is<IEnumerable<int>>(ids => ids.SequenceEqual(new[] { movieFile.PlexServerId })))
+            )
+            .Returns(() =>
+            {
+                queueDeferred = true;
+                return System.Reactive.Disposables.Disposable.Create(() => queueDisposed = true);
+            })
+            .Verifiable(Times.Once());
+        var moveDeferred = false;
+        var moveDisposed = false;
+        Mock.Mock<IMoveDownloadFileQueue>()
+            .Setup(x => x.DeferChecks())
+            .Returns(() =>
+            {
+                moveDeferred = true;
+                return new AsyncActionDisposable(() =>
+                {
+                    moveDisposed = true;
+                    return ValueTask.CompletedTask;
+                });
+            })
+            .Verifiable(Times.Once());
 
         Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.IsAny<DeleteDownloadTasksByKeyCommand>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync(Result.Ok());
+            .Setup(x =>
+                x.Send(
+                    It.Is<StopDownloadTaskCommand>(cmd =>
+                        cmd.ResolvedKey == movieFile.ToKey() && !cmd.DeleteFiles && !cmd.DeleteCompletedFile
+                    ),
+                    CancellationToken
+                )
+            )
+            .Callback(() =>
+            {
+                queueDeferred.ShouldBeTrue();
+                queueDisposed.ShouldBeFalse();
+                moveDeferred.ShouldBeTrue();
+                moveDisposed.ShouldBeFalse();
+            })
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+
+        Mock.Mock<ICommandExecutor>()
+            .Setup(x =>
+                x.Send(
+                    It.Is<DeleteDownloadTasksByKeyCommand>(cmd =>
+                        cmd.Keys.Count == 1 && cmd.Keys.Single().Id == movieFile.Id
+                    ),
+                    It.IsAny<CancellationToken>()
+                )
+            )
+            .Callback(() =>
+            {
+                queueDisposed.ShouldBeFalse();
+                moveDisposed.ShouldBeFalse();
+            })
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
 
         var request = new DeleteTorrentRequest { HashesRaw = "all", DeleteFiles = false };
 
@@ -506,28 +571,23 @@ public class DeleteTorrentEndpointUnitTests : BaseEndpointUnitTest<DeleteTorrent
 
         // Assert
         endpointResult.StatusCode.ShouldBe(200);
-        Mock.Mock<ICommandExecutor>()
-            .Verify(
-                x =>
-                    x.Send(
-                        It.Is<StopDownloadTaskCommand>(cmd =>
-                            cmd.ResolvedKey == movieFile.ToKey() && !cmd.DeleteFiles && !cmd.DeleteCompletedFile
-                        ),
-                        CancellationToken
-                    ),
-                Times.Once
-            );
-        Mock.Mock<ICommandExecutor>()
-            .Verify(
-                x =>
-                    x.Send(
-                        It.Is<DeleteDownloadTasksByKeyCommand>(cmd =>
-                            cmd.Keys.Count == 1 && cmd.Keys.Single().Id == movieFile.Id
-                        ),
-                        It.IsAny<CancellationToken>()
-                    ),
-                Times.Once
-            );
+        queueDisposed.ShouldBeTrue();
+        moveDisposed.ShouldBeTrue();
+        Mock.Mock<IDownloadQueue>().Verify();
+        Mock.Mock<IMoveDownloadFileQueue>().Verify();
+        Mock.Mock<ICommandExecutor>().Verify();
+    }
+
+    private sealed class AsyncActionDisposable : IAsyncDisposable
+    {
+        private readonly Func<ValueTask> _dispose;
+
+        public AsyncActionDisposable(Func<ValueTask> dispose)
+        {
+            _dispose = dispose;
+        }
+
+        public ValueTask DisposeAsync() => _dispose();
     }
 
     [Test]
@@ -934,6 +994,8 @@ public class DeleteTorrentEndpointUnitTests : BaseEndpointUnitTest<DeleteTorrent
 
         // Assert
         endpointResult.StatusCode.ShouldBe(StatusCodes.Status200OK);
+        Mock.Mock<IDownloadQueue>().VerifyNoOtherCalls();
+        Mock.Mock<IMoveDownloadFileQueue>().VerifyNoOtherCalls();
         endpointResult.Endpoint.HttpContext.Response.Body.Position = 0;
         using var reader = new StreamReader(endpointResult.Endpoint.HttpContext.Response.Body);
         (await reader.ReadToEndAsync(CancellationToken)).ShouldBe("Ok.");
