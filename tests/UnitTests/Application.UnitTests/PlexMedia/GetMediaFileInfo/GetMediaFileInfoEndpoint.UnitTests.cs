@@ -83,10 +83,18 @@ public class GetMediaFileInfoEndpointUnitTests
             ],
         };
         Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.Is<GetMediaInspectionCommand>(c =>
-                c.PlexServerId == episode.PlexServerId && c.PlexLibraryId == episode.PlexLibraryId
-                && c.LibrarySectionKey == section && c.IncludeStreams
-                && c.RatingKeys.SequenceEqual(new[] { episode.PlexApiRatingKey })), CancellationToken))
+            .Setup(x =>
+                x.Send(
+                    It.Is<GetMediaInspectionCommand>(c =>
+                        c.PlexServerId == episode.PlexServerId
+                        && c.PlexLibraryId == episode.PlexLibraryId
+                        && c.LibrarySectionKey == section
+                        && c.IncludeStreams
+                        && c.RatingKeys.SequenceEqual(new[] { episode.PlexApiRatingKey })
+                    ),
+                    CancellationToken
+                )
+            )
             .ReturnsAsync(
                 available
                     ? Result.Ok(new MediaInspection(null, new() { [episode.PlexApiRatingKey] = [file] }))

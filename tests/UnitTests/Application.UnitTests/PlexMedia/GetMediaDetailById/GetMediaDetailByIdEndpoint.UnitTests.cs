@@ -24,10 +24,7 @@ public class GetMediaDetailByIdEndpointUnitTests
         });
 
         var db = IDbContext;
-        var testMovie = await db
-            .PlexMovies.OrderBy(x => x.Id)
-            .Skip(1)
-            .FirstAsync(CancellationToken);
+        var testMovie = await db.PlexMovies.OrderBy(x => x.Id).Skip(1).FirstAsync(CancellationToken);
         var fileId = await db
             .PlexMovieData.Where(x => x.PlexMovieId == testMovie.Id)
             .OrderBy(x => x.Id)

@@ -41,10 +41,7 @@ public sealed class GetMediaEnrichmentEndpoint
     private readonly IReaparrDbContext _dbContext;
     private readonly ICommandExecutor _commandExecutor;
 
-    public GetMediaEnrichmentEndpoint(
-        IReaparrDbContext dbContext,
-        ICommandExecutor commandExecutor
-    )
+    public GetMediaEnrichmentEndpoint(IReaparrDbContext dbContext, ICommandExecutor commandExecutor)
     {
         _dbContext = dbContext;
         _commandExecutor = commandExecutor;
@@ -102,15 +99,25 @@ public sealed class GetMediaEnrichmentEndpoint
 
         IEnumerable<ICommand<Result<ManagedTitle>>> lookups = req.Type switch
         {
-            PlexMediaType.Movie when item.ProviderId is > 0 => await _dbContext.RadarrIntegrations
-                .Where(x => x.ProvisioningState == IntegrationProvisioningState.Configured)
+            PlexMediaType.Movie when item.ProviderId is > 0 => await _dbContext
+                .RadarrIntegrations.Where(x => x.ProvisioningState == IntegrationProvisioningState.Configured)
                 .OrderBy(x => x.DisplayName)
-                .Select(x => new GetRadarrMediaEnrichmentCommand(x.DisplayName, x.BaseUrl, x.RadarrApiKey, item.ProviderId.Value))
+                .Select(x => new GetRadarrMediaEnrichmentCommand(
+                    x.DisplayName,
+                    x.BaseUrl,
+                    x.RadarrApiKey,
+                    item.ProviderId.Value
+                ))
                 .ToListAsync(ct),
-            PlexMediaType.TvShow when item.ProviderId is > 0 => await _dbContext.SonarrIntegrations
-                .Where(x => x.ProvisioningState == IntegrationProvisioningState.Configured)
+            PlexMediaType.TvShow when item.ProviderId is > 0 => await _dbContext
+                .SonarrIntegrations.Where(x => x.ProvisioningState == IntegrationProvisioningState.Configured)
                 .OrderBy(x => x.DisplayName)
-                .Select(x => new GetSonarrMediaEnrichmentCommand(x.DisplayName, x.BaseUrl, x.SonarrApiKey, item.ProviderId.Value))
+                .Select(x => new GetSonarrMediaEnrichmentCommand(
+                    x.DisplayName,
+                    x.BaseUrl,
+                    x.SonarrApiKey,
+                    item.ProviderId.Value
+                ))
                 .ToListAsync(ct),
             _ => [],
         };
@@ -123,24 +130,26 @@ public sealed class GetMediaEnrichmentEndpoint
         if (ct.IsCancellationRequested)
             return;
         result.LogIfFailed();
-        var details = result.IsSuccess ? result.Value.Title! : new PlexMediaEnrichmentDTO
-        {
-            Directors = null,
-            Writers = null,
-            Cast = null,
-            CastPortraits = null,
-            Creators = null,
-            Members = null,
-            OriginalTitle = null,
-            EditionTitle = null,
-            ImdbRating = null,
-            TmdbRating = null,
-            Status = null,
-            Network = null,
-            EndYear = null,
-            EpisodeRuntimeMinutes = null,
-            Links = [],
-        };
+        var details = result.IsSuccess
+            ? result.Value.Title!
+            : new PlexMediaEnrichmentDTO
+            {
+                Directors = null,
+                Writers = null,
+                Cast = null,
+                CastPortraits = null,
+                Creators = null,
+                Members = null,
+                OriginalTitle = null,
+                EditionTitle = null,
+                ImdbRating = null,
+                TmdbRating = null,
+                Status = null,
+                Network = null,
+                EndYear = null,
+                EpisodeRuntimeMinutes = null,
+                Links = [],
+            };
         foreach (var match in titles)
         {
             if (match.IsCancelledOrFailed)

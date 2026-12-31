@@ -47,7 +47,10 @@ public sealed class GetMediaInspectionCommandHandler
             if (
                 !int.TryParse(item.RatingKey, NumberStyles.None, CultureInfo.InvariantCulture, out var key)
                 || !command.RatingKeys.Contains(key)
-                || (item.LibrarySectionID is { } section && section.ToString(CultureInfo.InvariantCulture) != command.LibrarySectionKey)
+                || (
+                    item.LibrarySectionID is { } section
+                    && section.ToString(CultureInfo.InvariantCulture) != command.LibrarySectionKey
+                )
             )
                 continue;
 
@@ -62,4 +65,3 @@ public sealed class GetMediaInspectionCommandHandler
         return Result.Ok(new MediaInspection(null, files));
     }
 }
-

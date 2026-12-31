@@ -23,8 +23,12 @@ public sealed class GetMediaInspectionCommandValidator : AbstractValidator<GetMe
         RuleFor(x => x.PlexServerId).GreaterThan(0);
         RuleFor(x => x.PlexLibraryId).GreaterThan(0);
         RuleFor(x => x.LibrarySectionKey).NotEmpty();
-        RuleFor(x => x.RatingKeys).Must((command, keys) =>
-            keys is { Length: > 0 } && keys.Length <= (command.IncludeStreams ? GetMediaInspectionCommand.MaxBatchSize : 1));
+        RuleFor(x => x.RatingKeys)
+            .Must(
+                (command, keys) =>
+                    keys is { Length: > 0 }
+                    && keys.Length <= (command.IncludeStreams ? GetMediaInspectionCommand.MaxBatchSize : 1)
+            );
         RuleForEach(x => x.RatingKeys).GreaterThan(0);
     }
 }

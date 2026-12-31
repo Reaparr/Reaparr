@@ -38,7 +38,10 @@ public class GetMediaFileInfoBatchEndpointUnitTests
             config.TvShowSeasonCount = 1;
             config.TvShowEpisodeCount = 3;
         });
-        var episodes = await IDbContext.PlexTvShowEpisodes.Include(x => x.PlexLibrary).OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var episodes = await IDbContext
+            .PlexTvShowEpisodes.Include(x => x.PlexLibrary)
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
         var first = episodes.First();
         var second = episodes.First(x => x.TvShowId == first.TvShowId && x.Id != first.Id);
         var foreign = episodes.First(x => x.PlexLibraryId != first.PlexLibraryId);
@@ -46,20 +49,31 @@ public class GetMediaFileInfoBatchEndpointUnitTests
         var keys = new[] { first.PlexApiRatingKey, second.PlexApiRatingKey };
         var file = CreateFile(35, 74);
         Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.Is<GetMediaInspectionCommand>(c =>
-                c.PlexServerId == first.PlexServerId && c.PlexLibraryId == first.PlexLibraryId
-                && c.LibrarySectionKey == section && c.IncludeStreams && c.RatingKeys.Length == 2
-                && c.RatingKeys.Order().SequenceEqual(keys.Order())), CancellationToken))
+            .Setup(x =>
+                x.Send(
+                    It.Is<GetMediaInspectionCommand>(c =>
+                        c.PlexServerId == first.PlexServerId
+                        && c.PlexLibraryId == first.PlexLibraryId
+                        && c.LibrarySectionKey == section
+                        && c.IncludeStreams
+                        && c.RatingKeys.Length == 2
+                        && c.RatingKeys.Order().SequenceEqual(keys.Order())
+                    ),
+                    CancellationToken
+                )
+            )
             .ReturnsAsync(Result.Ok(new MediaInspection(null, new() { [second.PlexApiRatingKey] = [file] })))
             .Verifiable(Times.Once());
 
         // Act
-        var response = await TestEndpointHandleAsync(new GetMediaFileInfoBatchEndpointRequest
-        {
-            RootType = PlexMediaType.TvShow,
-            RootId = first.TvShowId,
-            MediaIds = [second.Id, first.Id, foreign.Id, second.Id, int.MaxValue],
-        });
+        var response = await TestEndpointHandleAsync(
+            new GetMediaFileInfoBatchEndpointRequest
+            {
+                RootType = PlexMediaType.TvShow,
+                RootId = first.TvShowId,
+                MediaIds = [second.Id, first.Id, foreign.Id, second.Id, int.MaxValue],
+            }
+        );
 
         // Assert
         response.IsValid.ShouldBeTrue();
@@ -87,8 +101,17 @@ public class GetMediaFileInfoBatchEndpointUnitTests
             config.MusicAlbumCount = 2;
             config.MusicTrackCount = 2;
         });
-        var tracks = await IDbContext.PlexMusicTracks
-            .Select(x => new { x.Id, x.PlexAlbumId, x.PlexAlbum!.PlexArtistId, x.PlexApiRatingKey, x.PlexServerId, x.PlexLibraryId, x.PlexLibrary!.Key })
+        var tracks = await IDbContext
+            .PlexMusicTracks.Select(x => new
+            {
+                x.Id,
+                x.PlexAlbumId,
+                x.PlexAlbum!.PlexArtistId,
+                x.PlexApiRatingKey,
+                x.PlexServerId,
+                x.PlexLibraryId,
+                x.PlexLibrary!.Key,
+            })
             .OrderBy(x => x.Id)
             .ToListAsync(CancellationToken);
         var first = tracks.First();
@@ -97,20 +120,30 @@ public class GetMediaFileInfoBatchEndpointUnitTests
         var keys = new[] { first.PlexApiRatingKey, second.PlexApiRatingKey };
         var file = CreateFile(51, 52);
         Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(It.Is<GetMediaInspectionCommand>(c =>
-                c.PlexServerId == first.PlexServerId && c.PlexLibraryId == first.PlexLibraryId
-                && c.LibrarySectionKey == first.Key && c.IncludeStreams
-                && c.RatingKeys.Order().SequenceEqual(keys.Order())), CancellationToken))
+            .Setup(x =>
+                x.Send(
+                    It.Is<GetMediaInspectionCommand>(c =>
+                        c.PlexServerId == first.PlexServerId
+                        && c.PlexLibraryId == first.PlexLibraryId
+                        && c.LibrarySectionKey == first.Key
+                        && c.IncludeStreams
+                        && c.RatingKeys.Order().SequenceEqual(keys.Order())
+                    ),
+                    CancellationToken
+                )
+            )
             .ReturnsAsync(Result.Ok(new MediaInspection(null, new() { [first.PlexApiRatingKey] = [file] })))
             .Verifiable(Times.Once());
 
         // Act
-        var response = await TestEndpointHandleAsync(new GetMediaFileInfoBatchEndpointRequest
-        {
-            RootType = PlexMediaType.MusicArtist,
-            RootId = first.PlexArtistId,
-            MediaIds = [foreign.Id, second.Id, first.Id, first.Id],
-        });
+        var response = await TestEndpointHandleAsync(
+            new GetMediaFileInfoBatchEndpointRequest
+            {
+                RootType = PlexMediaType.MusicArtist,
+                RootId = first.PlexArtistId,
+                MediaIds = [foreign.Id, second.Id, first.Id, first.Id],
+            }
+        );
 
         // Assert
         response.IsValid.ShouldBeTrue();
@@ -128,15 +161,19 @@ public class GetMediaFileInfoBatchEndpointUnitTests
     [Test]
     public async Task ShouldRejectAnUnsupportedRootInsteadOfQueryingTracks()
     {
-        var response = await TestEndpointHandleAsync(new GetMediaFileInfoBatchEndpointRequest
-        {
-            RootType = PlexMediaType.Movie,
-            RootId = 1,
-            MediaIds = [1],
-        });
+        var response = await TestEndpointHandleAsync(
+            new GetMediaFileInfoBatchEndpointRequest
+            {
+                RootType = PlexMediaType.Movie,
+                RootId = 1,
+                MediaIds = [1],
+            }
+        );
 
         response.IsValid.ShouldBeFalse();
-        response.ValidationResult.ShouldNotBeNull().Errors.Select(x => x.PropertyName)
+        response
+            .ValidationResult.ShouldNotBeNull()
+            .Errors.Select(x => x.PropertyName)
             .ShouldBe([nameof(GetMediaFileInfoBatchEndpointRequest.RootType)]);
         Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
     }
@@ -159,7 +196,10 @@ public class GetMediaFileInfoBatchEndpointUnitTests
 
         // Assert
         response.IsValid.ShouldBeFalse();
-        response.ValidationResult.ShouldNotBeNull().Errors.Select(x => x.PropertyName).ShouldBe([nameof(request.MediaIds)]);
+        response
+            .ValidationResult.ShouldNotBeNull()
+            .Errors.Select(x => x.PropertyName)
+            .ShouldBe([nameof(request.MediaIds)]);
         response.Response.ShouldBeNull();
         Mock.Mock<ICommandExecutor>().VerifyNoOtherCalls();
     }
