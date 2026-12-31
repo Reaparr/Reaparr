@@ -224,7 +224,7 @@ public sealed class DownloadQueueTests
         var season = new { id = seasonId, title = "Season 1", mediaType = "Season", status = "Completed", percentage = 100, dataReceived = 100, dataTotal = 100, downloadSpeed = 0, timeRemaining = 0, mediaId = 84, plexLibraryId = library, children = new[] { episode } };
         var series = new { id = showId, title = show.Title, mediaType = "TvShow", status = "Downloading", percentage = 10, dataReceived = 10, dataTotal = 100, downloadSpeed = 0, timeRemaining = 0, mediaId = 84, plexLibraryId = library, children = new[] { season } };
         app.Get("/api/Download", _ => BrowserApp.Result(Snapshot(Server(1, series))));
-        app.Get("/api/PlexMedia/detail/{id:int}", _ => BrowserApp.Result(show));
+        app.Media.Add(show);
         await app.RunAsync(browser, async page =>
         {
             await page.SetViewportSizeAsync(390, 844);
@@ -325,7 +325,7 @@ public sealed class DownloadQueueTests
             await page.GotoAsync("/downloads");
             var start = page.GetByTestId($"column-actions-start-{id}");
             var stop = page.GetByTestId($"column-actions-stop-{id}");
-            await Expect(page.Locator(".download-server-header__title .title")).ToHaveTextAsync("**MASKED**");
+            await Expect(page.Locator(".download-server-header__name .title")).ToHaveTextAsync("**MASKED**");
             try
             {
                 await start.ClickAsync();
@@ -453,8 +453,10 @@ public sealed class DownloadQueueTests
                     const bounds = header.getBoundingClientRect();
                     const name = header.querySelector('.download-server-header__name').getBoundingClientRect();
                     const progress = el.getBoundingClientRect();
-                    return Math.abs(progress.left - bounds.left) <= 1 && progress.right <= name.left
-                        && Math.abs(name.left + name.width / 2 - bounds.left - bounds.width / 2) <= 1;
+                    const buttons = header.querySelector('.server-download-status__buttons').getBoundingClientRect();
+                    return Math.abs(name.left - bounds.left) <= 1 && name.right <= buttons.left
+                        && Math.abs(progress.left - bounds.left) <= 1 && progress.right <= bounds.right + 1
+                        && progress.top >= Math.max(name.bottom, buttons.bottom) && progress.bottom <= bounds.bottom + 1;
                 }
                 """)).ShouldBeTrue();
             await page.GetByTestId($"tree-select-{active}").ClickAsync();
@@ -561,8 +563,11 @@ public sealed class DownloadQueueTests
                 await Expect(button).ToBeVisibleAsync();
                 (await button.EvaluateAsync<bool>("""
                     el => {
-                        const h = el.closest('.download-server-header').getBoundingClientRect(), b = el.getBoundingClientRect();
-                        return Math.abs(b.left - h.left) <= 1 && Math.abs(b.top - h.top) <= 5 && b.right <= h.right + 1;
+                        const header = el.closest('.download-server-header');
+                        const h = header.getBoundingClientRect(), b = el.getBoundingClientRect();
+                        const status = header.querySelector('.server-download-status').getBoundingClientRect();
+                        return Math.abs(b.left - h.left) <= 1 && b.right <= h.right + 1
+                            && b.top >= h.top - 1 && b.bottom <= status.top && b.right <= innerWidth;
                     }
                     """)).ShouldBeTrue();
             }
@@ -647,7 +652,7 @@ public sealed class DownloadQueueTests
             await Expect(page.GetByTestId($"column-status-{completed}")).ToHaveTextAsync("Completed");
             await page.GetByTestId("clear-completed-by-server-button").ClickAsync();
             await confirm.ClickAsync();
-            var alias = (await page.Locator(".download-server-header__title .title").InnerTextAsync()).Trim();
+            var alias = (await page.Locator(".download-server-header__name .title").InnerTextAsync()).Trim();
             alias.ShouldNotBeOneOf("", "**MASKED**", "Server 1");
             var notification = page.Locator(".q-notification").Filter(new() { HasText = $"Could not confirm that completed downloads were cleared on {alias}." });
             await Expect(notification).ToBeVisibleAsync();

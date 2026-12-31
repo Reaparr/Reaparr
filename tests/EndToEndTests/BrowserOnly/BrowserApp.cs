@@ -87,6 +87,36 @@ internal sealed class BrowserApp
             return Result(Stats(items, int.TryParse(query["page"], out var page) ? page : 1, search));
         });
         Get("/api/PlexMedia/detail/{id:int}", ctx => Result(Media.Single(x => x.Id == RouteId(ctx))));
+        Get("/api/PlexMedia/enrichment/{id:int}", ctx =>
+        {
+            var item = Media.Single(x => x.Id == RouteId(ctx));
+            ctx.Request.Query["type"].ToString().ShouldBe(item.Type);
+            return Result(new PlexMediaEnrichmentDTO
+            {
+                Directors = null, Writers = null, Cast = null, CastPortraits = null, Creators = null, Members = null,
+                OriginalTitle = null, EditionTitle = null, ImdbRating = null, TmdbRating = null, Status = null,
+                Network = null, EndYear = null, EpisodeRuntimeMinutes = null, Links = [],
+            });
+        });
+        Get("/api/PlexMedia/file-info/{id:int}", ctx =>
+        {
+            var item = Media.Single(x => x.Id == RouteId(ctx));
+            ctx.Request.Query["type"].ToString().ShouldBe(item.Type);
+            return Result(Array.Empty<PlexMediaFileInfoDTO>());
+        });
+        Post("/api/PlexMedia/file-info/batch", async ctx =>
+        {
+            var request = (await ctx.Request.ReadFromJsonAsync<GetMediaFileInfoBatchEndpointRequest>()).ShouldNotBeNull();
+            var root = Media.Single(x => x.Id == request.RootId);
+            request.RootType.ToString().ShouldBe(root.Type);
+            var playableIds = root.Children.SelectMany(group => group.Children).Where(item => item.MediaData.Count > 0).Select(item => item.Id).ToHashSet();
+            request.MediaIds.ShouldNotBeEmpty();
+            return request.MediaIds.Select(id =>
+            {
+                playableIds.Remove(id).ShouldBeTrue();
+                return new PlexMediaFileInfoBatchItemDTO { MediaId = id, Files = [] };
+            }).ToArray();
+        });
         Get("/api/Download", _ => Result(new { downloads = Array.Empty<object>(), patchSequenceByServer = new { } }));
         Get("/api/FolderPath", _ => Result(Folders));
         Get("/api/Update/Check", _ => Result(new { isUpdateAvailable = false, newestVersion = "1.0.0", currentVersion = "1.0.0", releaseNotes = Array.Empty<string>() }));

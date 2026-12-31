@@ -199,16 +199,24 @@ _app.Servers[1].Owned = !owned;
             var album = page.GetByTestId("music-album-110");
             await album.Locator(".q-expansion-item__container > .q-item").First.ClickAsync();
             await Expect(album.GetByTestId("episode-comparison-chip-Owned")).ToBeVisibleAsync();
-            await album.GetByTestId("episode-comparison-chip-Missing").ClickAsync();
             _details.ShouldBe(0);
             await Expect(page.GetByTestId("music-media-list")).Not.ToContainTextAsync("1080p");
             await Expect(page.GetByTestId("music-media-list")).Not.ToContainTextAsync("Higher quality");
-            var response = await page.RunAndWaitForResponseAsync(
-                () => page.GetByTestId("music-comparison-artist-100").ClickAsync(),
-                r => r.Request.Method == "GET" && new Uri(r.Url).AbsolutePath == "/api/PlexMedia/comparison-details/100");
-            response.Status.ShouldBe(200);
-            await Expect(page.GetByTestId("media-comparison-details-dialog")).ToBeVisibleAsync();
+            var dialog = page.GetByTestId("media-comparison-details-dialog");
+            async Task OpenArtistDetails(ILocator chip)
+            {
+                var response = await page.RunAndWaitForResponseAsync(() => chip.ClickAsync(),
+                    r => r.Request.Method == "GET" && new Uri(r.Url).AbsolutePath == "/api/PlexMedia/comparison-details/100");
+                response.Status.ShouldBe(200);
+                await Expect(dialog).ToBeVisibleAsync();
+                await Expect(page.GetByTestId("media-comparison-details-table")).ToContainTextAsync("Partial album");
+            }
+            await OpenArtistDetails(album.GetByTestId("episode-comparison-chip-Missing"));
             _details.ShouldBe(1);
+            await page.GetByTestId("dialog-close-button").ClickAsync();
+            await Expect(dialog).ToHaveCountAsync(0);
+            await OpenArtistDetails(page.GetByTestId("music-comparison-artist-100"));
+            _details.ShouldBe(2);
         });
     }
 
