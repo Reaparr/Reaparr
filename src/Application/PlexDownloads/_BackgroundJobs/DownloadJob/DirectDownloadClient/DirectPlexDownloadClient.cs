@@ -289,23 +289,21 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                         }
                     }
 
-                    var progressGate = new Lock();
-                    DownloadProgressChangedEventArgs? pending = null;
-                    var completed = false;
+                    var writer = (Gate: new Lock(), Pending: (DownloadProgressChangedEventArgs?)null, Completed: false);
                     void OnProgress(object? sender, DownloadProgressChangedEventArgs args)
                     {
-                        lock (progressGate)
-                            if (!completed)
-                                pending = args;
+                        lock (writer.Gate)
+                            if (!writer.Completed)
+                                writer.Pending = args;
                     }
 
                     void FlushProgress()
                     {
-                        lock (progressGate)
+                        lock (writer.Gate)
                         {
-                            if (pending is not { } args)
+                            if (writer.Pending is not { } args)
                                 return;
-                            pending = null;
+                            writer.Pending = null;
 
                             var progress = new DownloadTaskProgress
                             {
@@ -348,11 +346,11 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                     );
                     void CloseProgress(bool discardPending)
                     {
-                        lock (progressGate)
+                        lock (writer.Gate)
                         {
-                            completed = true;
+                            writer.Completed = true;
                             if (discardPending)
-                                pending = null;
+                                writer.Pending = null;
                         }
                     }
                     void OnDownloadCompleted(object? _, AsyncCompletedEventArgs args)
