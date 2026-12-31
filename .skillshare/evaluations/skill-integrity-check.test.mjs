@@ -13,7 +13,7 @@ async function fixture(t, { skills = {}, docs = {}, workflow = 'node --test .ski
   await mkdir(path.join(root, '.github/workflows'), { recursive: true });
   for (const [folder, content] of Object.entries(skills)) {
     await mkdir(path.join(root, '.skillshare/skills', folder), { recursive: true });
-    await writeFile(path.join(root, '.skillshare/skills', folder, 'SKILL.md'), `---\nname: ${folder}\ndescription: ${content.description ?? 'Test skill.'}\n---\nBody.\n`);
+    await writeFile(path.join(root, '.skillshare/skills', folder, 'SKILL.md'), `---\nname: ${content.name ?? folder}\ndescription: ${content.description ?? 'Test skill.'}\n---\nBody.\n`);
   }
   await writeFile(path.join(root, '.skillshare/evaluations.md'), docs.evaluations ?? 'Evaluation guide.\nRun `node --test .skillshare/evaluations/*.test.mjs`.\n');
   await writeFile(path.join(root, 'AGENTS.md'), docs.agents ?? 'Agent guide.\n');
@@ -49,6 +49,13 @@ test('rejects broken references and missing harness paths', async t => {
   assert.ok(result.errors.some(error => error.includes("missing harness path '.skillshare/missing.json'")));
 });
 
+test('quoted names resolve the same folder and skill references as plain names', async t => {
+  const root = await fixture(t, {
+    skills: { 'reaparr-example': { name: '"reaparr-example" # owner' }, 'reaparr-other': { name: "'reaparr-other'" } },
+    docs: { agents: 'Use `reaparr-example` and `reaparr-other`.' },
+  });
+  assert.deepEqual((await checkSkillIntegrity(root)).errors, []);
+});
 test('rejects renamed skill directories and duplicate names', async t => {
   const root = await fixture(t, { skills: { 'reaparr-first': {}, 'reaparr-second': {} } });
   const second = path.join(root, '.skillshare/skills/reaparr-second/SKILL.md');
