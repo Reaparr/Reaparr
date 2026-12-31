@@ -276,7 +276,6 @@ public class MoveDownloadFileJobRetryUnitTests : BaseUnitTest<MoveDownloadFileJo
         var episode = await dbContext.DownloadTaskTvShowEpisodeFile.SingleAsync(CancellationToken);
         var key = target.ToKey();
         var next = episode.ToKey();
-        ExpectTerminalAlert();
         await dbContext.SetDownloadStatus(key, DownloadStatus.MoveError);
         await dbContext
             .DownloadTaskTvShowEpisodeFile.Where(x => x.Id == next.Id)
@@ -289,6 +288,7 @@ public class MoveDownloadFileJobRetryUnitTests : BaseUnitTest<MoveDownloadFileJo
         (await dbContext.GetDownloadStatusAsync(key)).ShouldBe(DownloadStatus.MoveError);
         (await dbContext.GetDownloadStatusAsync(next)).ShouldBe(DownloadStatus.DownloadFinished);
         SetupDependencies(b => b.RegisterType<MoveDownloadFileJobQueue>().As<IMoveDownloadFileQueue>());
+        ExpectTerminalAlert();
         using var jobCancellation = new CancellationTokenSource();
         var jobToken = jobCancellation.Token;
         Mock.Mock<IHostApplicationLifetime>()
@@ -318,6 +318,7 @@ public class MoveDownloadFileJobRetryUnitTests : BaseUnitTest<MoveDownloadFileJo
         var outcome = context.Object.Result.ShouldBeOfType<BackgroundJobResult>();
         outcome.Status.ShouldBe(JobStatus.Failed);
         outcome.ErrorSummary.ShouldBe("move failed after retries");
+        Mock.Mock<IEventPublisher>().Verify();
         jobCancellation.IsCancellationRequested.ShouldBeTrue();
         (await dbContext.GetDownloadTaskStatusAsync(key, CancellationToken)).ShouldBe(DownloadStatus.MoveError);
         (await dbContext.GetDownloadStatusAsync(next)).ShouldBe(DownloadStatus.DownloadFinished);
