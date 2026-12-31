@@ -159,12 +159,12 @@ public sealed class ServerMutationTests
         var saved = PlexServerSettingItemModule.Create("", "server-1") with { AllowStreamDownloader = true };
         await app.RunAsync(Browser, async page =>
         {
-            async Task Save(ILocator button)
+            async Task Save(ILocator button, PlexServerSettingItemModule expectedServer)
             {
                 var response = await page.RunAndWaitForResponseAsync(() => button.ClickAsync(), r => r.Url == app.Url("/api/Settings") && r.Request.Method == "PUT");
                 response.Status.ShouldBe(200);
                 var rows = response.Request.PostDataJSON().ShouldNotBeNull().Deserialize<SettingsPayload>(JsonSerializerOptions.Web)!.ServerSettings.Data;
-                var expected = JsonSerializer.SerializeToElement(new[] { other, saved }, DefaultJsonSerializerOptions.ConfigStandard);
+                var expected = JsonSerializer.SerializeToElement(new[] { other, expectedServer }, DefaultJsonSerializerOptions.ConfigStandard);
                 JsonElement.DeepEquals(rows, expected).ShouldBeTrue(rows.GetRawText());
             }
             await page.GotoAsync("/empty");
@@ -175,7 +175,7 @@ public sealed class ServerMutationTests
             var cell = page.GetByTestId("schedule-cell-0-18");
             await Expect(enabled).ToHaveAttributeAsync("aria-checked", "false");
             await Expect(toggle).ToHaveAttributeAsync("aria-checked", "false");
-            await Save(toggle);
+            await Save(toggle, saved);
             await edit.ClickAsync();
             await Expect(page.GetByTestId("schedule-pause-mode")).ToHaveAttributeAsync("aria-checked", "true");
             await page.GetByTestId("schedule-limit-mode").ClickAsync();
@@ -199,7 +199,7 @@ public sealed class ServerMutationTests
                     Days = new() { ["Monday"] = new() { ["09:00"] = 768, ["09:30"] = null } },
                 },
             };
-            await Save(cell);
+            await Save(cell, saved);
             await page.ReloadAsync();
             await Show(page, 3);
             await Expect(toggle).ToHaveAttributeAsync("aria-checked", "true");

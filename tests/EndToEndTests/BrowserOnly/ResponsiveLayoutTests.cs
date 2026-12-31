@@ -269,7 +269,7 @@ public sealed class ResponsiveLayoutTests
     [Test]
     public async Task ShouldKeepDesktopAlphabetClickableAndMobileAlphabetTapDistinctFromDrag()
     {
-        var app = Movies(100);
+        var app = Movies();
         await app.RunAsync(Browser, async page =>
         {
             await page.SetViewportSizeAsync(1280, 800);

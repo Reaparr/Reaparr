@@ -352,8 +352,10 @@ if (type == "TvShow")
             await page.GetByTestId("media-filter-favorite-roles-1000").ClickAsync();
             await options.EvaluateAsync("el => el.scrollTop = 0");
             await Expect(last).ToHaveTextAsync("Actor 0999");
-            actors[999] = actors[999] with { Id = 1 };
-            actors[0] = actors[0] with { Id = 1000 };
+            var firstActor = actors[0];
+            var favoriteActor = actors[^1];
+            actors[^1] = new(firstActor.Id, favoriteActor.Name);
+            actors[0] = new(favoriteActor.Id, firstActor.Name);
             await page.ReloadAsync();
             await OpenFilters(page);
             await Category(page, "roles").ClickAsync();

@@ -92,8 +92,8 @@ track.ParentId = album;
     }
 
     private static ILocator Filter(IPage page) => page.GetByTestId("media-overview-filter-btn").Filter(new() { Visible = true });
-    private static ILocator Row(IPage page, string title) => page.Locator("[data-cy^='media-comparison-details-title-']").Filter(new() { HasText = title }).Locator("xpath=ancestor::tr");
-    private static Task Expand(IPage page) => Row(page, "Partial album").Locator("button[data-pc-group-section='rowactionbutton']").ClickAsync();
+    private static ILocator FindRow(IPage page, string title) => page.Locator("[data-cy^='media-comparison-details-title-']").Filter(new() { HasText = title }).Locator("xpath=ancestor::tr");
+    private static Task Expand(IPage page) => FindRow(page, "Partial album").Locator("button[data-pc-group-section='rowactionbutton']").ClickAsync();
     private static async Task Preview(IPage page)
     {
         var dialog = page.GetByTestId("download-confirmation-dialog");
@@ -165,8 +165,8 @@ _app.Servers[1].Owned = !owned;
                 await Expect(table.Locator("thead")).ToContainTextAsync("Available quality");
             }
             await Expand(page);
-            await Expect(Row(page, "Owned track").Locator("[data-cy^='media-comparison-details-download-']")).ToHaveCountAsync(0);
-            await Row(page, owned ? "Missing track" : "Partial album").Locator("[data-cy^='media-comparison-details-download-']:visible").ClickAsync();
+            await Expect(FindRow(page, "Owned track").Locator("[data-cy^='media-comparison-details-download-']")).ToHaveCountAsync(0);
+            await FindRow(page, owned ? "Missing track" : "Partial album").Locator("[data-cy^='media-comparison-details-download-']:visible").ClickAsync();
             await Preview(page);
             if (owned) (await page.Locator(".q-layout").EvaluateAsync<bool>("el => el.scrollWidth <= el.clientWidth")).ShouldBeTrue();
         });
@@ -179,9 +179,9 @@ _app.Servers[1].Owned = !owned;
         {
             await page.GotoAsync("/music/1");
             await page.GetByTestId("comparison-chip-Partial").ClickAsync();
-            await Row(page, "Partial album").GetByRole(AriaRole.Checkbox).ClickAsync();
+            await FindRow(page, "Partial album").GetByRole(AriaRole.Checkbox).ClickAsync();
             await Expand(page);
-            await Expect(Row(page, "Owned track").GetByRole(AriaRole.Checkbox)).ToHaveAttributeAsync("aria-disabled", "true");
+            await Expect(FindRow(page, "Owned track").GetByRole(AriaRole.Checkbox)).ToHaveAttributeAsync("aria-disabled", "true");
             await page.GetByTestId("media-comparison-details-dialog-download-button").ClickAsync();
             await Preview(page);
         });
