@@ -555,6 +555,7 @@ public class DownloadQueue : IDownloadQueue
 
             if (
                 downloadTask.IsDownloadable
+                && !downloadTask.RestartCleanupRequired
                 && downloadTask.DownloadStatus == status
                 && (!skipCooldown || !IsInRetryCooldown(downloadTask, ref nextRetryAt))
             )

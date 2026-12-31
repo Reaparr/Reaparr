@@ -1,5 +1,16 @@
 namespace Reaparr.Application;
 
+internal sealed class ReconciledDownloadProgress : Success
+{
+    public ReconciledDownloadProgress(Guid taskId)
+        : base("Removed backing file and reset progress")
+    {
+        TaskId = taskId;
+    }
+
+    public Guid TaskId { get; }
+}
+
 public class DeleteDownloadTaskFilesCommandValidator : AbstractValidator<DeleteDownloadTaskFilesCommand>
 {
     public DeleteDownloadTaskFilesCommandValidator()
@@ -178,6 +189,8 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
                 if (reset.IsCancelledOrFailed)
                     return reset.LogIfFailed();
                 await _dispatcher.OnStatusChangedAsync(key, DownloadStatus.Stopped, CancellationToken.None);
+                if (task.DirectoryMeta.DestinationSource != DownloadDestinationSource.Legacy)
+                    deleteFileResult.WithSuccess(new ReconciledDownloadProgress(task.Id));
             }
         }
         if (deleteFileResult.IsCancelledOrFailed)
@@ -194,7 +207,7 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
                 );
         }
         if (directoryToStopRoot.Count == 0)
-            return Result.Ok();
+            return deleteFileResult;
 
         var active = await _dbContext.GetActiveDownloadDirectoriesAsync(deleting, cancellationToken);
         var activeDirectories = active.Select(NormalizeDirectory).ToHashSet(active.Comparer);
@@ -202,10 +215,10 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
         {
             var deleteDirectoryResult = DeleteDirectoryIfEmpty(directory, stopRoot, activeDirectories);
             if (deleteDirectoryResult.IsFailed)
-                return deleteDirectoryResult;
+                return deleteDirectoryResult.WithSuccesses(deleteFileResult.Successes);
         }
 
-        return Result.Ok();
+        return deleteFileResult;
     }
 
     private static bool HasSourceProgress(DownloadTaskFileBase task) =>

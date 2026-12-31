@@ -31,7 +31,7 @@ public static partial class PlexMediaExtensions
             FileName = mediaData.OriginalFilename,
             FileLocationUrl = mediaData.Key,
             VideoQuality = VideoQuality.Unknown,
-            DirectoryMeta = directoryMeta,
+            DirectoryMeta = directoryMeta with { DestinationSource = GetDestinationSource(request) },
             Parent = parent,
             ParentId = parent.Id,
             DestinationFolderPathId = request.DestinationFolderPathId,

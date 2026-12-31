@@ -103,6 +103,11 @@ public class GenerateDownloadTaskOtherVideosCommandUnitTests
         file.RadarrIntegrationId.ShouldBeNull();
         file.DirectoryMeta.KeepCompletedInDownloadFolder.ShouldBe(keepCompleted);
         file.DirectoryMeta.DestinationRootPath.ShouldBe(request.CustomDestinationFolderPath);
+        file.DirectoryMeta.DestinationSource.ShouldBe(
+            customDestination ? DownloadDestinationSource.Custom
+            : savedFolder ? DownloadDestinationSource.SavedFolder
+            : DownloadDestinationSource.Library
+        );
         file.DirectoryMeta.DownloadRootPath.ShouldBe(downloadRoot);
         file.DirectoryMeta.OtherVideoFolder.ShouldBe(source.Title.SanitizeFolderName());
         file.DirectoryMeta.MovieFolder.ShouldBe(string.Empty);

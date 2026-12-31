@@ -97,7 +97,13 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
                 }
 
                 foundChild = true;
-                var stop = await _commandExecutor.Send(new StopDownloadTaskCommand(childKey), cancellationToken);
+                var stop = await _commandExecutor.Send(
+                    new StopDownloadTaskCommand(childKey)
+                    {
+                        RequireCleanRestart = file.DirectoryMeta.DestinationSource != DownloadDestinationSource.Legacy,
+                    },
+                    cancellationToken
+                );
                 if (stop.IsCancelledOrFailed)
                     return stop.LogIfFailed();
 
@@ -204,6 +210,7 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
                 var replaced = false;
                 if (refresh.IsSuccess)
                 {
+                    refresh.Value.DirectoryMeta.RestartCleanupRequired = false;
                     var save = await SaveRefreshAsync(key, revision, cancellationToken);
                     if (save.IsCancelledOrFailed)
                         return save;
@@ -375,6 +382,8 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
             {
                 DownloadRootPath = downloadTask.DirectoryMeta.DownloadRootPath,
                 DestinationRootPath = downloadTask.DirectoryMeta.DestinationRootPath,
+                DestinationSource = downloadTask.DirectoryMeta.DestinationSource,
+                RequiresIntegrationFolder = downloadTask.DirectoryMeta.RequiresIntegrationFolder,
                 MovieFolder = source.Title.SanitizeFolderName(),
                 TvShowFolder = string.Empty,
                 SeasonFolder = string.Empty,
@@ -460,6 +469,8 @@ public class RestartDownloadTaskCommandHandler : ICommandHandler<RestartDownload
                 {
                     DownloadRootPath = downloadTask.DirectoryMeta.DownloadRootPath,
                     DestinationRootPath = downloadTask.DirectoryMeta.DestinationRootPath,
+                    DestinationSource = downloadTask.DirectoryMeta.DestinationSource,
+                    RequiresIntegrationFolder = downloadTask.DirectoryMeta.RequiresIntegrationFolder,
                     MovieFolder = string.Empty,
                     TvShowFolder = episode.TvShow!.Title.SanitizeFolderName(),
                     SeasonFolder = episode.TvShowSeason!.Title.SanitizeFolderName(),
