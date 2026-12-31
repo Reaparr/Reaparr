@@ -259,9 +259,12 @@ public sealed class PhotoBrowsingTests
             await Expect(page.GetByTestId("photo-asset-dialog")).ToHaveCountAsync(0);
             await Expect(page.GetByTestId("photo-asset-1-601")).ToBeVisibleAsync();
             await Expect(page.GetByTestId("photo-asset-1-601")).ToBeFocusedAsync();
-            await Scroll(page, 0);
             await page.SetViewportSizeAsync(390, 844);
+            var mobileRow = page.GetByTestId("photo-overview-scroll").Locator(".poster-table-item").First;
+            await Expect(mobileRow.Locator(":scope > *")).ToHaveCountAsync(2);
+            await Scroll(page, 0);
             var card = page.GetByTestId("photo-asset-1-501");
+            await Expect(card).ToBeInViewportAsync();
             await card.GetByTestId("media-poster-menu-trigger").ClickAsync();
             var menu = page.GetByTestId("media-poster-menu");
             await Expect(menu.Locator("button[aria-label=Download]")).ToBeVisibleAsync();
