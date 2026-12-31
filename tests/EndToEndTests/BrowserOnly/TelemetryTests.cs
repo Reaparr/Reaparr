@@ -229,7 +229,7 @@ public sealed class TelemetryTests
             await page.EvaluateAsync("() => { const b=document.createElement('button'); b.dataset.cy='native-dead-click-probe'; b.textContent='Dead click probe'; b.style.cssText='position:fixed;top:80px;left:20px;z-index:10000'; document.body.append(b); }");
             await captures.WaitForAsync(() => captures.Events("$pageview").Any());
             await page.GetByTestId("native-dead-click-probe").ClickAsync();
-            await captures.WaitForAsync(() => captures.Events("$dead_click").Any());
+            await captures.WaitForAsync(() => captures.Events("$dead_click").Any() && captures.Replay.Any(e => e.Type == 2));
             var dead = captures.Events("$dead_click").First();
             dead.DistinctId.ShouldBe(IDENTITY);
             dead.SessionId.ShouldNotBeNullOrWhiteSpace();
@@ -246,9 +246,12 @@ public sealed class TelemetryTests
             await captures.WaitForAsync(() => captures.Events("$pageview").Any());
             var session = captures.Events("$pageview").Single().SessionId;
             session.ShouldNotBeNullOrWhiteSpace();
-            await captures.WaitForAsync(() => captures.Replay.Any());
+            int FullSnapshots() => captures.Replay.Count(e => e.Type == 2);
+            await captures.WaitForAsync(() => FullSnapshots() > 0);
+            var beforeReload = FullSnapshots();
             await page.ReloadAsync(new() { WaitUntil = WaitUntilState.Commit });
-            await captures.WaitForAsync(() => captures.Events("$pageview").Count() >= 2 && captures.Events("$pageleave").Any());
+            await captures.WaitForAsync(() => captures.Events("$pageview").Count() >= 2 && captures.Events("$pageleave").Any()
+                && FullSnapshots() > beforeReload);
             await Expect(page.GetByTestId("account-selector-btn")).ToBeVisibleAsync();
             var pageviews = captures.Events("$pageview").ToArray();
             pageviews.Length.ShouldBe(2);
