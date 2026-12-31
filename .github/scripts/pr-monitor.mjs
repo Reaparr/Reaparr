@@ -81,6 +81,12 @@ export function observe(previous, read = gh) {
   const bot = api(`commits/${sha}/check-runs?`, 'check_runs').find(c => c.name === 'CodeRabbit' && c.head_sha === sha);
   const check = bot ? { id: bot.id, status: bot.status, conclusion: bot.conclusion, title: bot.output?.title?.slice(0, 100) } : null;
   const state = { repo, pr, binding, run, jobs, check, threads };
+  const failureTimes = sameRun ? [...(previous.failureTimes ?? failedAt(previous.jobs))] : [];
+  failureTimes.push(...failedAt(jobs));
+  if (failureTimes.length) {
+    failureTimes.sort();
+    state.failureTimes = [failureTimes[0], failureTimes.at(-1)];
+  }
   const events = [];
   for (const type of ['binding', 'run', 'check']) {
     if (JSON.stringify(previous[type]) !== JSON.stringify(state[type])) events.push({ type, data: state[type] });
@@ -96,7 +102,11 @@ export function observe(previous, read = gh) {
   return { state, events, stop };
 }
 
-export function efficiency(file, jobs) {
+function failedAt(jobs) {
+  return jobs.filter(job => job.conclusion === 'failure' && job.completed_at).map(job => job.completed_at);
+}
+
+export function efficiency(file, jobs, failureTimes = failedAt(jobs)) {
   if (!file) return { status: 'not-requested' };
   if (!existsSync(file)) return { status: 'unavailable', reason: 'session-record path does not exist' };
   let records;
@@ -110,7 +120,7 @@ export function efficiency(file, jobs) {
     return values.length ? values.reduce((a, b) => a + b, 0) : null;
   };
   const times = values => values.map(value => Date.parse(value)).filter(Number.isFinite).sort((a, b) => a - b);
-  const failed = times([...jobs.filter(j => j.conclusion === 'failure').map(j => j.completed_at), ...records.map(r => r.failedAt)]);
+  const failed = times([...failureTimes, ...records.map(r => r.failedAt)]);
   const elapsed = (key, start) => {
     const end = times(records.map(r => r[key])).find(time => time >= start);
     return end == null ? null : end - start;
@@ -134,7 +144,7 @@ async function main() {
   do {
     const observation = observe(state);
     state = observation.state;
-    if (sessionsPath) state.efficiency = { ...efficiency(sessionsPath, state.jobs), monitorReads: calls };
+    if (sessionsPath) state.efficiency = { ...efficiency(sessionsPath, state.jobs, state.failureTimes), monitorReads: calls };
     safeWrite(statePath, state);
     for (const event of observation.events) console.log(JSON.stringify(event));
     if (once || observation.stop) { reason = observation.stop ?? 'once'; break; }
