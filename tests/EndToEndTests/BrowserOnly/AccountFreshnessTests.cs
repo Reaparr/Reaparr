@@ -62,11 +62,11 @@ public sealed class AccountFreshnessTests
         app.Accounts[0] = app.Accounts[0] with { Username = "saved-user", Password = "OriginalPassword123!", HasPassword = true };
         app.Post("/api/PlexAccount/validate/credentials", async context =>
         {
-            validationCount++;
+            Interlocked.Increment(ref validationCount);
             var body = await context.Request.ReadFromJsonAsync<ValidatePlexCredentialsEndpointRequest>();
             if (body!.Username == "old-user")
             {
-                await releaseOld.Task;
+                await releaseOld.Task.WaitAsync(context.RequestAborted);
                 return new ValidatePlexCredentialsDTO
                 {
                     IsUnAuthorized = false, ClientId = "current-client", Username = "stale-provider-user", Password = body.Password,
@@ -87,12 +87,22 @@ public sealed class AccountFreshnessTests
             await page.GetByTestId("account-card-id-1").ClickAsync();
             await page.GetByTestId("account-form-username-input").FillAsync("old-user");
             await page.GetByTestId("account-form-password-input").FillAsync("OldPassword123!");
-            await page.GetByTestId("account-dialog-validate-button").ClickAsync();
-            await page.GetByTestId("account-form-username-input").FillAsync("new-user");
-            await page.GetByTestId("account-form-password-input").FillAsync("NewPassword123!");
-            await page.GetByTestId("account-dialog-validate-button").ClickAsync();
-            await Expect(page.GetByTestId("account-form-username-input")).ToHaveValueAsync("new-provider-user");
-            releaseOld.SetResult();
+            var validate = page.GetByTestId("account-dialog-validate-button");
+            try
+            {
+                var oldRequest = await page.RunAndWaitForRequestAsync(() => validate.ClickAsync(),
+                    request => request.Method == "POST" && request.Url == app.Url("/api/PlexAccount/validate/credentials"));
+                await page.GetByTestId("account-form-username-input").FillAsync("new-user");
+                await page.GetByTestId("account-form-password-input").FillAsync("NewPassword123!");
+                await validate.ClickAsync();
+                await Expect(page.GetByTestId("account-form-username-input")).ToHaveValueAsync("new-provider-user");
+                var oldResponse = page.WaitForResponseAsync(response => response.Request == oldRequest);
+                releaseOld.SetResult();
+                var payload = (await (await oldResponse).JsonAsync()).ShouldNotBeNull();
+                payload.GetProperty("value").GetProperty("username").GetString().ShouldBe("stale-provider-user");
+                await page.EvaluateAsync("() => new Promise(resolve => requestAnimationFrame(resolve))");
+            }
+            finally { releaseOld.TrySetResult(); }
             await Expect(page.GetByTestId("account-form-username-input")).ToHaveValueAsync("new-provider-user");
             validationCount.ShouldBe(2);
             await Expect(page.GetByTestId("account-dialog-update-button")).ToBeEnabledAsync();
