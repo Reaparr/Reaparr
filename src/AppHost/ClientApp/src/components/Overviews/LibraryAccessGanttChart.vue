@@ -7,7 +7,7 @@
 
 <script setup lang="ts">
 import { get } from '@vueuse/core';
-import dayjs from 'dayjs';
+import { format } from 'date-fns';
 import 'jsgantt-improved/dist/jsgantt.css';
 import JSGantt from 'jsgantt-improved';
 import type { GanttChartFormat, GanttTask, GanttTaskInput } from 'jsgantt-improved';
@@ -432,7 +432,7 @@ function buildLocalSevenDayLabels(): string[] {
 	});
 }
 function formatSevenDayHeaderLabel(value: Date): string {
-	return dayjs(value).format('DD MMM');
+	return format(value, 'dd MMM');
 }
 function findConsecutiveDayLabelIndex(headerCells: HTMLElement[], expectedDays: string[]): number {
 	const headerDays = headerCells.map((cell) => (cell.textContent || '').trim());
@@ -518,12 +518,12 @@ function buildTaskCaption(interval: LibraryAccessTimelineInterval): string {
 		: interval.durationLabel;
 }
 function buildTaskNotes(interval: LibraryAccessTimelineInterval): string {
-	const revokedAt = interval.revokedAt ? dayjs(interval.revokedAt).format('YYYY-MM-DD HH:mm') : 'Active';
+	const revokedAt = interval.revokedAt ? format(interval.revokedAt, 'yyyy-MM-dd HH:mm') : 'Active';
 	return [
 		`Account: ${interval.accountName}`,
 		`Server: ${interval.serverName}`,
 		`Library: ${interval.libraryName}`,
-		`Granted: ${dayjs(interval.grantedAt).format('YYYY-MM-DD HH:mm')}`,
+		`Granted: ${format(interval.grantedAt, 'yyyy-MM-dd HH:mm')}`,
 		`Revoked: ${revokedAt}`,
 	].join('<br>');
 }
