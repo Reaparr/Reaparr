@@ -26,7 +26,7 @@ public sealed class BrowserSession : IAsyncInitializer, IAsyncDisposable
         var endpoint = System.Environment.GetEnvironmentVariable("PLAYWRIGHT_CDP_ENDPOINT");
         if (string.IsNullOrWhiteSpace(endpoint))
         {
-            _browser = await _playwright.Chromium.LaunchAsync();
+            _browser = await _playwright.Chromium.LaunchAsync(new() { Args = ["--disable-webgl"] });
             return;
         }
 
