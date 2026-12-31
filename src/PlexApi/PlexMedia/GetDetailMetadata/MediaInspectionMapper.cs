@@ -95,7 +95,7 @@ internal static class MediaInspectionMapper
                     PlexApiMediaId = media.Id.Value, PlexApiPartId = part.Id.Value, PartIndex = index,
                     IsAccessible = part.Accessible, IsAvailable = part.Exists, IsOptimizedVersion = optimized,
                     BitrateKbps = media.Bitrate, Width = media.Width, Height = media.Height,
-                    AspectRatio = (double?)media.AspectRatio, VideoFrameRate = media.VideoFrameRate,
+                    AspectRatio = media.AspectRatio, VideoFrameRate = media.VideoFrameRate,
                     VideoProfile = media.VideoProfile, Streams = part.Stream?.Select(MapStream).ToList() ?? [],
                 });
             }

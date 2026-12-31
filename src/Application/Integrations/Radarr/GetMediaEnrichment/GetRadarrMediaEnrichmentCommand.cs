@@ -26,7 +26,7 @@ public sealed class GetRadarrMediaEnrichmentCommandHandler : ICommandHandler<Get
         if (clientResult.IsCancelledOrFailed)
             return clientResult.LogIfFailed().ToResult();
         using var client = clientResult.Value;
-        var response = await Result.Try(() => client.GetFromJsonAsync<RadarrMovie[]>("api/v3/movie?tmdbId=" + command.TmdbId, cancellationToken));
+        var response = await Result.Try(() => client.GetFromJsonAsync<RadarrMovie?[]>("api/v3/movie?tmdbId=" + command.TmdbId, cancellationToken));
         if (response.IsCancelledOrFailed)
             return response.LogIfFailed().ToResult();
         if (response.Value is null)

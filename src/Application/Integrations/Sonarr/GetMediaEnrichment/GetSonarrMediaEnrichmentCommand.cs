@@ -1,5 +1,3 @@
-using System.Net.Http.Json;
-
 namespace Reaparr.Application;
 
 public sealed record GetSonarrMediaEnrichmentCommand(string Name, string BaseUrl, string ApiKey, int TvdbId)
@@ -28,7 +26,7 @@ public sealed class GetSonarrMediaEnrichmentCommandHandler : ICommandHandler<Get
         if (clientResult.IsCancelledOrFailed)
             return clientResult.LogIfFailed().ToResult();
         using var client = clientResult.Value;
-        var response = await Result.Try(() => client.GetFromJsonAsync<SonarrSeries[]>("api/v3/series?tvdbId=" + command.TvdbId, cancellationToken));
+        var response = await Result.Try(() => client.GetFromJsonAsync<SonarrSeries?[]>("api/v3/series?tvdbId=" + command.TvdbId, cancellationToken));
         if (response.IsCancelledOrFailed)
             return response.LogIfFailed().ToResult();
         if (response.Value is null)

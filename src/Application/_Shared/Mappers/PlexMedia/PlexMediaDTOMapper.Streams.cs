@@ -6,10 +6,13 @@ public static partial class PlexMediaDTOMapper
         streams
             .Select(stream =>
             {
-                var identifier = stream.Language is { } language
-                    ? StreamLanguageMapper.GetFilterIdentifier(language.LanguageCode, language.LanguageTag)
-                    : null;
-                var name = StreamLanguageMapper.LanguageName(stream.Language?.LanguageTag, stream.Language?.LanguageCode);
+                string? identifier = null;
+                string? name = null;
+                if (stream.Language is { } language)
+                {
+                    identifier = StreamLanguageMapper.GetFilterIdentifier(language.LanguageCode, language.LanguageTag);
+                    name = StreamLanguageMapper.LanguageName(language.LanguageTag, language.LanguageCode);
+                }
                 return new PlexMediaStreamDTO
                 {
                     StreamType = stream.StreamType,
