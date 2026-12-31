@@ -97,7 +97,10 @@ public class CheckQueuedPlexLibraryToSyncCommandHandler : ICommandHandler<CheckQ
 
             for (var attempt = 0; attempt < 2; attempt++)
             {
-                if (cancellationToken.IsCancellationRequested)
+                if (
+                    cancellationToken.IsCancellationRequested
+                    || _scheduler.Status is SchedulerStatus.ShuttingDown or SchedulerStatus.Shutdown
+                )
                     return ResultExtensions.TaskIsCancelled(nameof(CheckQueuedPlexLibraryToSyncCommand));
 
                 var scheduled = await ScheduleLibrarySyncJob(nextLibrary, cancellationToken);

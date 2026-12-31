@@ -50,6 +50,7 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
         var firstCheckReachedClaim = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseFirstCheck = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var firstKeyChecks = 0;
+        Mock.Mock<IScheduler>().SetupGet(x => x.Status).Returns(SchedulerStatus.Running);
         Mock.Mock<IScheduler>()
             .Setup(x => x.Exists(firstKey, CancellationToken))
             .Returns(async () =>
@@ -192,6 +193,7 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
                 .ToList()
         );
 
+        Mock.Mock<IScheduler>().SetupGet(x => x.Status).Returns(SchedulerStatus.Running);
         foreach (var library in libraries.Where(x => selectedIds.Contains(x.Id)))
         {
             var jobKey = LibrarySyncJob.GetJobKey(library.PlexServerId, library.Id, createdAt);
@@ -430,6 +432,8 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
     }
 
     [Test]
+    [Arguments("shutdown")]
+    [Arguments("shutdown-after-lookup")]
     [Arguments("unavailable")]
     [Arguments("transient")]
     [Arguments("cancelled")]
@@ -474,6 +478,16 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
         var scheduled = new List<(JobKey Job, JobKey Trigger, LibrarySyncJobPayload Payload)>();
         var scheduler = Mock.Mock<IScheduler>();
         scheduler
+            .SetupGet(x => x.Status)
+            .Returns(() =>
+                failure switch
+                {
+                    "shutdown" => SchedulerStatus.Shutdown,
+                    "shutdown-after-lookup" when lookups.Count > 0 => SchedulerStatus.ShuttingDown,
+                    _ => SchedulerStatus.Running,
+                }
+            );
+        scheduler
             .Setup(x => x.Exists(It.IsAny<JobKey>(), CancellationToken))
             .Returns(
                 (JobKey key, CancellationToken _) =>
@@ -507,17 +521,18 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
         var result = await TestHandlerExecuteAsync(new CheckQueuedPlexLibraryToSyncCommand());
 
         // Assert
-        var cancelled = failure == "cancelled";
+        var cancelled = failure is "cancelled" or "shutdown" or "shutdown-after-lookup";
         (result.IsSuccess, result.IsCancelled, result.Errors.Count).ShouldBe(
             (!cancelled, cancelled, cancelled ? 1 : 0)
         );
-        var firstKey = lookups.First();
+        var firstKey = lookups.FirstOrDefault() ?? keys[0];
         keys.ShouldContain(firstKey);
         var otherKey = keys.Single(x => !x.Equals(firstKey));
         lookups.ShouldBe(
             failure switch
             {
-                "cancelled" => [firstKey],
+                "shutdown" => [],
+                "cancelled" or "shutdown-after-lookup" => [firstKey],
                 "transient" => [firstKey, firstKey, firstKey, otherKey, otherKey],
                 _ => [firstKey, firstKey, otherKey, otherKey],
             }
@@ -601,6 +616,7 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
         );
         var jobKey = LibrarySyncJob.GetJobKey(library.PlexServerId, library.Id, createdAt);
         var lookupCount = 0;
+        Mock.Mock<IScheduler>().SetupGet(x => x.Status).Returns(SchedulerStatus.Running);
         Mock.Mock<IScheduler>()
             .Setup(x => x.Exists(jobKey, CancellationToken))
             .Returns(() =>
@@ -721,6 +737,7 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
         var reachedLookup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var resumeLookup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var jobKey = LibrarySyncJob.GetJobKey(library.PlexServerId, library.Id, createdAt);
+        Mock.Mock<IScheduler>().SetupGet(x => x.Status).Returns(SchedulerStatus.Running);
         Mock.Mock<IScheduler>()
             .Setup(x => x.Exists(jobKey, CancellationToken))
             .Returns(async () =>
@@ -855,6 +872,7 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
         );
         var jobKey = LibrarySyncJob.GetJobKey(library.PlexServerId, library.Id, createdAt);
         var triggerKey = new TriggerKey(jobKey.Name, jobKey.Group);
+        Mock.Mock<IScheduler>().SetupGet(x => x.Status).Returns(SchedulerStatus.Running);
         Mock.Mock<IScheduler>()
             .Setup(x => x.Exists(jobKey, CancellationToken))
             .ReturnsAsync(true)
@@ -977,6 +995,7 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
         );
         var jobKey = LibrarySyncJob.GetJobKey(library.PlexServerId, library.Id, createdAt);
         var lookupCount = 0;
+        Mock.Mock<IScheduler>().SetupGet(x => x.Status).Returns(SchedulerStatus.Running);
         Mock.Mock<IScheduler>()
             .Setup(x => x.Exists(jobKey, CancellationToken))
             .ReturnsAsync(() => ++lookupCount == 2)
@@ -1061,6 +1080,7 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
             enabledAdmission.PlexLibraryId,
             enabledAdmission.CreatedAt
         );
+        Mock.Mock<IScheduler>().SetupGet(x => x.Status).Returns(SchedulerStatus.Running);
         Mock.Mock<IScheduler>()
             .Setup(x => x.Exists(enabledKey, CancellationToken))
             .ReturnsAsync(false)
@@ -1158,6 +1178,7 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
             CancellationToken
         );
         var enabledKey = LibrarySyncJob.GetJobKey(libraries[0].PlexServerId, libraries[0].Id, startedAt);
+        Mock.Mock<IScheduler>().SetupGet(x => x.Status).Returns(SchedulerStatus.Running);
         Mock.Mock<IScheduler>()
             .Setup(x => x.Exists(enabledKey, CancellationToken))
             .ReturnsAsync(false)
@@ -1244,6 +1265,7 @@ public class CheckQueuedPlexLibraryToSyncCommandUnitTests : BaseCommandUnitTest<
             enabledAdmission.PlexLibraryId,
             enabledAdmission.CreatedAt
         );
+        Mock.Mock<IScheduler>().SetupGet(x => x.Status).Returns(SchedulerStatus.Running);
         Mock.Mock<IScheduler>()
             .Setup(x => x.Exists(enabledKey, CancellationToken))
             .ReturnsAsync(false)
