@@ -21,7 +21,7 @@ public sealed class IntegrationJourneysTests
         var app = new BrowserApp(servers: 0);
         var createRequests = new List<Configuration>();
         var integrations = new List<IntegrationSummary>();
-        var detail = Detail(provider, url, category);
+        var detail = Detail(id, provider, url, apiKey, category);
         var testRequests = new List<string>();
         app.Get("/api/Integration", _ => BrowserApp.Result(integrations));
         app.Get($"/api/Integration/{provider}/{id}", _ => BrowserApp.Result(detail));
@@ -35,7 +35,7 @@ public sealed class IntegrationJourneysTests
             var request = await ReadConfiguration(context);
             createRequests.Add(request);
             detail = detail.Apply(request);
-            integrations.Add(Summary(id, provider, detail));
+            integrations.Add(Summary(provider, detail));
             return detail;
         });
 
@@ -121,7 +121,7 @@ public sealed class IntegrationJourneysTests
     public async Task ShouldCreateAndSetupFromTheSaveAndSetupAction(string provider, string id, string url, string category, string apiKey)
     {
         var app = new BrowserApp(servers: 0);
-        var detail = Detail(provider, url, category);
+        var detail = Detail(id, provider, url, apiKey, category);
         var integrations = new List<IntegrationSummary>();
         var calls = new List<string>();
         app.Get($"/api/Integration/{provider}/TestConnection", _ => BrowserApp.Result(new { result = "Success", httpStatusCode = 200, testedAt = "2026-01-01T00:00:00Z" }));
@@ -132,14 +132,14 @@ public sealed class IntegrationJourneysTests
             var request = await ReadConfiguration(context);
             request.ShouldBe(new Configuration(provider, url, apiKey, category, 1));
             detail = detail.Apply(request);
-            integrations.Add(Summary(id, provider, detail));
+            integrations.Add(Summary(provider, detail));
             return detail;
         });
         app.Post($"/api/Integration/{provider}/{id}/Setup", _ =>
         {
             calls.Add("setup:" + id);
             detail = detail with { ProvisioningState = IntegrationProvisioningState.Configured };
-            integrations[0] = Summary(id, provider, detail);
+            integrations[0] = Summary(provider, detail);
             return BrowserApp.Result(detail);
         });
         await app.RunAsync(Browser, async page =>
@@ -182,8 +182,8 @@ public sealed class IntegrationJourneysTests
     public async Task ShouldSetupExistingIntegrationAndDisplayProgress(string provider, string id, string url, string category)
     {
         var app = new BrowserApp(servers: 0);
-        var detail = Detail(provider, url, category);
-        IntegrationSummary[] integrations = [Summary(id, provider, detail)];
+        var detail = Detail(id, provider, url, category + "-key", category);
+        IntegrationSummary[] integrations = [Summary(provider, detail)];
         var setupRequests = new List<string>();
         var setupEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var finishSetup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -195,7 +195,7 @@ public sealed class IntegrationJourneysTests
             setupEntered.TrySetResult();
             await finishSetup.Task.WaitAsync(context.RequestAborted);
             detail = detail with { ProvisioningState = IntegrationProvisioningState.Configured };
-            integrations[0] = Summary(id, provider, detail);
+            integrations[0] = Summary(provider, detail);
             return detail;
         });
 
@@ -285,11 +285,9 @@ public sealed class IntegrationJourneysTests
     public async Task ShouldKeepCurrentIntegrationWhenPreviousDetailRequestCompletesLate(string provider, string firstId, string secondId)
     {
         var app = new BrowserApp(servers: 0);
-        var first = Detail(provider, $"https://{provider.ToLowerInvariant()}-a.example.test", "category-a");
-        var second = Detail(provider, $"https://{provider.ToLowerInvariant()}-b.example.test", "category-b");
-        first = first with { Name = provider + " A" };
-        second = second with { Name = provider + " B" };
-        IntegrationSummary[] integrations = [Summary(firstId, provider, first), Summary(secondId, provider, second)];
+        var first = Detail(firstId, provider + " A", $"https://{provider.ToLowerInvariant()}-a.example.test", "key-a", "category-a");
+        var second = Detail(secondId, provider + " B", $"https://{provider.ToLowerInvariant()}-b.example.test", "key-b", "category-b");
+        IntegrationSummary[] integrations = [Summary(provider, first), Summary(provider, second)];
         var firstEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseFirst = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var secondEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -348,11 +346,9 @@ public sealed class IntegrationJourneysTests
     public async Task ShouldNotOpenSetupForSecondIntegrationFromLateSaveAndSetup(string provider, string firstId, string secondId)
     {
         var app = new BrowserApp(servers: 0);
-        var first = Detail(provider, $"https://{provider.ToLowerInvariant()}-a.example.test", "category-a");
-        var second = Detail(provider, $"https://{provider.ToLowerInvariant()}-b.example.test", "category-b");
-        first = first with { Name = provider + " A" };
-        second = second with { Name = provider + " B" };
-        IntegrationSummary[] integrations = [Summary(firstId, provider, first), Summary(secondId, provider, second)];
+        var first = Detail(firstId, provider + " A", $"https://{provider.ToLowerInvariant()}-a.example.test", "key-a", "category-a");
+        var second = Detail(secondId, provider + " B", $"https://{provider.ToLowerInvariant()}-b.example.test", "key-b", "category-b");
+        IntegrationSummary[] integrations = [Summary(provider, first), Summary(provider, second)];
         var saveEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseSave = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var refreshEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -375,8 +371,8 @@ public sealed class IntegrationJourneysTests
             saveEntered.TrySetResult();
             await releaseSave.Task.WaitAsync(context.RequestAborted);
             var request = (await context.Request.ReadFromJsonAsync<Configuration>())!;
-            first = first with { Name = request.Name };
-            integrations[0] = Summary(firstId, provider, first);
+            first = first.Apply(request);
+            integrations[0] = Summary(provider, first);
             committed = true;
             return first;
         });
@@ -426,11 +422,9 @@ public sealed class IntegrationJourneysTests
     public async Task ShouldKeepSecondEditOwnedWhileEarlierSaveAndRefreshComplete(string provider, string firstId, string secondId)
     {
         var app = new BrowserApp(servers: 0);
-        var first = Detail(provider, $"https://{provider.ToLowerInvariant()}-a.example.test", "category-a");
-        var second = Detail(provider, $"https://{provider.ToLowerInvariant()}-b.example.test", "category-b");
-        first = first with { Name = provider + " A" };
-        second = second with { Name = provider + " B" };
-        IntegrationSummary[] integrations = [Summary(firstId, provider, first), Summary(secondId, provider, second)];
+        var first = Detail(firstId, provider + " A", $"https://{provider.ToLowerInvariant()}-a.example.test", "key-a", "category-a");
+        var second = Detail(secondId, provider + " B", $"https://{provider.ToLowerInvariant()}-b.example.test", "key-b", "category-b");
+        IntegrationSummary[] integrations = [Summary(provider, first), Summary(provider, second)];
         var saveEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseSave = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var refreshEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -451,8 +445,8 @@ public sealed class IntegrationJourneysTests
             saveEntered.TrySetResult();
             await releaseSave.Task.WaitAsync(context.RequestAborted);
             var request = (await context.Request.ReadFromJsonAsync<Configuration>())!;
-            first = first with { Name = request.Name };
-            integrations[0] = Summary(firstId, provider, first);
+            first = first.Apply(request);
+            integrations[0] = Summary(provider, first);
             committed = true;
             return first;
         });
@@ -463,8 +457,8 @@ public sealed class IntegrationJourneysTests
             var request = (await context.Request.ReadFromJsonAsync<Configuration>())!;
             secondSaving.SetResult();
             await finishSecond.Task.WaitAsync(context.RequestAborted);
-            second = second with { Name = request.Name };
-            integrations[1] = Summary(secondId, provider, second);
+            second = second.Apply(request);
+            integrations[1] = Summary(provider, second);
             return second;
         });
 
@@ -514,8 +508,8 @@ public sealed class IntegrationJourneysTests
     public async Task ShouldRejectInvalidUrlThenTestAndSaveEditedIntegration(string provider, string id, string url, string category, string apiKey)
     {
         var app = new BrowserApp(servers: 0);
-        var detail = Detail(provider, url, category);
-        IntegrationSummary[] integrations = [Summary(id, provider, detail)];
+        var detail = Detail(id, provider, url, apiKey, category);
+        IntegrationSummary[] integrations = [Summary(provider, detail)];
         var testRequests = new List<string>();
         var updateRequests = new List<Configuration>();
         app.Get("/api/Integration", _ => BrowserApp.Result(integrations));
@@ -530,7 +524,7 @@ public sealed class IntegrationJourneysTests
             var request = await ReadConfiguration(context);
             updateRequests.Add(request);
             detail = detail.Apply(request) with { ProvisioningState = IntegrationProvisioningState.ChangesPending };
-            integrations[0] = Summary(id, provider, detail);
+            integrations[0] = Summary(provider, detail);
             return detail;
         });
 
@@ -539,6 +533,8 @@ public sealed class IntegrationJourneysTests
             await page.GotoAsync("/settings/integrations");
             await page.GetByTestId("integration-card").ClickAsync();
             await Expect(page.GetByTestId("integration-name")).ToHaveValueAsync(provider);
+            await Expect(page.GetByTestId("integration-arr-key")).ToHaveValueAsync(apiKey);
+            await Expect(page.GetByTestId("integration-download-folder")).ToContainTextAsync("Download");
             await page.GetByTestId("integration-base-url").FillAsync("ftp://bad.invalid");
             await page.GetByTestId("integration-base-url").BlurAsync();
             await Expect(page.Locator(".q-field:has([data-cy=integration-base-url])")).ToContainTextAsync("URL must be an absolute http/https URL.");
@@ -568,8 +564,8 @@ public sealed class IntegrationJourneysTests
     public async Task ShouldRetryFailedConnectionAndDeleteOnlyAfterRetrySucceeds(string provider, string id, string url, string category)
     {
         var app = new BrowserApp(servers: 0);
-        var detail = Detail(provider, url, category);
-        IntegrationSummary[] integrations = [Summary(id, provider, detail)];
+        var detail = Detail(id, provider, url, category + "-key", category);
+        IntegrationSummary[] integrations = [Summary(provider, detail)];
         var testCount = 0;
         var deleteCount = 0;
         var deleteStatuses = new List<int>();
@@ -639,22 +635,23 @@ public sealed class IntegrationJourneysTests
         return request;
     }
 
-    private sealed record IntegrationDetail(string Name, string Url, string Category)
+    private sealed record IntegrationDetail(Guid Id, string Name, string Url, string ApiKey, string Category, int DownloadFolderId)
     {
         public IntegrationProvisioningState ProvisioningState { get; init; } = IntegrationProvisioningState.Unconfigured;
 
         public IntegrationDetail Apply(Configuration request) => this with
         {
-            Name = request.Name, Url = request.Url, Category = request.Category,
+            Name = request.Name, Url = request.Url, ApiKey = request.ApiKey, Category = request.Category,
+            DownloadFolderId = request.DownloadFolderId,
         };
     }
 
-    private static IntegrationDetail Detail(string provider, string url, string category) =>
-        new(provider, url, category);
+    private static IntegrationDetail Detail(string id, string name, string url, string apiKey, string category) =>
+        new(Guid.Parse(id), name, url, apiKey, category, 1);
 
-    private static IntegrationSummary Summary(string id, string provider, IntegrationDetail detail) => new()
+    private static IntegrationSummary Summary(string provider, IntegrationDetail detail) => new()
     {
-        Id = Guid.Parse(id), Type = Enum.Parse<IntegrationType>(provider), Name = detail.Name, BaseUrl = detail.Url,
+        Id = detail.Id, Type = Enum.Parse<IntegrationType>(provider), Name = detail.Name, BaseUrl = detail.Url,
         Category = detail.Category, Enabled = true, Configured = detail.ProvisioningState == IntegrationProvisioningState.Configured,
     };
 }
