@@ -435,7 +435,11 @@ jobs:
             -   name: Package client, test host and executable Playwright driver
                 env:
                     TARGET_FRAMEWORK: ${{ needs.Check-Backend-Changes.outputs.target_framework }}
-                run: tar -cf playwright.tar src/AppHost/ClientApp/.output/public "tests/EndToEndTests/bin/Debug/$TARGET_FRAMEWORK"
+                run: |
+                    # TelemetryTests serves these lazy scripts locally instead of contacting PostHog.
+                    tar -cf playwright.tar src/AppHost/ClientApp/.output/public \
+                        src/AppHost/ClientApp/node_modules/posthog-js/dist/*.js \
+                        "tests/EndToEndTests/bin/Debug/$TARGET_FRAMEWORK"
             -   uses: actions/upload-artifact@v7
                 with:
                     name: playwright-build
