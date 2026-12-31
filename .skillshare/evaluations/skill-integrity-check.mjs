@@ -4,10 +4,21 @@ import { fileURLToPath } from 'node:url';
 
 const defaultRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const exists = async file => stat(file).then(() => true, () => false);
+function scalar(value) {
+  const text = value?.trim() ?? '';
+  if (text.startsWith('"')) {
+    const quoted = text.match(/^"(?:[^"\\]|\\.)*"(?=\s+#|$)/)?.[0];
+    if (!quoted) return '';
+    try { return JSON.parse(quoted); } catch { return ''; }
+  }
+  if (text.startsWith("'")) return text.match(/^'((?:[^']|'')*)'(?=\s+#|$)/)?.[1].replaceAll("''", "'") ?? '';
+  return text.replace(/(?:^|\s+)#.*$/, '');
+}
+
 const frontmatter = text => {
   const match = text.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
   if (!match) return null;
-  const name = match[1].match(/^name:\s*([^\s#]+)\s*$/m)?.[1];
+  const name = scalar(match[1].match(/^name:[ \t]*(.*)$/m)?.[1]);
   return { name, header: match[1], description: match[1].match(/^description:[ \t]*(.+)$/m)?.[1]?.trim() };
 };
 
