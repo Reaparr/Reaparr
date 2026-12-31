@@ -43,9 +43,9 @@ function workflowCommands(text) {
       stepKey = -1;
       continue;
     }
-    if (indent <= steps) steps = -1;
-    if (steps < 0) continue;
     const prefix = content.match(/^-\s+/)?.[0] ?? '';
+    if (indent < steps || (indent === steps && !prefix)) steps = -1;
+    if (steps < 0) continue;
     if (prefix && (stepKey < 0 || indent < stepKey)) stepKey = indent + prefix.length;
     if (indent + prefix.length !== stepKey) continue;
     const run = content.slice(prefix.length).match(/^run:\s+(.*)$/)?.[1];

@@ -103,6 +103,10 @@ test('the harness must run in a step, not appear in comments, labels or echoed t
   assert.deepEqual((await checkSkillIntegrity(root)).errors, [`workflow command not found: ${command}`]);
   await writeFile(workflow, `steps:\n  -   name: Harness\n      run: |\n          ${command} other.test.mjs\n`);
   assert.deepEqual((await checkSkillIntegrity(root)).errors, []);
+  await writeFile(workflow, `jobs:\n  check:\n    steps:\n    - run: ${command}\n`);
+  assert.deepEqual((await checkSkillIntegrity(root)).errors, []);
+  await writeFile(workflow, `jobs:\n  check:\n    steps:\n    - run: echo skipped\n    env:\n      run: ${command}\n`);
+  assert.deepEqual((await checkSkillIntegrity(root)).errors, [`workflow command not found: ${command}`]);
 });
 test('rejects missing evaluation skills and absent workflow or harness commands', async t => {
   const root = await fixture(t, { docs: { evaluations: '## Decision key\n| P1 | `unknown-skill`: example |\n`node --test .skillshare/evaluations/*.test.mjs`\n`bun run removed`' }, workflow: 'echo not checked' });
