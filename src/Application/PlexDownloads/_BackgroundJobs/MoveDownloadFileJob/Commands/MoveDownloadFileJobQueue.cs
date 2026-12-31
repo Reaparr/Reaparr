@@ -112,6 +112,8 @@ public class MoveDownloadFileJobQueue : IMoveDownloadFileQueue
                 Type = DownloadTaskType.OtherVideoData,
                 x.CreatedAt,
             });
+        var servers = dbContext.PlexServers;
+        var libraries = dbContext.PlexLibraries;
         var key = await movieCandidates
             .Concat(episodeCandidates)
             .Concat(photoCandidates)
@@ -121,10 +123,10 @@ public class MoveDownloadFileJobQueue : IMoveDownloadFileQueue
             // Match GetDownloadTaskFileAsync: only photos bypass enablement, never server deletion.
             .IgnoreQueryFilters([nameof(PlexServer.IsEnabled)])
             .Where(x =>
-                dbContext.PlexServers.Any(server =>
+                servers.Any(server =>
                     server.Id == x.PlexServerId && (x.Type == DownloadTaskType.PhotoAsset || server.IsEnabled)
                 )
-                && dbContext.PlexLibraries.Any(library =>
+                && libraries.Any(library =>
                     library.Id == x.PlexLibraryId && (x.Type == DownloadTaskType.PhotoAsset || library.IsEnabled)
                 )
             )

@@ -13,7 +13,10 @@ public sealed class DownloadAdmission
     private int _moveChecks;
     private TaskCompletionSource? _moveChecksDrained;
 
-    public DownloadAdmission() { }
+    public DownloadAdmission()
+    {
+        Checks = Channel.CreateUnbounded<ServerCheck>();
+    }
 
     internal readonly record struct ServerCheck(
         int ServerId,
@@ -22,7 +25,7 @@ public sealed class DownloadAdmission
         bool Timed = false
     );
 
-    internal Channel<ServerCheck> Checks { get; } = Channel.CreateUnbounded<ServerCheck>();
+    internal Channel<ServerCheck> Checks { get; }
 
     internal ValueTask<IDisposable> EnterStartAsync(int serverId, CancellationToken cancellationToken) =>
         EnterAsync(_starts, serverId, cancellationToken);
@@ -37,7 +40,7 @@ public sealed class DownloadAdmission
         lock (_gate)
         {
             if (!_controls.TryGetValue(serverId, out var owner))
-                _controls.Add(serverId, owner = new Owner());
+                _controls.Add(serverId, owner = new Owner(automatic: false));
             owner.Controls++;
         }
         return System.Reactive.Disposables.Disposable.Create(() =>
@@ -217,7 +220,7 @@ public sealed class DownloadAdmission
 
     private IDisposable Take(Dictionary<int, Owner> owners, int serverId, bool automatic = false)
     {
-        var owner = new Owner { Automatic = automatic };
+        var owner = new Owner(automatic);
         owners.Add(serverId, owner);
         return System.Reactive.Disposables.Disposable.Create(() =>
         {
@@ -231,11 +234,14 @@ public sealed class DownloadAdmission
 
     private sealed class Owner
     {
-        public Owner() { }
+        public Owner(bool automatic)
+        {
+            Automatic = automatic;
+        }
 
         public int Controls { get; set; }
         public TaskCompletionSource? Released { get; set; }
-        public bool Automatic { get; init; }
+        public bool Automatic { get; }
         public bool Recheck { get; set; }
     }
 }

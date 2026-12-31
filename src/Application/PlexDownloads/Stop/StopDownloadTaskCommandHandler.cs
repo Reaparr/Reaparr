@@ -54,7 +54,7 @@ public class StopDownloadTaskCommandHandler : ICommandHandler<StopDownloadTaskCo
 
         using var deferred = _admission.DeferQueue(selection.PlexServerId);
         var continueMoveQueue = false;
-        using var moveDeferred = _admission.DeferMoveQueue(() => continueMoveQueue = true);
+        var moveDeferred = _admission.DeferMoveQueue(() => continueMoveQueue = true);
         try
         {
             var drained = await _admission.DrainQueueAdmissionAsync(selection.PlexServerId, cancellationToken);

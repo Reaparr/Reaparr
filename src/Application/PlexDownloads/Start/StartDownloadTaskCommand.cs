@@ -142,6 +142,9 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
         );
 
         List<(DownloadTaskKey Key, DownloadStatus Status, long QueuedRevision)>? queuedWaitingTasks = null;
+        void RecordQueued(DownloadTaskKey task, DownloadStatus status, long queuedRevision) =>
+            (queuedWaitingTasks ??= []).Add((task, status, queuedRevision));
+
         async Task<Result> QueueWaitingTasksAsync(
             List<(DownloadTaskKey Key, DownloadStatus Status, long Revision)> children,
             CancellationToken token
@@ -157,7 +160,7 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
                     token
                 );
                 if (committed)
-                    (queuedWaitingTasks ??= []).Add((child, status, captured + 1));
+                    RecordQueued(child, status, captured + 1);
                 if (outcome.IsCancelledOrFailed)
                     return outcome;
             }
@@ -188,7 +191,7 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
                     if (!committed || outcome.IsCancelledOrFailed)
                     {
                         if (committed)
-                            (queuedWaitingTasks ??= []).Add((nextDownloadTaskKey, previousStatus, revision + 1));
+                            RecordQueued(nextDownloadTaskKey, previousStatus, revision + 1);
                         var failure = outcome.IsCancelledOrFailed
                             ? outcome
                             : ResultExtensions.TaskIsCancelled(nameof(StartDownloadTaskCommand));
@@ -214,7 +217,7 @@ public class StartDownloadTaskCommandHandler : ICommandHandler<StartDownloadTask
                 if (startResult.IsCancelledOrFailed)
                 {
                     if (resume)
-                        (queuedWaitingTasks ??= []).Add((nextDownloadTaskKey, previousStatus, revision));
+                        RecordQueued(nextDownloadTaskKey, previousStatus, revision);
                     return (await RestoreQueuedTasks(queuedWaitingTasks, startResult)).LogIfFailed();
                 }
 
