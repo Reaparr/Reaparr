@@ -502,11 +502,7 @@ public class MoveDownloadFileSchedulerIntegrationTests : BaseIntegrationTests
         var notifications = ((MockNotificationHubService)container.Resolve<INotificationHubService>()).NotificationList;
         await WaitForDatabaseConditionAsync(() =>
             jobs.Any(x => x.JobType == JobTypes.MoveDownloadFileJob && x.Status == JobStatus.Failed)
-            && notifications.Count >= 2
         );
-        notifications
-            .Select(x => x.Message)
-            .ShouldBe([failure.Message, $"Failed to delete source file after move: {sourcePath}"]);
         jobs.Where(x => x.JobType == JobTypes.MoveDownloadFileJob)
             .Select(x => x.Status)
             .ShouldBe([JobStatus.Started, JobStatus.Failed]);
@@ -520,10 +516,15 @@ public class MoveDownloadFileSchedulerIntegrationTests : BaseIntegrationTests
         var retries = triggers.Where(x => x.JobDataMap.ContainsKey("MoveRetryCount"));
         if (accessDenied)
         {
+            await WaitForDatabaseConditionAsync(() => notifications.Count >= 2);
+            notifications
+                .Select(x => x.Message)
+                .ShouldBe([failure.Message, $"Failed to delete source file after move: {sourcePath}"]);
             retries.ShouldBeEmpty();
             return;
         }
 
+        notifications.ShouldBeEmpty();
         var retry = retries.ShouldHaveSingleItem();
         retry.JobDataMap.GetInt("MoveRetryCount").ShouldBe(1);
         // Run the scheduled retry now. It must verify the published bytes, not allocate a second staging file.
@@ -543,6 +544,7 @@ public class MoveDownloadFileSchedulerIntegrationTests : BaseIntegrationTests
         jobs.Where(x => x.JobType == JobTypes.MoveDownloadFileJob)
             .Select(x => x.Status)
             .ShouldBe([JobStatus.Started, JobStatus.Failed, JobStatus.Started, JobStatus.Completed]);
+        notifications.ShouldBeEmpty();
         offsets.ShouldBe([firstOffset, content.LongLength]);
         moveFile.Verify(x => x.Move(stage, destinationPath, overwrite), Times.Once());
         moveFile.Verify(x => x.Delete(sourcePath), Times.Exactly(2));
@@ -642,22 +644,17 @@ public class MoveDownloadFileSchedulerIntegrationTests : BaseIntegrationTests
             .File.Exists(sourcePath)
             .ShouldBeTrue("Source file should remain when move fails");
 
-        ITrigger? retryTrigger = null;
-        var retryDeadline = DateTime.UtcNow.AddSeconds(10);
-        while (DateTime.UtcNow < retryDeadline)
-        {
-            var triggers = await container.BackgroundJobScheduler.GetTriggersOfJob(jobKey, CancellationToken);
-            retryTrigger = triggers.SingleOrDefault(x => x.JobDataMap.ContainsKey("MoveRetryCount"));
-            if (retryTrigger is not null)
-                break;
-
-            await Task.Delay(50, CancellationToken);
-        }
-
+        var jobs = container.MockProgressHubService.JobStatusUpdateList;
+        await WaitForDatabaseConditionAsync(() =>
+            jobs.Any(x => x.JobType == JobTypes.MoveDownloadFileJob && x.Status == JobStatus.Failed)
+        );
+        jobs.Where(x => x.JobType == JobTypes.MoveDownloadFileJob)
+            .Select(x => x.Status)
+            .ShouldBe([JobStatus.Started, JobStatus.Failed]);
         var notifications = ((MockNotificationHubService)container.Resolve<INotificationHubService>()).NotificationList;
-        await WaitForDatabaseConditionAsync(() => notifications.Count > 0);
-        notifications.ShouldHaveSingleItem().Message.ShouldContain(sourcePath);
-        retryTrigger.ShouldNotBeNull();
+        notifications.ShouldBeEmpty();
+        var triggers = await container.BackgroundJobScheduler.GetTriggersOfJob(jobKey, CancellationToken);
+        var retryTrigger = triggers.Where(x => x.JobDataMap.ContainsKey("MoveRetryCount")).ShouldHaveSingleItem();
         retryTrigger.JobDataMap.GetInt("MoveRetryCount").ShouldBe(1);
         retryTrigger.JobKey.ShouldBe(jobKey);
         retryTrigger.StartTimeUtc.ShouldBeInRange(before.AddMinutes(1), DateTimeOffset.UtcNow.AddMinutes(1));
