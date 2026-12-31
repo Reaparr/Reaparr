@@ -15,63 +15,63 @@
 		class="server-download-status full-width items-center"
 		data-cy="server-download-status">
 		<div v-if="isDownloadsPausedByUser || schedule" class="server-download-status__chips row items-center">
-		<QGlowChip
-			v-if="isDownloadsPausedByUser"
-			color="grey-5"
-			icon="mdi-pause"
-			:value="t('components.server-download-status.paused-manually')"
-			cy="server-download-status-paused-manually" />
-		<div
-			v-if="schedule"
-			class="server-download-status__schedule row items-center no-wrap"
-			@click.stop
-			@keydown.stop
-			@keyup.stop>
 			<QGlowChip
-				clickable
-				role="button"
-				aria-haspopup="dialog"
-				:aria-label="`${schedule.label} — ${t('components.server-download-schedule.edit-schedule')}`"
-				:aria-description="details.map(([label, value]) => `${label}: ${value}`).join('. ')"
-				:icon="isOutsideSchedule ? 'mdi-clock-outline' : 'mdi-speedometer'"
-				:color="isOutsideSchedule ? 'warning' : 'info'"
-				:value="schedule.label"
-				:cy="isOutsideSchedule ? 'server-download-status-outside-window' : 'server-download-status-speed-limited'"
-				@focus="tooltip?.show()"
-				@blur="tooltip?.hide()"
-				@keydown.esc="tooltip?.hide()"
-				@keydown.space.prevent
-				@keyup.space="editSchedule"
-				@click.stop="editSchedule" />
-			<QTooltip ref="tooltip" max-width="min(26rem, 95vw)">
-				<strong>{{ schedule.label }}</strong>
-				<dl class="server-download-status__details">
-					<template v-for="[label, value] in details" :key="label">
-						<dt>{{ label }}</dt>
-						<dd>{{ value }}</dd>
-					</template>
-				</dl>
-			</QTooltip>
-		</div>
+				v-if="isDownloadsPausedByUser"
+				color="grey-5"
+				icon="mdi-pause"
+				:value="t('components.server-download-status.paused-manually')"
+				cy="server-download-status-paused-manually" />
+			<div
+				v-if="schedule"
+				class="server-download-status__schedule row items-center no-wrap"
+				@click.stop
+				@keydown.stop
+				@keyup.stop>
+				<QGlowChip
+					clickable
+					role="button"
+					aria-haspopup="dialog"
+					:aria-label="`${schedule.label} — ${t('components.server-download-schedule.edit-schedule')}`"
+					:aria-description="details.map(([label, value]) => `${label}: ${value}`).join('. ')"
+					:icon="isOutsideSchedule ? 'mdi-clock-outline' : 'mdi-speedometer'"
+					:color="isOutsideSchedule ? 'warning' : 'info'"
+					:value="schedule.label"
+					:cy="isOutsideSchedule ? 'server-download-status-outside-window' : 'server-download-status-speed-limited'"
+					@focus="tooltip?.show()"
+					@blur="tooltip?.hide()"
+					@keydown.esc="tooltip?.hide()"
+					@keydown.space.prevent
+					@keyup.space="editSchedule"
+					@click.stop="editSchedule" />
+				<QTooltip ref="tooltip" max-width="min(26rem, 95vw)">
+					<strong>{{ schedule.label }}</strong>
+					<dl class="server-download-status__details">
+						<template v-for="[label, value] in details" :key="label">
+							<dt>{{ label }}</dt>
+							<dd>{{ value }}</dd>
+						</template>
+					</dl>
+				</QTooltip>
+			</div>
 		</div>
 		<slot name="title" />
 		<div class="server-download-status__controls row items-center no-wrap">
 			<slot name="summary" />
 			<div class="server-download-status__buttons row items-center no-wrap">
-		<QBtn
-			v-if="!disabled"
-			flat
-			no-caps
-			:icon="getButtonIcon"
-			:title="getButtonText"
-			:aria-label="t('components.downloads-table.toggle-server', { action: getButtonText, serverName: serverStore.getServerName(plexServerId) })"
-			:loading="changing"
-			:disable="changing"
-			:data-cy="isDownloadsPausedByUser ? `resume-server-${plexServerId}` : 'server-download-status-toggle'"
-			@click.stop="changeStatus">
-			<span class="server-download-status__action">{{ getButtonText }}</span>
-		</QBtn>
-			<slot name="actions" />
+				<QBtn
+					v-if="!disabled"
+					flat
+					no-caps
+					:icon="getButtonIcon"
+					:title="getButtonText"
+					:aria-label="t('components.downloads-table.toggle-server', { action: getButtonText, serverName: serverStore.getServerName(plexServerId) })"
+					:loading="changing"
+					:disable="changing"
+					:data-cy="isDownloadsPausedByUser ? `resume-server-${plexServerId}` : 'server-download-status-toggle'"
+					@click.stop="changeStatus">
+					<span class="server-download-status__action">{{ getButtonText }}</span>
+				</QBtn>
+				<slot name="actions" />
 			</div>
 		</div>
 	</div>
@@ -112,7 +112,8 @@ const schedule = computed(() => {
 		style: 'unit', unit, maximumFractionDigits: 2,
 	}).format(value);
 	const exact = format(limit, 'kilobyte-per-second');
-	const speed = limit >= 1024 ** 2 ? format(limit / 1024 ** 2, 'gigabyte-per-second')
+	const speed = limit >= 1024 ** 2
+		? format(limit / 1024 ** 2, 'gigabyte-per-second')
 		: limit >= 1024 ? format(limit / 1024, 'megabyte-per-second') : exact;
 	const rate = status.isCustom ? speed : t('components.server-download-status.shared', { speed });
 	return { label: t('components.server-download-status.speed-limited', { rate }), exact };
