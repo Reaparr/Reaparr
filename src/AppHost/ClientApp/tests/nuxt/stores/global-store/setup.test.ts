@@ -14,6 +14,7 @@ import {
 } from '@api/api-paths';
 import { useBackgroundJobsStore, useDownloadStore, useGlobalStore, useServerStore, useSignalrStore } from '@store';
 import { BackgroundJobsPaths } from '@api/generated/BackgroundJobs';
+import { DebugPaths } from '@api-urls';
 import { generateJobStatusUpdate } from '@factories';
 import { JobStatus, JobTypes } from '@dto';
 import { StoreNames, type ISetupResult } from '@interfaces';
@@ -67,6 +68,7 @@ describe('GlobalService.setup()', () => {
 
 		// Assert
 		expect(setupResult.receivedComplete()).toEqual(true);
+		expect(mock.history.get.some(({ url }) => url === DebugPaths.getAllLogsEndpoint())).toBe(false);
 		const jobs = useBackgroundJobsStore();
 		expect(mock.history.get.filter(({ url }) => url === backgroundJobsPath)).toHaveLength(1);
 		expect(jobs.synchronized).toBeNull();

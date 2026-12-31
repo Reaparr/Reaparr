@@ -107,9 +107,7 @@
 			<div>{{ t('pages.settings.logs.visible-count', { count: logsStore.getLogs.length, total: logsStore.logs.length, limit: logsStore.maxEntries }) }}</div>
 		</div>
 
-		<div
-			ref="scrollElement"
-			class="live-log-viewer__scroll">
+		<div class="live-log-viewer__scroll">
 			<template v-if="logsStore.getLogs.length === 0">
 				<QAlert type="info">
 					{{ t('pages.settings.logs.empty') }}
@@ -117,10 +115,14 @@
 			</template>
 			<template v-else>
 				<QVirtualScroll
+					ref="virtualScroll"
+					class="full-height"
+					:virtual-scroll-item-size="100"
 					:items="logsStore.getLogs"
 					separator>
 					<template #default="{ item }: {item: LiveLogEventDTO }">
 						<div
+							:key="item.sequence"
 							class="live-log-viewer__row"
 							:class="logsStore.levelClass(item.level)"
 							@click="copyLogEntry(item)">
@@ -207,6 +209,7 @@
 
 <script setup lang="ts">
 import Log from 'consola';
+import type { QVirtualScroll } from 'quasar';
 import { get, set, useClipboard, useDebounceFn } from '@vueuse/core';
 import { format } from 'date-fns';
 import { useLogsStore } from '@store';
@@ -218,7 +221,7 @@ type HighlightSegment = {
 	isMatch: boolean;
 };
 
-const scrollElement = ref<HTMLElement | null>(null);
+const virtualScroll = ref<QVirtualScroll | null>(null);
 const pauseScroll = ref(false);
 const selectedEntries = ref<Set<number>>(new Set());
 
@@ -247,16 +250,7 @@ watch(() => logsStore.logs[0]?.sequence, (oldest) => {
 	}
 });
 
-watch(
-	() => logsStore.getLogs,
-	async () => {
-		if (logsStore.sortDirection === SortDirection.Asc) {
-			await scrollToBottom();
-		} else {
-			await scrollToTop();
-		}
-	},
-);
+watch(() => logsStore.getLogs, scrollToLatest, { flush: 'post' });
 
 function onSearchInput(value: string | number | null): void {
 	const text = value?.toString() ?? '';
@@ -383,23 +377,12 @@ function onSelectedLevelsChanged(value: LogSeverity[] | null): void {
 }
 function onSortDirectionToggled(): void {
 	logsStore.toggleSortDirection();
-	if (logsStore.sortDirection === SortDirection.Asc) {
-		void scrollToBottom();
-	} else {
-		void scrollToTop();
-	}
 }
 function onPauseScrollChanged(value: boolean): void {
 	set(pauseScroll, value);
 	telemetry.logScrollingPaused(value);
 
-	if (!value) {
-		if (logsStore.sortDirection === SortDirection.Asc) {
-			void scrollToBottom();
-		} else {
-			void scrollToTop();
-		}
-	}
+	if (!value) scrollToLatest();
 }
 function onClearLogs(): void {
 	logsStore.clearLogs();
@@ -409,38 +392,13 @@ function onRefreshLogs(): void {
 	telemetry.logsRefreshRequested();
 	useSubscription(logsStore.refreshLogs().subscribe());
 }
-async function scrollToBottom(): Promise<void> {
-	if (logsStore.sortDirection !== SortDirection.Asc || get(pauseScroll)) {
-		return;
-	}
-
-	await nextTick();
-	const element = get(scrollElement);
-	if (!element) {
-		return;
-	}
-
-	element.scrollTop = element.scrollHeight;
-}
-async function scrollToTop(): Promise<void> {
-	if (logsStore.sortDirection !== SortDirection.Desc || get(pauseScroll)) {
-		return;
-	}
-
-	await nextTick();
-	const element = get(scrollElement);
-	if (!element) {
-		return;
-	}
-
-	element.scrollTop = 0;
+function scrollToLatest(): void {
+	if (get(pauseScroll) || !logsStore.getLogs.length) return;
+	const ascending = logsStore.sortDirection === SortDirection.Asc;
+	get(virtualScroll)?.scrollTo(ascending ? logsStore.getLogs.length - 1 : 0, ascending ? 'end-force' : 'start-force');
 }
 
-onMounted(() => {
-	useSubscription(logsStore.refreshLogs().subscribe());
-
-	void scrollToBottom();
-});
+onMounted(() => useSubscription(logsStore.setup().subscribe()));
 onUnmounted(() => logsStore.$reset());
 </script>
 
@@ -450,19 +408,15 @@ onUnmounted(() => logsStore.$reset());
 .live-log-viewer {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 120px);
+  height: max(28rem, calc(100dvh - 120px));
 
   &__scroll {
     flex: 1;
-    overflow: auto;
+    min-height: 0;
+    overflow: hidden;
     border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: 8px;
     background: rgba(0, 0, 0, 0.25);
-  }
-
-  &__spacer {
-    position: relative;
-    width: 100%;
   }
 
   &__row {
@@ -523,8 +477,7 @@ onUnmounted(() => logsStore.$reset());
 }
 @media (max-width: $breakpoint-sm-max) {
   .live-log-viewer {
-    height: auto;
-    min-height: 100%;
+    height: max(36rem, calc(100dvh - 120px));
 
     &__toolbar {
       flex-wrap: wrap;

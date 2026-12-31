@@ -1,4 +1,4 @@
-import { describe, beforeAll, beforeEach, test, expect } from 'vitest';
+import { describe, beforeAll, beforeEach, test, expect, vi } from 'vitest';
 import { createPinia, getActivePinia, setActivePinia } from 'pinia';
 import { mountSuspended } from '@nuxt/test-utils/runtime';
 import { createI18n } from 'vue-i18n';
@@ -29,8 +29,15 @@ describe('LogsStore.refreshLogs()', () => {
 		mock.onGet(DebugPaths.getAllLogsEndpoint()).reply(200, generateResultDTO(snapshot));
 		const store = useLogsStore();
 		const live = useSignalrStore().logEventSubject;
-		await subscribeSpyTo(store.setup()).onComplete();
-		expect(store.getLogs[0]?.sequence).toBe(1);
+		const wrapper = await mountSuspended(LiveLogViewer, {
+			global: {
+				plugins: [getActivePinia()!, createI18n({ legacy: false, locale: 'en-US', messages: { 'en-US': messages } })],
+			},
+		});
+		await vi.waitFor(() => expect(store.getLogs[0]?.sequence).toBe(1));
+		expect(mock.history.get.filter(({ url }) => url === DebugPaths.getAllLogsEndpoint())).toHaveLength(1);
+		await vi.waitFor(() => expect(wrapper.findAll('.live-log-viewer__row').length).toBeGreaterThan(0));
+		expect(wrapper.findAll('.live-log-viewer__row').length).toBeLessThan(100);
 		const latest = { ...snapshot[0]!, sequence: 10_001, message: 'Latest' };
 		live.next(latest);
 		expect(store.getLogs[0]?.sequence).toBe(2);
@@ -41,14 +48,12 @@ describe('LogsStore.refreshLogs()', () => {
 		expect(store.logs.map((entry) => entry.sequence)).toEqual(Array.from({ length: 10_000 }, (_, i) => i + 2));
 		store.setSearch('Latest');
 		expect(store.getLogs).toEqual([latest]);
-		const wrapper = await mountSuspended(LiveLogViewer, {
-			global: {
-				plugins: [getActivePinia()!, createI18n({ legacy: false, locale: 'en-US', messages: { 'en-US': messages } })],
-				stubs: { QVirtualScroll: true },
-			},
-		});
+		await wrapper.vm.$nextTick();
 		expect(wrapper.text()).toContain('Showing 1 of 10000 cached logs. Only the latest 10000 entries');
+		expect(store.levelCount(LogSeverity.Information)).toBe(10_000);
 		wrapper.unmount();
+		live.next(latest);
+		expect(store.logs).toEqual([]);
 	});
 	test('Should merge shared event IDs once and retain separate same-text events across repeated snapshots', async () => {
 		// Arrange
@@ -84,5 +89,15 @@ describe('LogsStore.refreshLogs()', () => {
 		snapshot = [cached, firstLive, secondLive];
 		await subscribeSpyTo(store.refreshLogs()).onComplete();
 		expect(store.getLogs).toEqual([cached, firstLive, secondLive]);
+		const failure = { ...cached, sequence: 103, level: LogSeverity.Error, exception: 'Retry failed' };
+		signalrStore.logEventSubject.next(failure);
+		store.setSearch('ReTrY');
+		expect(store.getLogs).toEqual([failure]);
+		store.setSelectedLevels([LogSeverity.Information]);
+		expect(store.getLogs).toEqual([]);
+		store.clearSearch();
+		store.toggleSortDirection();
+		expect(store.getLogs).toEqual([secondLive, firstLive, cached]);
+		expect(store.logs).toEqual([cached, firstLive, secondLive, failure]);
 	});
 });

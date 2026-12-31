@@ -1,7 +1,7 @@
 import Log from 'consola';
 import { acceptHMRUpdate, defineStore } from 'pinia';
 import { computed, reactive, shallowRef, toRefs, triggerRef } from 'vue';
-import type { Observable } from 'rxjs';
+import type { Observable, Subscription } from 'rxjs';
 import { catchError, map, of, tap } from 'rxjs';
 import type { ISetupResult } from '@interfaces';
 import { StoreNames } from '@interfaces';
@@ -27,6 +27,7 @@ export const useLogsStore = defineStore(StoreNames.LogsStore, () => {
 	const state = reactive<ILogsStoreState>(cloneDeep(defaultState));
 	const maxEntries = 10_000;
 	const logs = shallowRef<LiveLogEventDTO[]>([]);
+	let liveSubscription: Subscription | undefined;
 	const signalrStore = useSignalrStore();
 	const telemetry = useTelemetry();
 
@@ -36,7 +37,8 @@ export const useLogsStore = defineStore(StoreNames.LogsStore, () => {
 
 	const actions = {
 		setup(): Observable<ISetupResult> {
-			signalrStore.getLogEvents().pipe(
+			liveSubscription?.unsubscribe();
+			liveSubscription = signalrStore.getLogEvents().pipe(
 				tap((entry) => {
 					const entries = logs.value;
 					if (entries.length && entry.sequence <= entries[entries.length - 1]!.sequence) {
@@ -89,26 +91,30 @@ export const useLogsStore = defineStore(StoreNames.LogsStore, () => {
 			telemetry.logSortChanged(state.sortDirection);
 		},
 		$reset(): void {
+			liveSubscription?.unsubscribe();
 			Object.assign(state, cloneDeep(defaultState));
 			logs.value = [];
 		},
 	};
 
+	const levelCounts = computed(() => {
+		const counts = new Map<LogSeverity, number>();
+		for (const { level } of logs.value) counts.set(level, (counts.get(level) ?? 0) + 1);
+		return counts;
+	});
+
 	const getters = {
 		getLogs: computed((): LiveLogEventDTO[] => {
 			const query = state.searchText.trim().toLowerCase();
-			const levels = state.selectedLevels;
-
-			const filteredLogs = logs.value.filter(
-				(x) => (x.message.toLowerCase().includes(query) || (x.exception ?? '').toLowerCase().includes(query)) && levels.includes(x.level),
-			);
-
-			if (state.sortDirection === SortDirection.Desc) {
-				return [...filteredLogs].reverse();
-			}
-			return filteredLogs;
+			const levels = new Set(state.selectedLevels);
+			const filteredLogs = !query && defaultState.selectedLevels.every((level) => levels.has(level))
+				? logs.value.slice()
+				: logs.value.filter((entry) => levels.has(entry.level) && (
+					!query || entry.message.toLowerCase().includes(query) || entry.exception?.toLowerCase().includes(query)
+				));
+			return state.sortDirection === SortDirection.Desc ? filteredLogs.reverse() : filteredLogs;
 		}),
-		levelCount: (value: LogSeverity): number => logs.value.filter((entry) => entry.level === value).length,
+		levelCount: (value: LogSeverity): number => levelCounts.value.get(value) ?? 0,
 	};
 
 	function mergeSnapshot(entries: LiveLogEventDTO[]): void {
