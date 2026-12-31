@@ -561,15 +561,15 @@ public sealed class DownloadQueueTests
             async Task CheckPosition()
             {
                 await Expect(button).ToBeVisibleAsync();
-                (await button.EvaluateAsync<bool>("""
+                await page.WaitForFunctionAsync("""
                     el => {
                         const header = el.closest('.download-server-header');
                         const h = header.getBoundingClientRect(), b = el.getBoundingClientRect();
                         const status = header.querySelector('.server-download-status').getBoundingClientRect();
-                        return Math.abs(b.left - h.left) <= 1 && b.right <= h.right + 1
-                            && b.top >= h.top - 1 && b.bottom <= status.top && b.right <= innerWidth;
+                        return b.width > 0 && b.height > 0 && Math.abs(b.left - h.left) <= 1 && b.right <= h.right + 1
+                            && b.top >= h.top - 1 && b.bottom <= status.top && b.left >= 0 && b.right <= innerWidth;
                     }
-                    """)).ShouldBeTrue();
+                    """, await button.ElementHandleAsync());
             }
             await Expect(Select(parent)).ToBeVisibleAsync();
             await Expect(actions).ToHaveCountAsync(0);
