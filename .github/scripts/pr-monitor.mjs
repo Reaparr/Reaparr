@@ -124,7 +124,8 @@ export function efficiency(file, jobs) {
 
 async function main() {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !Number.isSafeInteger(pr) || pr < 1 || !statePath) fail('Usage: --repo OWNER/REPO --pr N --state /private/path [--once|--watch --interval 20 --duration 300] [--sessions /private/session.jsonl]');
-  if (!outsideCheckout(statePath) || (sessionsPath && (!outsideCheckout(sessionsPath) || resolve(sessionsPath) === resolve(statePath)))) fail('Use distinct absolute paths outside the checkout');
+  if (!outsideCheckout(statePath) || !outsideCheckout(dirname(statePath))
+    || (sessionsPath && (!outsideCheckout(sessionsPath) || resolve(sessionsPath) === resolve(statePath)))) fail('Use distinct absolute paths outside the checkout');
   if (![interval, duration].every(n => Number.isSafeInteger(n) && n > 0 && n <= 86400)) fail('Invalid interval or duration');
   let state = existsSync(statePath) ? JSON.parse(readFileSync(statePath, 'utf8')) : { repo, pr };
   if (state.repo !== repo || state.pr !== pr) fail('Private state is bound to another repository or PR');
