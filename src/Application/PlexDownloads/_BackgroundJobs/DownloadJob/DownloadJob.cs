@@ -30,6 +30,7 @@ public class DownloadJob : IJob
     private readonly IHostApplicationLifetime _appLifetime;
     private readonly IServerDownloadCalendar _calendar;
     private readonly DownloadAdmission _admission;
+    private readonly DownloadOutputPaths _outputs;
 
     public DownloadJob(
         ILogger log,
@@ -41,7 +42,8 @@ public class DownloadJob : IJob
         IHostApplicationLifetime appLifetime,
         IServerDownloadCalendar calendar,
         DownloadAdmission admission,
-        ITelemetry telemetry
+        ITelemetry telemetry,
+        DownloadOutputPaths outputs
     )
     {
         _log = log.ForContext<DownloadJob>();
@@ -53,6 +55,7 @@ public class DownloadJob : IJob
         _appLifetime = appLifetime;
         _calendar = calendar;
         _admission = admission;
+        _outputs = outputs;
         _telemetry = telemetry;
     }
 
@@ -107,7 +110,9 @@ public class DownloadJob : IJob
 
             var initialStatus = downloadTask.DownloadStatus;
             var initialRevision = _downloadTaskUpdateDispatcher.GetLifecycleRevision(downloadTaskKey.Id);
-            var result = await SetDownloadAndDestination(downloadTask, cancellationToken);
+            var result = await Result.Try<DownloadTaskFileBase>(() =>
+                SetDownloadAndDestination(downloadTask, initialRevision, cancellationToken)
+            );
             if (result.IsCancelledOrFailed)
             {
                 if (!result.IsCancelled && !cancellationToken.IsCancellationRequested)
@@ -116,7 +121,8 @@ public class DownloadJob : IJob
                         initialStatus,
                         initialRevision,
                         result.ToResult(),
-                        result.HasError<DownloadDirectoryInvalidPathError>()
+                        downloadTask.DirectoryMeta.DestinationSource == DownloadDestinationSource.Legacy
+                        && result.HasError<DownloadDirectoryInvalidPathError>()
                             ? DownloadStatus.Paused
                             : DownloadStatus.StorageError
                     );
@@ -520,6 +526,138 @@ public class DownloadJob : IJob
 
     private async Task<Result<DownloadTaskFileBase>> SetDownloadAndDestination(
         DownloadTaskFileBase downloadTask,
+        long revision,
+        CancellationToken cancellationToken
+    )
+    {
+        var legacy = downloadTask.DirectoryMeta.DestinationSource == DownloadDestinationSource.Legacy;
+        var resolved = legacy
+            ? await ResolveLegacyFolders(downloadTask, cancellationToken)
+            : await RefreshConfiguredFolders(downloadTask, cancellationToken);
+        if (resolved.IsCancelledOrFailed)
+            return resolved.LogIfFailed().ToResult<DownloadTaskFileBase>();
+
+        // A restart can replace the source and return to Queued while storage is being checked.
+        if (!legacy && _downloadTaskUpdateDispatcher.GetLifecycleRevision(downloadTask.Id) != revision)
+            return Result.Fail<DownloadTaskFileBase>(new DownloadSupersededError());
+
+        // A new download can reuse a stopped task's ID, but not the previous move's publication decision.
+        downloadTask.DirectoryMeta.MoveDestinationWasAbsent = false;
+        if (await _dbContext.UpdateDownloadTaskDirectoryAsync(downloadTask, cancellationToken) == 0)
+            return ResultExtensions.TaskIsCancelled(nameof(DownloadJob)).LogWarning();
+
+        return Result.Ok(downloadTask);
+    }
+
+    private async Task<Result> RefreshConfiguredFolders(DownloadTaskFileBase task, CancellationToken cancellationToken)
+    {
+        var meta = task.DirectoryMeta;
+        if (meta.RestartCleanupRequired)
+            return Result
+                .Fail("Restart cleanup is incomplete for task {TaskId}. Restart the download.", task.Id)
+                .LogError();
+        var integration = (task.SonarrIntegrationId, task.RadarrIntegrationId).ToIntegrationIdentity();
+        if (integration is null && meta.RequiresIntegrationFolder)
+            return Result.Fail("The integration for task {TaskId} no longer exists.", task.Id).LogError();
+        var download = await _dbContext.GetAssignedDownloadFolder(integration);
+        if (download is null)
+            return Result.Fail("No assigned download folder for task {TaskId}", task.Id).LogError();
+        var root = download.DirectoryPath;
+        if (!EnsureDownloadDirectoryCommand.IsValidRoot(root, OperatingSystem.IsWindows()))
+            return Result.Fail(new DownloadDirectoryInvalidPathError(root)).LogError();
+
+        var destination = meta.DestinationRootPath;
+        var stagingChanged = !SameRoot(meta.DownloadRootPath, root);
+        if (meta.DestinationSource == DownloadDestinationSource.Custom)
+        {
+            if (stagingChanged)
+                return Result
+                    .Fail("Cannot change the download folder for custom destination {Path}", destination)
+                    .LogError();
+        }
+        else
+        {
+            var library = task.PlexLibrary!;
+            var folderId = meta.DestinationSource switch
+            {
+                DownloadDestinationSource.SavedFolder => task.DestinationFolderPathId,
+                DownloadDestinationSource.Library => library.DefaultDestinationId
+                    ?? library.Type.ToDefaultDestinationFolderId(),
+                _ => null,
+            };
+            if (folderId is not { } id)
+                return Result.Fail("No destination folder is assigned to task {TaskId}", task.Id).LogError();
+            var folder = await _dbContext.FolderPaths.GetAsync(id, CancellationToken.None);
+            if (folder is null || !library.Type.IsDestinationFolderType(folder.FolderType))
+                return Result
+                    .Fail("Missing or incompatible destination folder {FolderId} for task {TaskId}", id, task.Id)
+                    .LogError();
+            destination = folder.DirectoryPath;
+        }
+        if (!EnsureDownloadDirectoryCommand.IsValidRoot(destination, OperatingSystem.IsWindows()))
+            return Result
+                .Fail("Invalid destination directory {Path} for task {TaskId}", destination, task.Id)
+                .LogError();
+
+        var destinationChanged = !SameRoot(meta.DestinationRootPath, destination);
+        if (
+            task.DataReceived != 0
+            || task.FileDataTransferred != 0
+            || task.CurrentFileTransferBytesOffset != 0
+            || task.DirectDownloadSnapshot is not null
+        )
+        {
+            // An unchanged resume uses the client's remaining-byte preflight, not the full file size.
+            if (!stagingChanged && !destinationChanged)
+                return Result.Ok();
+            return Result
+                .Fail("Cannot change folders for task {TaskId} with saved progress. Restart the download.", task.Id)
+                .LogError();
+        }
+
+        var original = _outputs.CheckForArtifacts(task);
+        if (original.IsFailed)
+            return original;
+
+        // This is a detached leaf. Persist both roots together only after the candidate passes all checks.
+        meta.DownloadRootPath = root;
+        meta.DestinationRootPath = destination;
+        if (stagingChanged)
+        {
+            var candidate = _outputs.CheckForArtifacts(task);
+            if (candidate.IsFailed)
+                return candidate;
+        }
+        if (
+            destinationChanged
+            && task is DownloadTaskPhotoImageFile photo
+            && !await PhotoDownloadSelector.CanRefreshDestinationAsync(
+                _dbContext,
+                photo,
+                photo.FileName,
+                cancellationToken
+            )
+        )
+            return Result.Fail("The new photo destination is invalid or belongs to another photo.").LogError();
+
+        var directory = task.DownloadDirectory;
+        var storage = await _commandExecutor.Send(
+            new EnsureDownloadDirectoryCommand(directory, task.DataTotal),
+            cancellationToken
+        );
+        if (storage.IsCancelledOrFailed)
+            return storage.LogIfFailed();
+        return _outputs.CheckWritable(directory);
+
+        static bool SameRoot(string previous, string current) =>
+            PhotoDownloadSelector.DestinationPathComparer.Equals(
+                Path.TrimEndingDirectorySeparator(previous),
+                Path.TrimEndingDirectorySeparator(current)
+            );
+    }
+
+    private async Task<Result> ResolveLegacyFolders(
+        DownloadTaskFileBase downloadTask,
         CancellationToken cancellationToken
     )
     {
@@ -537,9 +675,7 @@ public class DownloadJob : IJob
             ).ToIntegrationIdentity();
             var downloadFolder = await _dbContext.GetDownloadFolder(integration);
             if (!EnsureDownloadDirectoryCommand.IsValidRoot(downloadFolder.DirectoryPath, OperatingSystem.IsWindows()))
-                return Result.Fail<DownloadTaskFileBase>(
-                    new DownloadDirectoryInvalidPathError(downloadFolder.DirectoryPath)
-                );
+                return Result.Fail(new DownloadDirectoryInvalidPathError(downloadFolder.DirectoryPath)).LogError();
             downloadTask.DirectoryMeta.DownloadRootPath = downloadFolder.DirectoryPath;
         }
 
@@ -563,11 +699,6 @@ public class DownloadJob : IJob
             downloadTask.DirectoryMeta.DestinationRootPath = destinationFolder.DirectoryPath;
         }
 
-        // A new download can reuse a stopped task's ID, but not the previous move's publication decision.
-        downloadTask.DirectoryMeta.MoveDestinationWasAbsent = false;
-        if (await _dbContext.UpdateDownloadTaskDirectoryAsync(downloadTask, cancellationToken) == 0)
-            return ResultExtensions.TaskIsCancelled(nameof(DownloadJob)).LogWarning();
-
-        return Result.Ok(downloadTask);
+        return Result.Ok();
     }
 }

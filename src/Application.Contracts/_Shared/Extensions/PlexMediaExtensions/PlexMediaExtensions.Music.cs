@@ -127,6 +127,7 @@ public static partial class PlexMediaExtensions
             {
                 DownloadRootPath = downloadRootPath,
                 DestinationRootPath = request.CustomDestinationFolderPath,
+                DestinationSource = GetDestinationSource(request),
                 MovieFolder = string.Empty,
                 TvShowFolder = string.Empty,
                 SeasonFolder = string.Empty,

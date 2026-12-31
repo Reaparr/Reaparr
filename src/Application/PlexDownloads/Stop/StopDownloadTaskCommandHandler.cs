@@ -18,6 +18,7 @@ public class StopDownloadTaskCommandHandler : ICommandHandler<StopDownloadTaskCo
     private readonly IMoveDownloadFileScheduler _moveDownloadFileScheduler;
     private readonly IMoveDownloadFileQueue _moveDownloadFileQueue;
     private readonly DownloadAdmission _admission;
+    private readonly DownloadOutputPaths _outputs;
 
     public StopDownloadTaskCommandHandler(
         ILogger log,
@@ -27,7 +28,8 @@ public class StopDownloadTaskCommandHandler : ICommandHandler<StopDownloadTaskCo
         IDownloadTaskScheduler downloadTaskScheduler,
         IMoveDownloadFileScheduler moveDownloadFileScheduler,
         IMoveDownloadFileQueue moveDownloadFileQueue,
-        DownloadAdmission admission
+        DownloadAdmission admission,
+        DownloadOutputPaths outputs
     )
     {
         _log = log.ForContext<StopDownloadTaskCommandHandler>();
@@ -38,6 +40,7 @@ public class StopDownloadTaskCommandHandler : ICommandHandler<StopDownloadTaskCo
         _moveDownloadFileScheduler = moveDownloadFileScheduler;
         _moveDownloadFileQueue = moveDownloadFileQueue;
         _admission = admission;
+        _outputs = outputs;
     }
 
     public async Task<Result> ExecuteAsync(StopDownloadTaskCommand command, CancellationToken cancellationToken)
@@ -217,9 +220,17 @@ public class StopDownloadTaskCommandHandler : ICommandHandler<StopDownloadTaskCo
                     DownloadTaskType.OtherVideoData => _dbContext.DownloadTaskOtherVideoFiles,
                     _ => throw new InvalidOperationException($"Unexpected download file type: {downloadTaskKey.Type}"),
                 };
+                var cleanupRevision = command.RequireCleanRestart
+                    ? _downloadTaskUpdateDispatcher.GetLifecycleRevision(downloadTaskKey.Id)
+                    : 0;
                 var current = await files
                     .Where(x => x.Id == downloadTaskKey.Id)
-                    .Select(x => new { x.DownloadStatus, x.DataReceived })
+                    .Select(x => new
+                    {
+                        x.DownloadStatus,
+                        x.DataReceived,
+                        RestartFile = command.RequireCleanRestart ? x : null,
+                    })
                     .FirstOrDefaultAsync(CancellationToken.None);
                 if (current is null)
                     continue;
@@ -275,6 +286,55 @@ public class StopDownloadTaskCommandHandler : ICommandHandler<StopDownloadTaskCo
                     {
                         interrupted = null;
                         continueMoveQueue |= status.ToDownloadTaskPhase() == DownloadTaskPhase.FileTransfer;
+                    }
+                    if (current.RestartFile is { } original && !deleteFilesResult.IsCancelled)
+                    {
+                        // Check the original name and saved ranges before a restart can replace either one.
+                        var clean = deleteFilesResult.IsFailed
+                            ? deleteFilesResult
+                            : Result.Try(() => _outputs.CheckForArtifacts(original));
+                        if (clean.IsFailed)
+                        {
+                            // A concurrent Stop can also produce Stopped. Only follow our own reset's revision.
+                            if (
+                                deleteFilesResult.Successes.Any(x =>
+                                    x is ReconciledDownloadProgress reset && reset.TaskId == original.Id
+                                )
+                            )
+                            {
+                                original.DownloadStatus = DownloadStatus.Stopped;
+                                cleanupRevision++;
+                            }
+                            original.DirectoryMeta.RestartCleanupRequired = true;
+                            var marked = false;
+                            var mark = await _dbContext.ExecuteTransactionOnceAsync(
+                                async (db, token) =>
+                                {
+                                    if (
+                                        _downloadTaskUpdateDispatcher.GetLifecycleRevision(original.Id)
+                                        == cleanupRevision
+                                    )
+                                        marked = await db.UpdateDownloadTaskDirectoryAsync(original, token) == 1;
+                                },
+                                CancellationToken.None
+                            );
+                            if (mark.IsCancelledOrFailed)
+                                return await FinishAsync(Result.Merge(clean, mark.LogIfFailed()));
+                            if (!marked)
+                                return await FinishAsync(clean.LogIfFailed());
+                            var (committed, outcome) = await _downloadTaskUpdateDispatcher.TryChangeStatusAsync(
+                                downloadTaskKey,
+                                original.DownloadStatus,
+                                cleanupRevision,
+                                DownloadStatus.StorageError,
+                                CancellationToken.None,
+                                clean
+                            );
+                            if (committed)
+                                interrupted = null;
+                            outcome.LogIfFailed();
+                            return await FinishAsync(clean.LogIfFailed());
+                        }
                     }
                     if (deleteFilesResult.IsCancelledOrFailed)
                         return await FinishAsync(deleteFilesResult.LogIfFailed());

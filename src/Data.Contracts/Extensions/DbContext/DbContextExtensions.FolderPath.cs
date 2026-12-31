@@ -36,37 +36,34 @@ public static partial class DbContextExtensions
         IntegrationIdentity? integration = null
     )
     {
-        int? downloadFolderId = null;
-        if (integration is not null)
-        {
-            downloadFolderId = integration.Type switch
-            {
-                IntegrationType.Sonarr => await dbContext
-                    .SonarrIntegrations.Where(x => x.Id == integration.Id)
-                    .Select(x => x.DownloadFolderId)
-                    .SingleOrDefaultAsync(CancellationToken.None),
-                IntegrationType.Radarr => await dbContext
-                    .RadarrIntegrations.Where(x => x.Id == integration.Id)
-                    .Select(x => x.DownloadFolderId)
-                    .SingleOrDefaultAsync(CancellationToken.None),
-                _ => null,
-            };
-        }
-
-        if (downloadFolderId is not null)
-        {
-            var downloadFolder = await dbContext.FolderPaths.FirstOrDefaultAsync(
-                x => x.Id == downloadFolderId && x.FolderType == FolderType.DownloadFolder,
-                CancellationToken.None
-            );
-            if (downloadFolder is not null)
-                return downloadFolder;
-        }
+        if (integration is not null && await dbContext.GetAssignedDownloadFolder(integration) is { } folder)
+            return folder;
 
         // This is the default download folder, which always exists in the database
         return (
             await dbContext.FolderPaths.GetAsync(FolderTypeDefaults.DefaultDownloadFolderId, CancellationToken.None)
         )!;
+    }
+
+    // A queued integration download must not silently switch to the default if its assignment disappears.
+    public static Task<FolderPath?> GetAssignedDownloadFolder(
+        this IReaparrDbContext dbContext,
+        IntegrationIdentity? integration
+    )
+    {
+        var folders = dbContext.FolderPaths.Where(x => x.FolderType == FolderType.DownloadFolder);
+        var assigned = integration?.Type switch
+        {
+            null => folders.Where(x => x.Id == FolderTypeDefaults.DefaultDownloadFolderId),
+            IntegrationType.Sonarr => folders.Where(folder =>
+                dbContext.SonarrIntegrations.Any(x => x.Id == integration.Id && x.DownloadFolderId == folder.Id)
+            ),
+            IntegrationType.Radarr => folders.Where(folder =>
+                dbContext.RadarrIntegrations.Any(x => x.Id == integration.Id && x.DownloadFolderId == folder.Id)
+            ),
+            _ => throw new ArgumentOutOfRangeException(nameof(integration)),
+        };
+        return assigned.SingleOrDefaultAsync(CancellationToken.None);
     }
 
     public static async Task<FolderPath?> GetDestinationFolder(this IReaparrDbContext dbContext, int plexLibraryId)

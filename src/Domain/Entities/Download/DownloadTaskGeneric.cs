@@ -34,6 +34,8 @@ public record DownloadTaskGeneric : IDownloadTaskProgress, IDownloadFileTransfer
 
     public required bool IsDownloadable { get; init; }
 
+    public bool RestartCleanupRequired { get; init; }
+
     /// <summary>
     /// Gets or sets the download directory appended to the MediaPath e.g: [DownloadPath]/[TvShow]/[Season]/ or  [DownloadPath]/[Movie]/.
     /// </summary>

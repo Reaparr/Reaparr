@@ -20,5 +20,7 @@ public record StopDownloadTaskCommand(Guid DownloadTaskGuid, bool DeleteFiles = 
 
     public bool PartialsOnly { get; init; }
 
+    public bool RequireCleanRestart { get; init; }
+
     public IReadOnlySet<Guid>? SelectedDescendantIds { get; init; }
 }

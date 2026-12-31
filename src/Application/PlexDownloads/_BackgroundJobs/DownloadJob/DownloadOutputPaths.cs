@@ -16,6 +16,69 @@ public sealed class DownloadOutputPaths
         _directories = directories;
     }
 
+    internal Result CheckForArtifacts(DownloadTaskFileBase task)
+    {
+        var directory = task.DownloadDirectory;
+        if (!string.IsNullOrEmpty(directory))
+        {
+            var partial = task.DownloadFilePath;
+            var result = CheckPair(partial);
+            if (result.IsFailed)
+                return result;
+            var legacy = task.GetLegacyPartialPath();
+            if (legacy != partial)
+            {
+                result = CheckPair(legacy, legacyName: true);
+                if (result.IsFailed)
+                    return result;
+            }
+        }
+        if (task.DirectDownloadSnapshot is { FileName.Length: > 0 } snapshot)
+        {
+            var saved = CheckAbsent(snapshot.FileName + snapshot.DownloadingFileExtension);
+            return saved.IsFailed ? saved : CheckAbsent(snapshot.FileName);
+        }
+        return Result.Ok();
+
+        Result CheckPair(string path, bool legacyName = false)
+        {
+            var partial = CheckAbsent(path, legacyName);
+            return partial.IsFailed ? partial : CheckAbsent(path.RemoveReapTempSuffix(), legacyName);
+        }
+
+        Result CheckAbsent(string path, bool legacyName = false)
+        {
+            // File.Exists also returns false for access failures. Only a missing entry proves absence.
+            var attributes = Result.Try(() => _file.GetAttributes(path));
+            if (
+                attributes.HasException<FileNotFoundException>()
+                || attributes.HasException<DirectoryNotFoundException>()
+                // An unclamped basename can exceed the filesystem limit only after adding the suffix.
+                || legacyName && attributes.HasException<PathTooLongException>()
+            )
+                return Result.Ok();
+            if (attributes.IsFailed)
+                return attributes.ToResult().LogIfFailed();
+            return Result.Fail("Download output still exists at {Path} for task {TaskId}", path, task.Id).LogError();
+        }
+    }
+
+    internal Result CheckWritable(string directory) =>
+        Result
+            .Try(() =>
+            {
+                using var probe = _file.Open(
+                    Path.Combine(directory, Path.GetRandomFileName()),
+                    new FileStreamOptions
+                    {
+                        Mode = FileMode.CreateNew,
+                        Access = FileAccess.Write,
+                        Options = FileOptions.DeleteOnClose,
+                    }
+                );
+            })
+            .LogIfFailed();
+
     internal string GetIdentity(string path) => GetIdentity(_directories, path);
 
     // Resolve parent links, not the file itself: moving or unlinking a file operates on its directory entry.

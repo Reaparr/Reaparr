@@ -181,6 +181,7 @@ public class GenerateDownloadTaskMoviesOwnershipUnitTests : BaseCommandUnitTest<
             .OrderBy(x => x.PlexApiRatingKey)
             .ToArray();
         createdFiles.Length.ShouldBe(expectedCreatedCount);
+        createdFiles.ShouldAllBe(x => x.RequiresIntegrationFolder == radarrCaller);
         createdFiles
             .Select(ToFileIdentity)
             .Select(x =>
@@ -485,7 +486,8 @@ public class GenerateDownloadTaskMoviesOwnershipUnitTests : BaseCommandUnitTest<
                 x.VideoQuality,
                 x.DataTotal,
                 x.DestinationFolderPathId,
-                x.DownloadClientType
+                x.DownloadClientType,
+                x.DirectoryMeta.RequiresIntegrationFolder
             ))
             .ToArray();
     }
@@ -624,6 +626,7 @@ public class GenerateDownloadTaskMoviesOwnershipUnitTests : BaseCommandUnitTest<
         VideoQuality VideoQuality,
         long DataTotal,
         int? DestinationFolderPathId,
-        PlexDownloadClientType DownloadClientType
+        PlexDownloadClientType DownloadClientType,
+        bool RequiresIntegrationFolder
     );
 }

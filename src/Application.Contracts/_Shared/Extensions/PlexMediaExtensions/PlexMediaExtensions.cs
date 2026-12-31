@@ -2,6 +2,11 @@ namespace Reaparr.Application.Contracts;
 
 public static partial class PlexMediaExtensions
 {
+    private static DownloadDestinationSource GetDestinationSource(CreateDownloadTasksRequest request) =>
+        !string.IsNullOrWhiteSpace(request.CustomDestinationFolderPath) ? DownloadDestinationSource.Custom
+        : request.DestinationFolderPathId is > 0 ? DownloadDestinationSource.SavedFolder
+        : DownloadDestinationSource.Library;
+
     public static DownloadTaskMovie MapToDownloadTask(
         this PlexMovie plexMovie,
         IntegrationIdentity? integrationIdentity
@@ -148,6 +153,8 @@ public static partial class PlexMediaExtensions
             {
                 DownloadRootPath = downloadRootPath,
                 DestinationRootPath = request.CustomDestinationFolderPath,
+                DestinationSource = GetDestinationSource(request),
+                RequiresIntegrationFolder = request.Integration is not null,
                 MovieFolder = parent.Title.SanitizeFolderName(),
                 TvShowFolder = string.Empty,
                 SeasonFolder = string.Empty,
@@ -208,6 +215,8 @@ public static partial class PlexMediaExtensions
             {
                 DownloadRootPath = downloadRootPath,
                 DestinationRootPath = request.CustomDestinationFolderPath,
+                DestinationSource = GetDestinationSource(request),
+                RequiresIntegrationFolder = request.Integration is not null,
                 MovieFolder = string.Empty,
                 TvShowFolder = plexTvShowEpisode.TvShow.Title.SanitizeFolderName(),
                 SeasonFolder = plexTvShowEpisode.TvShowSeason.Title.SanitizeFolderName(),

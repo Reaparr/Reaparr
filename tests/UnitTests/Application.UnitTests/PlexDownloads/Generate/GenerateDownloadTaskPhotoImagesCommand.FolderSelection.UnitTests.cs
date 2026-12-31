@@ -32,6 +32,7 @@ public class GenerateDownloadTaskPhotoImagesFolderSelectionUnitTests
                 .ToListAsync(CancellationToken);
             result.Value.RootTaskIds.Order().ShouldBe(rootIds.Order());
             queued.DirectoryMeta.KeepCompletedInDownloadFolder.ShouldBeFalse();
+            queued.DirectoryMeta.DestinationSource.ShouldBe(DownloadDestinationSource.Library);
         }
         else
         {
@@ -82,6 +83,9 @@ public class GenerateDownloadTaskPhotoImagesFolderSelectionUnitTests
         day.Files.Single().PlexApiPartId.ShouldBe(originals[1].PlexApiPartId);
         var expectedDestination = Path.TrimEndingDirectorySeparator(Path.GetFullPath("/folder-target"));
         folders.SelectMany(x => x.Files).ShouldAllBe(x => x.DirectoryMeta.DestinationRootPath == expectedDestination);
+        folders
+            .SelectMany(x => x.Files)
+            .ShouldAllBe(x => x.DirectoryMeta.DestinationSource == DownloadDestinationSource.Custom);
         var logs = await dbContext.DownloadTaskPhotoImageFileLogs.ToListAsync(CancellationToken);
         logs.Select(x => x.DownloadTaskFileId)
             .Order()

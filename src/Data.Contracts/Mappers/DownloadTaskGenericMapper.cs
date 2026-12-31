@@ -87,6 +87,7 @@ public static class DownloadTaskGenericMapper
             CreatedAt = file.CreatedAt,
             FileName = file.FileName,
             IsDownloadable = file.IsDownloadable,
+            RestartCleanupRequired = file.DirectoryMeta.RestartCleanupRequired,
             DownloadDirectory = file.DownloadDirectory,
             DestinationDirectory = file.DestinationDirectory,
             FileLocationUrl = file.FileLocationUrl,
