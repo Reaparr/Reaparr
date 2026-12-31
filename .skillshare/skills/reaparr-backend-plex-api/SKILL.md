@@ -29,7 +29,7 @@ Load `reaparr-backend` first. Use this skill whenever the task depends on what R
    - `Task<IApiResponse>.ToResponse()` → `Task<Result>` for bodyless operations.
    - Pass `cancellationToken: ct` to the SDK method itself. `ToResponse()` handles exception translation, caller cancellation vs timeout (`408` with `IsCancelled == false`), empty/HTML/`Bad Gateway`/`HttpRequestException` (`502`), `JsonException` (unmapped failed `Result` logged as error), `401` (`AddPlex401UnauthorizedError()` + parsed `PlexError`s), other non-2xx status codes, and logging.
    - Note that `AddPlex401UnauthorizedError()` records status code `601` (not HTTP `401`) so callers can distinguish Plex auth rejection from Reaparr's own web API `401`. Handlers that surface raw HTTP status (such as `GetServerStatusCommandHandler`) explicitly map `responseResult.HasPlex401UnauthorizedError()` to `401`.
-4. Map the returned model to the existing command result in the handler. Preserve existing input validators and caller sources of truth. Don't capture or invent upstream status metadata a caller doesn't need.
+4. Have the handler call a dedicated mapper in `src/PlexApi` to convert the SDK model to the command result (see `reaparr-backend` → **Enums and mapping**). Preserve existing input validators and caller sources of truth. Don't capture or invent upstream status metadata a caller doesn't need.
 
 ### Call-site syntax: Plex.tv sign-in
 

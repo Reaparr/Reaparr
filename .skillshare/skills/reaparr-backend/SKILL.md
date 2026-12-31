@@ -40,7 +40,8 @@ Generic minimal-file or DRY guidance must not override this structure. In Reapar
 
 Review the slice from the endpoint file first: the reader should be able to follow the request, validation, operation, and response without opening helpers that merely forward calls or hide the payload.
 
-- Give each operation its own request DTO. Mark inputs required and non-nullable when the operation cannot run without them. Use nullable fields only when absence has a defined meaning. Reuse an established response DTO when the operation returns the same resource representation.
+- Give each operation its own request DTO. Reuse an established response DTO when returning the same resource representation.
+- Mark every initializable DTO property `required`, including nullable properties and those with default initializers. Nullability describes whether a value may be absent, not whether the caller can omit the assignment. Explicitly assign `null` for unavailable facts or an empty collection for a known empty result. Leave derived getter-only properties computed.
 - Validate request shape and input rules once at the boundary. Keep runtime decisions in the handler: loading a requested resource, checking its current state, and handling dependency failures. Do not turn a complete-input operation into a partial override with a lookup and fallback. A draft check uses the submitted values; an operation on a saved resource takes its ID and uses the stored values.
 - Keep straightforward orchestration and payload construction in the endpoint. Use the library's native API directly: if it accepts a request object and serializes it, pass the object instead of manually serializing it or adding a forwarding wrapper. Explicitly encode a field only when the wire contract requires it, such as JSON carried inside a string field.
 - Prefer small, readable duplication over a shared helper that makes an operation harder to follow. Extract a genuinely shared rule or policy when it must stay consistent across callers, or a domain capability with its own behavior. Do not add a service, interface, handler, or wrapper just to move endpoint code elsewhere.
@@ -147,7 +148,8 @@ Use available framework skills for gaps in .NET, EF Core, FastEndpoints, Quartz,
 ### Enums and mapping
 
 - Use enums for finite domain values, states, modes, and categories. Always prefer an existing enum over magic string literals; translate external strings at the integration boundary.
-- Keep mappers simple and single-purpose: map source values to target values with direct, predictable assignments.
+- Use an explicit `switch` statement or expression to dispatch by enum, media type, integration or other finite category. Name each supported operation; never use an `if` chain, ternary or catch-all to select a concrete operation. Ordinary boolean guards are fine.
+- Put DTO and external-model conversion methods in dedicated mapper classes, never in endpoints, handlers or DTOs. Keep each mapper single-purpose with direct, predictable assignments. The calling operation owns orchestration and error handling.
 - Keep filtering, validation, querying, enrichment, deduplication, logging, side effects, and business rules outside mappers.
 
 ### Persistence
