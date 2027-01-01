@@ -222,12 +222,18 @@ public class RestartDownloadTaskCommandUnitTests : BaseCommandUnitTest<RestartDo
     }
 
     [Test]
-    [Arguments(false, false)]
-    [Arguments(true, false)]
-    [Arguments(false, true)]
+    [Arguments(false, false, false, false)]
+    [Arguments(true, false, false, false)]
+    [Arguments(false, true, false, false)]
+    [Arguments(false, false, true, false)]
+    [Arguments(false, true, true, false)]
+    [Arguments(false, false, true, true)]
+    [Arguments(false, true, true, true)]
     public async Task ShouldKeepOriginalSourceAndBlockQueue_WhenRestartCleanupIsIncomplete(
         bool deletionFailed,
-        bool newerStop
+        bool newerStop,
+        bool removePartial,
+        bool dispatchFailed
     )
     {
         // Arrange
@@ -241,12 +247,25 @@ public class RestartDownloadTaskCommandUnitTests : BaseCommandUnitTest<RestartDo
         file.DataReceived = deletionFailed ? 4 : 0;
         await db.SaveChangesAsync(CancellationToken);
         var path = deletionFailed ? file.DownloadFilePath : file.DownloadFilePath.RemoveReapTempSuffix();
-        SetupFileSystem(fs => fs.AddFile(path, new MockFileData("keep")));
+        SetupFileSystem(fs =>
+        {
+            fs.AddFile(path, new MockFileData("keep"));
+            if (removePartial)
+                fs.AddFile(file.DownloadFilePath, new MockFileData("partial"));
+        });
         SetupDependencies(b =>
             b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>().SingleInstance()
         );
         var stop = Mock.Create<StopDownloadTaskCommandHandler>();
-        var cleanup = Mock.Create<DeleteDownloadTaskFilesCommandHandler>();
+        var dispatcher = Mock.Container.Resolve<IDownloadTaskUpdateDispatcher>();
+        var failedDispatcher = new Mock<IDownloadTaskUpdateDispatcher>(MockBehavior.Strict);
+        failedDispatcher
+            .Setup(x => x.TryChangeStatusAsync(key, DownloadStatus.Stopped, CancellationToken.None))
+            .ReturnsAsync((false, Result.Fail("Failed before advancing the stop revision")))
+            .Verifiable(dispatchFailed ? Times.Once() : Times.Never());
+        var cleanup = Mock.Create<DeleteDownloadTaskFilesCommandHandler>(
+            new NamedParameter("dispatcher", dispatchFailed ? failedDispatcher.Object : dispatcher)
+        );
         Mock.Mock<IDownloadTaskScheduler>()
             .Setup(x => x.IsDownloading(key, CancellationToken))
             .ReturnsAsync(false)
@@ -316,7 +335,11 @@ public class RestartDownloadTaskCommandUnitTests : BaseCommandUnitTest<RestartDo
         selection.Errors.ShouldBeEmpty();
         selection.Value.ShouldBeNull();
         retryAt.ShouldBeNull();
-        (await Mock.Container.Resolve<IFile>().ReadAllTextAsync(path, CancellationToken)).ShouldBe("keep");
+        var files = Mock.Container.Resolve<IFile>();
+        (await files.ReadAllTextAsync(path, CancellationToken)).ShouldBe("keep");
+        if (removePartial)
+            files.Exists(file.DownloadFilePath).ShouldBeFalse();
+        failedDispatcher.Verify();
         Mock.Mock<IDownloadTaskScheduler>().Verify();
         Mock.Mock<IMoveDownloadFileScheduler>().Verify();
         executor.Verify();

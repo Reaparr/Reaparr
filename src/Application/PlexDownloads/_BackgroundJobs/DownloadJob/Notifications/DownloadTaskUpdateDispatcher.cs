@@ -367,7 +367,11 @@ public class DownloadTaskUpdateDispatcher : BackgroundService, IDownloadTaskUpda
                         key.Type.IsDownloadable()
                         && newStatus is DownloadStatus.Paused or DownloadStatus.MovePaused or DownloadStatus.Stopped
                     )
+                    {
                         AdvanceLifecycleRevision(key.Id);
+                        // Stop already persisted the reset. Its revision is committed even if publication fails.
+                        committed = newStatus == DownloadStatus.Stopped;
+                    }
 
                     await dbContext.CreateDownloadClientLog(
                         key,
