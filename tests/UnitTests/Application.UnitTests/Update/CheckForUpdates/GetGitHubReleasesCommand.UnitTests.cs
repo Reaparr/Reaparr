@@ -237,7 +237,7 @@ public class GetGitHubReleasesCommandUnitTests : BaseUnitTest<GetGitHubReleasesC
             .Verifiable(Times.Once());
 
         var sink = new Mock<Serilog.Core.ILogEventSink>();
-        await using var logger = new Serilog.LoggerConfiguration()
+        await using var logger = new LoggerConfiguration()
             .MinimumLevel.Warning()
             .WriteTo.Sink(sink.Object)
             .CreateLogger();
