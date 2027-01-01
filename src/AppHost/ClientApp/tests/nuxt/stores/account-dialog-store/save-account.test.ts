@@ -102,8 +102,8 @@ describe('AccountDialogStore.saveAccount()', () => {
 		expect(closeDialogSpy).toHaveBeenCalledWith(DialogType.AccountDialog);
 		expect(accountDialogStore.savingLoading).toBe(false);
 		expect(useAccountStore().getAccount(account.id)?.isEnabled).toBe(isEnabled);
-		const creates = mock.history.post.filter(request => request.url === PlexAccountPaths.createPlexAccountEndpoint());
-		expect(creates.map(request => JSON.parse(request.data).subscriptionStatus)).toEqual([
+		const creates = mock.history.post.filter((request) => request.url === PlexAccountPaths.createPlexAccountEndpoint());
+		expect(creates.map((request) => JSON.parse(request.data).subscriptionStatus)).toEqual([
 			PlexSubscriptionStatus.RemoteWatchPass, PlexSubscriptionStatus.RemoteWatchPass,
 		]);
 		expect(inspections).toHaveBeenCalledTimes(isEnabled ? 1 : 0);
@@ -157,7 +157,7 @@ describe('AccountDialogStore.saveAccount()', () => {
 		await subscribeSpyTo(dialog.saveAccount()).onComplete();
 
 		// Assert
-		expect(mock.history.post.map(request => request.url)).toEqual([
+		expect(mock.history.post.map((request) => request.url)).toEqual([
 			PlexAccountPaths.validatePlexTokenEndpoint(), PlexAccountPaths.createPlexAccountEndpoint(),
 		]);
 		expect(JSON.parse(mock.history.post[1]!.data)).toMatchObject({
