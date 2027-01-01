@@ -6,6 +6,7 @@ internal sealed class MediaOverviewTiming : IDisposable
 {
     private readonly ILogger _log;
     private readonly MediaQueryFilter? _filter;
+    private readonly Activity? _activity;
     private readonly IReadOnlyCollection<PlexMediaType>? _mediaTypes;
     private readonly TimeSpan _leaseWait;
     private readonly long _started;
@@ -22,13 +23,23 @@ internal sealed class MediaOverviewTiming : IDisposable
     }
 
     public MediaOverviewTiming(ILogger log, MediaQueryFilter filter)
-        : this(log) => _filter = filter;
+        : this(log)
+    {
+        _filter = filter;
+        _activity = Activity.Current;
+    }
 
     public MediaOverviewTiming(ILogger log, IReadOnlyCollection<PlexMediaType> mediaTypes, TimeSpan leaseWait)
         : this(log)
     {
         _mediaTypes = mediaTypes;
         _leaseWait = leaseWait;
+    }
+
+    public void RecordSnapshotPath(string path, string? fallbackReason = null)
+    {
+        _activity?.SetTag(TelemetryProperty.Libraries.SnapshotPath, path);
+        _activity?.SetTag(TelemetryProperty.Libraries.FallbackReason, fallbackReason);
     }
 
     public void StartRebuild(PlexMediaType mediaType)
@@ -67,6 +78,12 @@ internal sealed class MediaOverviewTiming : IDisposable
     public void Dispose()
     {
         var elapsed = Stopwatch.GetElapsedTime(_started);
+        if (_filter is not null && _activity is { } activity)
+        {
+            activity.SetTag(TelemetryProperty.Libraries.QueryDurationMs, elapsed.TotalMilliseconds);
+            activity.SetTag(TelemetryProperty.MediaType, _filter.MediaType.ToString());
+            activity.SetTag(TelemetryProperty.HasQuery, _filter.SearchTerms.Any(term => term.Length >= 2));
+        }
         var level = _filter is null ? RebuildLevel(elapsed + _leaseWait) : QueryLevel(elapsed, _slowest.Duration);
         if (!_log.IsEnabled(level))
             return;

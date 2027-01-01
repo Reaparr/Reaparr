@@ -185,6 +185,7 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
                 }
             )
         );
+        using var attempt = new Activity("DashDownloadAttempt");
         Mock.Mock<ITelemetry>()
             .Setup(x => x.StartDashDownloadAttempt(It.IsAny<DownloadTaskFileBase>(), It.IsAny<long>()))
             .Callback<DownloadTaskFileBase, long>(
@@ -194,7 +195,7 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
                     attemptEffectiveSpeedLimitBytes = speedLimit;
                 }
             )
-            .Returns((Activity?)null);
+            .Returns(attempt);
 
         SetupDownloadClaim(downloadTask.ToKey());
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
@@ -307,6 +308,17 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
         var verified = result.Reasons.OfType<VerifiedDownload>().ShouldHaveSingleItem();
         verified.SizeBytes.ShouldBe(7_654L);
         verified.FileName.ShouldBe(physicalName);
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x =>
+                    x.CompleteDownloadAttempt(
+                        attempt,
+                        It.Is<double?>(ms => reportedTotalBytes == 0 ? ms == null : ms >= 0),
+                        reportedTotalBytes / 2,
+                        It.Is<double>(ms => reportedTotalBytes == 0 ? ms == 0 : ms >= 0)
+                    ),
+                Times.Once()
+            );
         attemptEffectiveSpeedLimitBytes.ShouldBe(speedLimitBytes);
         finalProgress.ShouldNotBeNull();
         finalProgress!.LifecycleRevision.ShouldBe(4L);

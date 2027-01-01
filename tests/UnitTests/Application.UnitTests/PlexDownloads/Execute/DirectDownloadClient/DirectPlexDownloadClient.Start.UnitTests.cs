@@ -1138,6 +1138,18 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
     {
         // Arrange
         SetupSuccessfulDownload();
+        using var attempt = new System.Diagnostics.Activity("DirectDownloadAttempt");
+        Mock.Mock<ITelemetry>()
+            .Setup(x =>
+                x.StartDirectDownloadAttempt(
+                    It.IsAny<DownloadTaskFileBase>(),
+                    1,
+                    It.IsAny<int>(),
+                    It.IsAny<int>(),
+                    It.IsAny<long>()
+                )
+            )
+            .Returns(attempt);
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Setup(x =>
                 x.OnProgressUpdated(
@@ -1229,6 +1241,17 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
         // Assert
         result.IsSuccess.ShouldBeTrue();
 
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x =>
+                    x.CompleteDownloadAttempt(
+                        attempt,
+                        It.Is<double?>(ms => ms >= 0),
+                        downloadTask.DataTotal / 2,
+                        It.Is<double>(ms => ms >= 0)
+                    ),
+                Times.Once()
+            );
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Verify(
                 x =>

@@ -26,6 +26,36 @@ public class MediaOverviewTimingUnitTests : BaseUnitTest
         MediaOverviewTiming.RebuildLevel(TimeSpan.FromMilliseconds(totalMs)).ShouldBe(expected);
 
     [Test]
+    [Arguments("private", true)]
+    [Arguments("x", false)]
+    public void ShouldTagTheRequestWithoutSearchText_WhenQueryLoggingIsDisabled(string term, bool hasQuery)
+    {
+        using var request = new System.Diagnostics.Activity("request").Start();
+        using var logger = new LoggerConfiguration().MinimumLevel.Fatal().CreateLogger();
+        var filter = new MediaQueryFilter
+        {
+            MediaType = PlexMediaType.Movie,
+            PlexLibraryId = 1,
+            FilterOwnedMedia = false,
+            FilterOfflineMedia = false,
+            SearchTerms = [term],
+            Parameters = new FlexQueryParameters { Page = 1, PageSize = 10 },
+        };
+        using (var timing = new MediaOverviewTiming(logger, filter))
+            timing.RecordSnapshotPath("canonical", "snapshot_missing");
+
+        request.GetTagItem(TelemetryProperty.Libraries.SnapshotPath).ShouldBe("canonical");
+        request.GetTagItem(TelemetryProperty.Libraries.FallbackReason).ShouldBe("snapshot_missing");
+        request
+            .GetTagItem(TelemetryProperty.Libraries.QueryDurationMs)
+            .ShouldBeOfType<double>()
+            .ShouldBeGreaterThanOrEqualTo(0);
+        request.GetTagItem(TelemetryProperty.HasQuery).ShouldBe(hasQuery);
+        request.GetTagItem(TelemetryProperty.MediaType).ShouldBe("Movie");
+        request.Tags.ShouldNotContain(tag => tag.Value == term);
+    }
+
+    [Test]
     public void ShouldKeepPageRowCountAcrossLaterQueryPhases()
     {
         using var capture = TestCorrelator.CreateContext();

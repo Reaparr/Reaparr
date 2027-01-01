@@ -82,11 +82,15 @@ public class LibrarySyncJobCompletionUnitTests : BaseUnitTest<LibrarySyncJob>
         notifications.Setup(x => x.TrackLibrarySyncStartedAsync(current.Id)).ReturnsAsync(true);
         notifications.Setup(x => x.TrackLibrarySyncCompletedAsync(current.Id)).ReturnsAsync(true);
         notifications.Setup(x => x.TrackLibrarySyncFailedAsync(current.Id)).ReturnsAsync(true);
+        using var activity = new Activity("LibrarySync").Start();
         // Act
         await Sut.Execute(context.Object, context.Object.CancellationToken);
         await Mock.Create<LibrarySyncJobListener>().JobWasExecuted(context.Object, null, CancellationToken);
 
         // Assert
+        activity
+            .GetTagItem(TelemetryProperty.Libraries.ItemCount)
+            .ShouldBe(expectedStatus == LibrarySyncJobStatus.Completed ? current.MediaCount : (int?)null);
         notifications.Verify(
             x => x.TrackLibrarySyncStartedAsync(current.Id),
             expectedStatus is LibrarySyncJobStatus.Cancelled or LibrarySyncJobStatus.Queued

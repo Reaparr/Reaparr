@@ -64,6 +64,10 @@ public sealed class GetMediaOverviewMusicCommandHandler
         var sort = options.ResolveSort();
         if (filter.ComparisonState.HasValue || sort is null || sort.Value.Field == SortType.AudioQuality)
         {
+            timing.RecordSnapshotPath(
+                "canonical",
+                filter.ComparisonState.HasValue ? "comparison_state" : "unsupported_sort"
+            );
             var mediaResult = await _commandExecutor.Send(
                 new GetMusicArtistMediaByTypeCommand(filter),
                 cancellationToken
@@ -81,6 +85,7 @@ public sealed class GetMediaOverviewMusicCommandHandler
         timing.RecordPhase("ResolveLibraries");
         if (allowedLibraryIds.Count == 0)
         {
+            timing.RecordSnapshotPath("empty", "no_allowed_libraries");
             return Result.Ok(
                 new PagedMediaQueryResult
                 {
@@ -102,6 +107,7 @@ public sealed class GetMediaOverviewMusicCommandHandler
         )
         {
             timing.RecordPhase("SnapshotMissing");
+            timing.RecordSnapshotPath("canonical", "snapshot_missing");
             var mediaResult = await _commandExecutor.Send(
                 new GetMusicArtistMediaByTypeCommand(filter),
                 cancellationToken
@@ -111,6 +117,7 @@ public sealed class GetMediaOverviewMusicCommandHandler
         }
 
         timing.RecordPhase("SnapshotExists");
+        timing.RecordSnapshotPath("snapshot");
 
         var candidates = context
             .PlexMusicArtists.ApplyFilter(options)

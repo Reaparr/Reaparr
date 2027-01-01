@@ -531,7 +531,12 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
     }
 
     [Test]
-    public async Task ShouldCorrelateFileMovesWithoutExposingPaths_WhenStartingAnActivity()
+    [Arguments(0L, null)]
+    [Arguments(99_999_999L, "under_100mb")]
+    [Arguments(100_000_000L, "100mb_to_1gb")]
+    [Arguments(1_000_000_000L, "1gb_to_5gb")]
+    [Arguments(5_000_000_000L, "5gb_plus")]
+    public async Task ShouldCorrelateTransfersWithoutExposingPaths_WhenStartingActivities(long size, string? bucket)
     {
         // Arrange
         SetAppBuildInfo(build =>
@@ -559,6 +564,23 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
         await telemetry.InitializeAsync();
 
         // Act
+        downloadTask.DataTotal = size;
+        using var job = source.StartActivity("Download");
+        telemetry.SetDownloadJobContext(downloadTask, PlexDownloadClientType.Direct);
+        job.ShouldNotBeNull().GetTagItem(TelemetryProperty.Downloads.FileSizeBucket).ShouldBe(bucket);
+        using (var attempt = telemetry.StartDirectDownloadAttempt(downloadTask, 1, 2, 2, 0))
+        {
+            telemetry.CompleteDownloadAttempt(attempt, 12.5, 1024, 45);
+            attempt.ShouldNotBeNull().GetTagItem(TelemetryProperty.Downloads.FirstProgressMilliseconds).ShouldBe(12.5);
+            attempt.GetTagItem(TelemetryProperty.Downloads.TransferredBytes).ShouldBe(1024L);
+            attempt.GetTagItem(TelemetryProperty.Downloads.TransferDurationMilliseconds).ShouldBe(45d);
+        }
+        using (var attempt = telemetry.StartDashDownloadAttempt(downloadTask, 0))
+        {
+            telemetry.CompleteDownloadAttempt(attempt, null, 0, 0);
+            attempt.ShouldNotBeNull().GetTagItem(TelemetryProperty.Downloads.FirstProgressMilliseconds).ShouldBeNull();
+            attempt.GetTagItem(TelemetryProperty.Downloads.TransferredBytes).ShouldBe(0L);
+        }
         using var activity = telemetry.StartMoveDownloadFile(downloadTask, false, TelemetryRetentionReason.Destination);
 
         // Assert

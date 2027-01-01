@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Reactive;
 using System.Reactive.Disposables;
@@ -26,6 +27,9 @@ public class DashPlexDownloadClient : IPlexDownloadClient
     private string? _dashOutputFilePath;
     private (long Length, DateTime LastWriteTimeUtc)? _outputBeforeRun;
     private long _effectiveSpeedLimitBytes;
+    private long _attemptStarted;
+    private long _attemptBytesReceived;
+    private long _firstProgress;
     private readonly CompositeDisposable _subscriptions = new();
     private readonly Subject<Unit> _destroy = new();
     private TaskCompletionSource<Result>? _terminalWorkCompletion;
@@ -216,6 +220,8 @@ public class DashPlexDownloadClient : IPlexDownloadClient
         using var attemptActivity = _telemetry.StartDashDownloadAttempt(downloadTask, _effectiveSpeedLimitBytes);
         if (cancellationToken.IsCancellationRequested)
             return ResultExtensions.TaskIsCancelled(nameof(Start));
+        if (attemptActivity is not null)
+            _attemptStarted = Stopwatch.GetTimestamp();
 
         var dashStartTask = _dashWrapper.StartAsync(options);
         try
@@ -234,6 +240,19 @@ public class DashPlexDownloadClient : IPlexDownloadClient
                 return stopResult;
 
             return ResultExtensions.TaskIsCancelled(nameof(Start));
+        }
+        finally
+        {
+            if (attemptActivity is not null)
+            {
+                var first = Volatile.Read(ref _firstProgress);
+                _telemetry.CompleteDownloadAttempt(
+                    attemptActivity,
+                    first == 0 ? null : Stopwatch.GetElapsedTime(_attemptStarted, first).TotalMilliseconds,
+                    Volatile.Read(ref _attemptBytesReceived),
+                    first == 0 ? 0 : Stopwatch.GetElapsedTime(first).TotalMilliseconds
+                );
+            }
         }
     }
 
@@ -370,6 +389,13 @@ public class DashPlexDownloadClient : IPlexDownloadClient
                 .Progress.TakeUntil(_destroy)
                 .Subscribe(progress =>
                 {
+                    if (_attemptStarted != 0 && progress.DownloadedBytes > 0)
+                    {
+                        if (_firstProgress == 0)
+                            _firstProgress = Stopwatch.GetTimestamp();
+                        _attemptBytesReceived = Math.Max(_attemptBytesReceived, progress.DownloadedBytes);
+                    }
+
                     var estimate = new DownloadTaskProgress
                     {
                         LifecycleRevision = revision,

@@ -354,8 +354,8 @@ public sealed partial class Telemetry
     public void ConnectionCheckFinished(int serverId, Result<List<PlexServerStatus>> result)
     {
         var statuses = result.ValueOrDefault;
-        var hasStatuses = statuses is { Count: > 0 };
-        var allUnhealthy = hasStatuses && statuses!.All(status => !status.IsSuccessful);
+        var reachable = statuses?.Count(status => status.IsSuccessful) ?? 0;
+        var allUnhealthy = statuses is { Count: > 0 } && reachable == 0;
         var outcome =
             result.IsCancelled ? TelemetryOutcome.Cancelled
             : allUnhealthy ? TelemetryOutcome.Succeeded
@@ -364,19 +364,21 @@ public sealed partial class Telemetry
                     : TelemetryOutcome.Rejected
             : TelemetryOutcome.Succeeded;
         var health =
-            !hasStatuses ? TelemetryHealth.Unknown
-            : statuses!.Any(status => status.IsSuccessful) ? TelemetryHealth.Healthy
-            : TelemetryHealth.Unhealthy;
-
-        Capture(
-            TelemetryEvent.PlexConnectionCheckFinished,
-            new Dictionary<string, object>
-            {
-                [TelemetryProperty.ServerId] = serverId,
-                [TelemetryProperty.Outcome] = outcome.ToString(),
-                [TelemetryProperty.Health] = health.ToString(),
-            }
-        );
+            allUnhealthy ? TelemetryHealth.Unhealthy
+            : reachable > 0 ? TelemetryHealth.Healthy
+            : TelemetryHealth.Unknown;
+        var properties = new Dictionary<string, object>
+        {
+            [TelemetryProperty.ServerId] = serverId,
+            [TelemetryProperty.Outcome] = outcome.ToString(),
+            [TelemetryProperty.Health] = health.ToString(),
+        };
+        if (statuses is not null)
+        {
+            properties[TelemetryProperty.Accounts.ConnectionCount] = statuses.Count;
+            properties[TelemetryProperty.Accounts.ReachableCount] = reachable;
+        }
+        Capture(TelemetryEvent.PlexConnectionCheckFinished, properties);
     }
 
     /// <inheritdoc/>

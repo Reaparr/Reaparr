@@ -289,13 +289,32 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                         }
                     }
 
+                    var started = Stopwatch.GetTimestamp();
+                    long attemptBytesReceived = 0;
+                    double? firstProgressMs = null;
+                    var resumedBytes = attemptActivity is null ? 0 : snapshot?.Chunks.Sum(chunk => chunk.Position) ?? 0;
                     var progressGate = new Lock();
                     var writer = (Pending: (DownloadProgressChangedEventArgs?)null, Completed: false);
                     void OnProgress(object? sender, DownloadProgressChangedEventArgs args)
                     {
                         lock (progressGate)
-                            if (!writer.Completed)
-                                writer.Pending = args;
+                        {
+                            if (writer.Completed)
+                                return;
+                            writer.Pending = args;
+                            if (attemptActivity is null)
+                                return;
+                            if (args.ReceivedBytesSize < resumedBytes)
+                                resumedBytes = 0;
+                            if (args.ReceivedBytesSize > resumedBytes)
+                            {
+                                firstProgressMs ??= Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                                attemptBytesReceived = Math.Max(
+                                    attemptBytesReceived,
+                                    args.ReceivedBytesSize - resumedBytes
+                                );
+                            }
+                        }
                     }
 
                     void FlushProgress()
@@ -387,6 +406,16 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                         CloseProgress(discardPending: false);
                         // Drain the last writer event before a retry or status transition can discard it.
                         FlushProgress();
+                        if (attemptActivity is not null)
+                            _telemetry.CompleteDownloadAttempt(
+                                attemptActivity,
+                                firstProgressMs,
+                                attemptBytesReceived,
+                                firstProgressMs is null
+                                    ? 0
+                                    : Stopwatch.GetElapsedTime(started).TotalMilliseconds - firstProgressMs.Value
+                            );
+
                         if (downloadResult.IsCancelledOrFailed)
                             return await HandleTransferFailureAsync(
                                 downloadResult,

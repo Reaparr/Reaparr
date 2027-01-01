@@ -56,6 +56,7 @@ public sealed class GetMediaOverviewOtherVideoCommandHandler
         var sort = options.ResolveSort();
         if (sort is null)
         {
+            timing.RecordSnapshotPath("canonical", "unsupported_sort");
             var mediaResult = await _commandExecutor.Send(
                 new GetOtherVideoMediaByTypeCommand(filter),
                 cancellationToken
@@ -73,6 +74,7 @@ public sealed class GetMediaOverviewOtherVideoCommandHandler
         timing.RecordPhase("ResolveLibraries");
         if (allowedLibraryIds.Count == 0)
         {
+            timing.RecordSnapshotPath("empty", "no_allowed_libraries");
             return Result.Ok(
                 new PagedMediaQueryResult
                 {
@@ -94,6 +96,7 @@ public sealed class GetMediaOverviewOtherVideoCommandHandler
         )
         {
             timing.RecordPhase("SnapshotMissing");
+            timing.RecordSnapshotPath("canonical", "snapshot_missing");
             var mediaResult = await _commandExecutor.Send(
                 new GetOtherVideoMediaByTypeCommand(filter),
                 cancellationToken
@@ -103,6 +106,7 @@ public sealed class GetMediaOverviewOtherVideoCommandHandler
         }
 
         timing.RecordPhase("SnapshotExists");
+        timing.RecordSnapshotPath("snapshot");
 
         var candidates = context
             .PlexOtherVideos.ApplyFilter(options)
