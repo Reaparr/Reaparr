@@ -1,7 +1,25 @@
 import { orderBy } from 'lodash-es';
-import type { BaseResultDTO, PlexServerConnectionDTO } from '@dto';
-import { SortDirection } from '@dto';
+import type { BaseResultDTO, PlexLibraryDTO, PlexServerConnectionDTO } from '@dto';
+import { PlexMediaType, SortDirection } from '@dto';
 import { getSortOrder } from './useFlexQueryDsl';
+
+export function sortPlexLibraries(libraries: PlexLibraryDTO[]): PlexLibraryDTO[] {
+	return orderBy(libraries, [
+		(library) => getLibraryTypeSortOrder(library.type),
+		(library) => library.title.toLocaleLowerCase(),
+	]);
+}
+
+function getLibraryTypeSortOrder(type: PlexMediaType): number {
+	switch (type) {
+		case PlexMediaType.Movie:
+			return 0;
+		case PlexMediaType.TvShow:
+			return 1;
+		default:
+			return 2;
+	}
+}
 
 export function sortPlexServerConnections(connections: PlexServerConnectionDTO[]) {
 	const keysOrder: (keyof PlexServerConnectionDTO)[] = ['local', 'isPlexTvConnection'];

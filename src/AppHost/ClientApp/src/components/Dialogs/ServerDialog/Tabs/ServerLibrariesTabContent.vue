@@ -52,6 +52,7 @@ import { get, set } from '@vueuse/core';
 import { useSubscription } from '@vueuse/rxjs';
 import type { PlexLibraryDTO, PlexServerDTO } from '@dto';
 import { useFolderPathStore, useLibraryStore } from '@store';
+import { sortPlexLibraries } from '@composables';
 
 const props = defineProps<{
 	plexServer: PlexServerDTO | null;
@@ -63,7 +64,7 @@ const updatingLibraryIds = ref<number[]>([]);
 const folderPathStore = useFolderPathStore();
 const libraryStore = useLibraryStore();
 
-const libraries = computed(() => get(props.plexLibraries));
+const libraries = computed(() => sortPlexLibraries(props.plexLibraries));
 
 function getDefaultDestination(libraryId: number): { id: number; displayName: string } {
 	const library = props.plexLibraries.find((x) => x.id === libraryId);
