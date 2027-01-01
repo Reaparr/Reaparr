@@ -376,12 +376,18 @@ public class RestartDownloadTaskCommandUnitTests : BaseCommandUnitTest<RestartDo
             DestinationSource = DownloadDestinationSource.Library,
             KeepCompletedInDownloadFolder = keepInDownloads,
         };
-        db.Entry(file).CurrentValues.SetValues(new { DirectoryMeta = before });
-        file.PlexServerId = movie.PlexServerId;
-        file.PlexLibraryId = movie.PlexLibraryId;
-        file.PlexApiRatingKey = movie.PlexApiRatingKey;
-        file.PlexApiMediaId = source.PlexApiMediaId;
-        file.PlexApiPartId = source.PlexApiPartId;
+        db.Entry(file)
+            .CurrentValues.SetValues(
+                new
+                {
+                    DirectoryMeta = before,
+                    movie.PlexServerId,
+                    movie.PlexLibraryId,
+                    movie.PlexApiRatingKey,
+                    source.PlexApiMediaId,
+                    source.PlexApiPartId,
+                }
+            );
         file.FileName = source.GetFileName;
         file.Title = source.GetFileName;
         file.DownloadStatus = initialStatus;
