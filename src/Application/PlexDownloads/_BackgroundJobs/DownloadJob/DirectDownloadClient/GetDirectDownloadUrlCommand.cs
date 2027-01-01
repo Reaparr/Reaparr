@@ -73,6 +73,19 @@ public class GetDirectDownloadUrlCommandHandler
         var initialProbeResult = await initialProbeTask;
         if (initialProbeResult.IsFailed)
         {
+            // A successful alternative can finish while the default probe exhausts its retries.
+            // Never extend the probe deadline or replace the original failure with a fallback error.
+            if (
+                !initialProbeResult.IsCancelled
+                && initialProbeResult.IsServerUnreachable()
+                && fallbackProbeTask.IsCompletedSuccessfully
+            )
+            {
+                var alternative = await fallbackProbeTask;
+                if (alternative.IsSuccess && alternative.Value.IsMedia && !cancellationToken.IsCancellationRequested)
+                    return Result.Ok(new GetDirectDownloadUrlResult(downloadUrlWithFlag, plexServerToken));
+            }
+
             await fallbackProbeCancellationTokenSource.CancelAsync();
             return initialProbeResult.ToResult();
         }
@@ -198,7 +211,18 @@ public class GetDirectDownloadUrlCommandHandler
             return ResultExtensions.TaskIsCancelled(nameof(ProbeDownloadUrl)).ToResult<ProbeResult>();
         if (probeTimeout.IsCancellationRequested)
             return ProbeTimedOut();
-        return Result.Ok(new ProbeResult(response.StatusCode, response.IsSuccessStatusCode, passRequired));
+        var mediaType = response.Content.Headers.ContentType?.MediaType;
+        var isMedia =
+            response.StatusCode is HttpStatusCode.OK or HttpStatusCode.PartialContent
+            && response.Content.Headers.ContentLength != 0
+            && mediaType is not null
+            && (
+                mediaType.StartsWith("video/", StringComparison.OrdinalIgnoreCase)
+                || mediaType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase)
+                || mediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase)
+                || mediaType.Equals("application/octet-stream", StringComparison.OrdinalIgnoreCase)
+            );
+        return Result.Ok(new ProbeResult(response.StatusCode, response.IsSuccessStatusCode, passRequired, isMedia));
     }
 
     private static Result<ProbeResult> ProbeTimedOut() =>
@@ -230,5 +254,10 @@ public class GetDirectDownloadUrlCommandHandler
         }
     }
 
-    private sealed record ProbeResult(HttpStatusCode StatusCode, bool IsSuccessStatusCode, bool PassRequired);
+    private sealed record ProbeResult(
+        HttpStatusCode StatusCode,
+        bool IsSuccessStatusCode,
+        bool PassRequired,
+        bool IsMedia
+    );
 }

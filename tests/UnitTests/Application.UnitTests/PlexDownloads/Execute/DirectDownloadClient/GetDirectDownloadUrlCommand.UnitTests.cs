@@ -512,7 +512,60 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
     }
 
     [Test]
-    public async Task ShouldReturnFailedResult_AfterConfiguredTransientRetriesAreExhausted()
+    [Arguments(HttpStatusCode.InternalServerError, "video/mp4", true)]
+    [Arguments(HttpStatusCode.BadGateway, "audio/mpeg", true)]
+    [Arguments(HttpStatusCode.ServiceUnavailable, "application/octet-stream", true)]
+    [Arguments(HttpStatusCode.GatewayTimeout, "image/jpeg", true)]
+    [Arguments(HttpStatusCode.RequestTimeout, "video/mp4", true)]
+    [Arguments(HttpStatusCode.InternalServerError, "text/html", false)]
+    [Arguments(HttpStatusCode.InternalServerError, "application/json", false)]
+    [Arguments(HttpStatusCode.InternalServerError, null, false)]
+    [Arguments(HttpStatusCode.NotFound, "video/mp4", false)]
+    public async Task ShouldSelectOnlyMediaFallback_WhenDefaultProbeFails(
+        HttpStatusCode status,
+        string? contentType,
+        bool recover
+    )
+    {
+        await SetupDatabase(90216, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexAccountCount = 1;
+            config.MovieDownloadTasksCount = 1;
+        });
+        var file = await IDbContext.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        var handler = new SequenceStatusCodeHandler(status, HttpStatusCode.OK)
+        {
+            FallbackBody = "payload",
+            FallbackContentType = contentType,
+        };
+        using var client = new HttpClient(handler);
+        Mock.Mock<IHttpClientFactory>().Setup(x => x.CreateClient(It.IsAny<string>())).Returns(client);
+
+        var result = await CreateSut()
+            .ExecuteAsync(
+                new GetDirectDownloadUrlCommand(file.PlexServerId, file.PlexLibraryId, file.FileLocationUrl),
+                CancellationToken
+            );
+
+        handler.RequestCount.ShouldBe(2);
+        Mock.Mock<IEventPublisher>().VerifyNoOtherCalls();
+        result.IsSuccess.ShouldBe(recover);
+        if (recover)
+        {
+            result.Errors.ShouldBeEmpty();
+            var query = System.Web.HttpUtility.ParseQueryString(new Uri(result.Value.DownloadUrl).Query);
+            query["download"].ShouldBe("1");
+            query["X-Plex-Token"].ShouldBe(result.Value.PlexServerToken.AuthToken);
+        }
+        else
+            result.ToResult().FindStatusCode().ShouldBe((int)status);
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldUseOnlyReadyMediaFallback_AfterConfiguredTransientRetriesAreExhausted(bool ready)
     {
         // Arrange
         await SetupDatabase(90205, config =>
@@ -523,7 +576,7 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
         });
 
         var downloadTask = await IDbContext.DownloadTaskMovieFile.FirstAsync(CancellationToken);
-        var handler = new ExhaustedTransientRetryHandler();
+        var handler = new ExhaustedTransientRetryHandler(ready);
         var retryHandler = new DefaultHttpClientRetryHandler(new LoggerConfiguration().CreateLogger())
         {
             InnerHandler = handler,
@@ -547,7 +600,14 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
         );
 
         // Assert
-        result.IsFailed.ShouldBeTrue();
+        result.IsSuccess.ShouldBe(ready);
+        if (ready)
+        {
+            result.Errors.ShouldBeEmpty();
+            result.Value.DownloadUrl.ShouldContain("download=1");
+        }
+        else
+            result.ToResult().FindStatusCode().ShouldBe(500);
         handler.DefaultProbeRequestCount.ShouldBe(4);
         handler.FallbackProbeRequestCount.ShouldBe(1);
         Mock.Mock<IHttpClientFactory>().Verify(x => x.CreateClient(It.IsAny<string>()), Times.Once());
@@ -713,6 +773,7 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
         public int RequestCount => Tokens.Count;
         public string? InitialBody { get; init; }
         public string? FallbackBody { get; init; }
+        public string? FallbackContentType { get; init; } = "text/plain";
 
         protected override Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
@@ -732,7 +793,13 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
             var response = new HttpResponseMessage(statusCode) { RequestMessage = request };
             var body = RequestCount == 1 ? InitialBody : FallbackBody;
             if (body is not null)
+            {
                 response.Content = new StringContent(body);
+                if (RequestCount == 2)
+                    response.Content.Headers.ContentType = FallbackContentType is null
+                        ? null
+                        : new(FallbackContentType);
+            }
             return Task.FromResult(response);
         }
     }
@@ -826,7 +893,7 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
         }
     }
 
-    private sealed class ExhaustedTransientRetryHandler : HttpMessageHandler
+    private sealed class ExhaustedTransientRetryHandler(bool ready) : HttpMessageHandler
     {
         public int DefaultProbeRequestCount { get; private set; }
 
@@ -842,6 +909,12 @@ public class GetDirectDownloadUrlCommandUnitTests : BaseUnitTest<GetDirectDownlo
             if (hasDownloadFlag)
             {
                 FallbackProbeRequestCount++;
+                if (ready)
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        RequestMessage = request,
+                        Content = new ByteArrayContent([1]) { Headers = { ContentType = new("video/mp4") } },
+                    };
 
                 await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
 
