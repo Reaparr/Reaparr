@@ -1049,6 +1049,11 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
         DownloadPackage? capturedPackage = null;
         var fileMock = new Mock<IFile>();
         var resumePackage = MakeDownloadPackage(downloadTask.DataTotal);
+        var attempt = new Activity("DirectDownloadAttempt");
+        Mock.Mock<ITelemetry>()
+            .Setup(x => x.StartDirectDownloadAttempt(It.Is<DownloadTaskFileBase>(task => task.Id == downloadTask.Id), 1, 1, 1, 1000L * 1024))
+            .Returns(attempt)
+            .Verifiable(Times.Once());
 
         var downloadServiceMock = new Mock<IDownloadService>();
         downloadServiceMock.Setup(x => x.Clear()).Returns(Task.CompletedTask);
@@ -1105,6 +1110,12 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
+
+        result.Errors.Count.ShouldBe(0);
+        var savedBytes = shouldResume ? downloadTask.DataTotal / 2 : 0;
+        Mock.Mock<ITelemetry>().Verify();
+        Mock.Mock<ITelemetry>()
+            .Verify(x => x.CompleteDownloadAttempt(attempt, null, downloadTask.DataTotal - savedBytes, 0), Times.Once());
 
         // A snapshot without chunks cannot be resumed by Downloader because it calculates zero concurrent tasks.
         downloadServiceMock.Verify(
@@ -1227,6 +1238,15 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
                         downloadServiceMock.Object,
                         new AsyncCompletedEventArgs(null, false, fakePackage)
                     );
+                    downloadServiceMock.Raise(
+                        x => x.DownloadProgressChanged += null,
+                        downloadServiceMock.Object,
+                        new DownloadProgressChangedEventArgs("Main")
+                        {
+                            TotalBytesToReceive = downloadTask.DataTotal,
+                            ReceivedBytesSize = downloadTask.DataTotal,
+                        }
+                    );
                     return Task.CompletedTask;
                 }
             );
@@ -1240,6 +1260,7 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
+        result.Errors.Count.ShouldBe(0);
 
         Mock.Mock<ITelemetry>()
             .Verify(
@@ -1247,7 +1268,7 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
                     x.CompleteDownloadAttempt(
                         attempt,
                         It.Is<double?>(ms => ms >= 0),
-                        downloadTask.DataTotal / 2,
+                        downloadTask.DataTotal,
                         It.Is<double>(ms => ms >= 0)
                     ),
                 Times.Once()
