@@ -52,6 +52,7 @@ internal sealed class LibraryPaging
     private readonly ConcurrentDictionary<int, int> _retrySizes = new(1, MAX_EPISODE_REQUESTS);
     private readonly Queue<(int Offset, int Size, Task<Result<LibrarySectionListingResponse>> Response)> _pending =
         new();
+    private Result<LibrarySectionListingResponse>? _failure;
 
     public LibraryPaging(
         GetAllMediaByTypeFromPlexApiCommand command,
@@ -135,7 +136,6 @@ internal sealed class LibraryPaging
         var cleanPages = 0;
         var queuedThrough = 0;
         var recoverAfter = 0;
-        Result<LibrarySectionListingResponse>? failure = null;
 
         async Task<Result<LibrarySectionListingResponse>> FetchAsync(int start, int size)
         {
@@ -151,7 +151,7 @@ internal sealed class LibraryPaging
                     cancellationToken: requests.Token
                 )
                 .ToResponse();
-            if (response.IsCancelledOrFailed && Interlocked.CompareExchange(ref failure, response, null) is null)
+            if (response.IsCancelledOrFailed && Interlocked.CompareExchange(ref _failure, response, null) is null)
             {
                 if (response.Has408RequestTimeout() || response.Has504GatewayTimeoutError())
                     _log.Here()
@@ -181,7 +181,7 @@ internal sealed class LibraryPaging
             }
 
             var pageResponse = prefetched ? await _pending.Dequeue().Response : await FetchAsync(offset, requestedSize);
-            var failedPage = Volatile.Read(ref failure);
+            var failedPage = Volatile.Read(ref _failure);
             if (ct.IsCancellationRequested || failedPage is { IsCancelled: true })
                 return ResultExtensions.TaskIsCancelled(nameof(GetAllMediaByTypeFromPlexApiCommand)).LogIfFailed();
             if (failedPage is not null)
