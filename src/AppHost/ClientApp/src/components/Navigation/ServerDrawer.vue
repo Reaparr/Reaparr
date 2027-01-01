@@ -117,7 +117,7 @@
 
 <script setup lang="ts">
 import Log from 'consola';
-import { SortDirection, type PlexLibraryDTO, PlexMediaType } from '@dto';
+import { type PlexLibraryDTO, PlexMediaType } from '@dto';
 import {
 	useLibraryStore,
 	useServerStore,
@@ -125,8 +125,7 @@ import {
 	useServerConnectionStore,
 	useAccountStore,
 } from '@store';
-import { orderBy } from 'lodash-es';
-import { getSortOrder } from '@composables';
+import { sortPlexLibraries } from '@composables';
 import { useI18n } from '#imports';
 
 const { t } = useI18n();
@@ -144,21 +143,7 @@ function isActiveLibrary(libraryId: number): boolean {
 	return currentLibraryId !== undefined && Number(currentLibraryId) === libraryId;
 }
 function filterLibraries(plexServerId: number): PlexLibraryDTO[] {
-	return orderBy(
-		libraryStore.getLibrariesByServerId(plexServerId),
-		[(library) => getLibraryTypeSortOrder(library.type), (library) => library.title.toLocaleLowerCase()],
-		[getSortOrder(SortDirection.Asc), getSortOrder(SortDirection.Asc)],
-	);
-}
-function getLibraryTypeSortOrder(type: PlexMediaType): number {
-	switch (type) {
-		case PlexMediaType.Movie:
-			return 0;
-		case PlexMediaType.TvShow:
-			return 1;
-		default:
-			return 2;
-	}
+	return sortPlexLibraries(libraryStore.getLibrariesByServerId(plexServerId));
 }
 function isServerSyncing(serverId: number): boolean {
 	const libraries = filterLibraries(serverId);
