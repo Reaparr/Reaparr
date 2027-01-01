@@ -1,6 +1,8 @@
 using System.Net;
 using Reaparr.Application.Contracts;
 using Reaparr.PlexApi.Contracts;
+using Serilog.Events;
+using Serilog.Sinks.TestCorrelator;
 
 namespace Reaparr.PlexApi.UnitTests;
 
@@ -25,6 +27,10 @@ public class GetAllMediaEpisodesCommandHandlerUnitTests : BaseCommandUnitTest<Ge
 
     [Test]
     [Arguments("overlap")]
+    [Arguments("confirmed-tail")]
+    [Arguments("missing-total")]
+    [Arguments("overstated-total")]
+    [Arguments("unique-count-only")]
     [Arguments("empty")]
     [Arguments("cancelled")]
     [Arguments("unavailable")]
@@ -41,7 +47,12 @@ public class GetAllMediaEpisodesCommandHandlerUnitTests : BaseCommandUnitTest<Ge
             Episode(2, "Duplicate", "Other.mkv"),
             Episode(7, "Third", "Example.S01E07.mkv"),
         };
-        var total = scenario == "empty" ? 0 : rows.Length;
+        using var logs = TestCorrelator.CreateContext();
+        var tail = scenario is "confirmed-tail" or "missing-total" or "overstated-total" or "unique-count-only";
+        var total =
+            scenario == "empty" ? 0
+            : tail ? 6
+            : rows.Length;
         var requests = new List<(int Start, int Size)>();
         var received = new List<int>();
         var transport = PlexApiHttpClientFixture.CreateStrictHandler(
@@ -64,11 +75,23 @@ public class GetAllMediaEpisodesCommandHandlerUnitTests : BaseCommandUnitTest<Ge
 
                 var page =
                     start == 2 && scenario == "truncated" ? [] : rows.Skip(start).Take(Math.Min(size, 2)).ToArray();
+                if (start == 4 && scenario == "missing-total")
+                    return Task.FromResult(
+                        new { MediaContainer = new { offset = start, size = 0 } }.ToJsonHttpResponse(
+                            request,
+                            HttpStatusCode.OK
+                        )
+                    );
                 var response = new
                 {
                     MediaContainer = new
                     {
-                        totalSize = total,
+                        totalSize = (start, scenario) switch
+                        {
+                            (4, "confirmed-tail") => 4,
+                            (4, "unique-count-only") => 3,
+                            _ => total,
+                        },
                         offset = start,
                         size = page.Length,
                         Metadata = page,
@@ -110,13 +133,13 @@ public class GetAllMediaEpisodesCommandHandlerUnitTests : BaseCommandUnitTest<Ge
             )
             .Callback<int, LibraryProgressItem>((_, item) => received.Add(item.Received))
             .Returns(Task.CompletedTask)
-            .Verifiable(Times.Exactly(scenario == "overlap" ? 2 : 1));
+            .Verifiable(Times.Exactly(tail || scenario == "overlap" ? 2 : 1));
 
         // Act
         var result = await TestHandlerExecuteAsync<List<PlexTvShowEpisode>>(new GetAllMediaEpisodesCommand(library));
 
         // Assert
-        if (scenario == "overlap")
+        if (scenario is "overlap" or "confirmed-tail")
         {
             result.IsSuccess.ShouldBeTrue(result.ToString());
             result.Errors.Count.ShouldBe(0);
@@ -170,10 +193,41 @@ public class GetAllMediaEpisodesCommandHandlerUnitTests : BaseCommandUnitTest<Ge
             result.IsCancelled.ShouldBe(scenario == "cancelled");
             result.Has503ServiceUnavailableError().ShouldBe(scenario == "unavailable");
             result.Errors.Count.ShouldBe(scenario == "unavailable" ? 2 : 1);
-            received.ShouldBe([2]);
+            received.ShouldBe(tail ? new[] { 2, 3 } : [2]);
         }
 
-        (int, int)[] windows = scenario == "empty" ? [(0, 0)] : [(0, 0), (0, 4), (2, 2)];
+        var diagnostics = TestCorrelator
+            .GetLogEventsFromContextId(logs.Id)
+            .Where(e => e.Level == LogEventLevel.Error && e.Properties.ContainsKey("RequestedOffset"));
+        if (scenario is "missing-total" or "overstated-total" or "unique-count-only" or "truncated")
+        {
+            var diagnostic = diagnostics.Single();
+            diagnostic.GetStringProperty("MediaType").ShouldBe("Episode");
+            diagnostic.GetIntProperty("PlexLibraryId").ShouldBe(library.Id);
+            diagnostic.GetIntProperty("RequestedOffset").ShouldBe(tail ? 4 : 2);
+            diagnostic.GetIntProperty("RequestedPageSize").ShouldBe(2);
+            diagnostic.GetIntProperty("ReturnedOffset").ShouldBe(tail ? 4 : 2);
+            diagnostic.GetIntProperty("ReturnedSize").ShouldBe(0);
+            diagnostic.GetIntProperty("PreviousTotalSize").ShouldBe(total);
+            diagnostic.GetIntProperty("ReceivedRows").ShouldBe(tail ? 4 : 2);
+            diagnostic.GetIntProperty("UniqueItems").ShouldBe(tail ? 3 : 2);
+            int? reported = scenario switch
+            {
+                "missing-total" => null,
+                "unique-count-only" => 3,
+                _ => total,
+            };
+            diagnostic.Properties["ReportedTotalSize"].ShouldBeOfType<ScalarValue>().Value.ShouldBe(reported);
+        }
+        else
+            diagnostics.ShouldBeEmpty();
+
+        (int, int)[] windows = scenario switch
+        {
+            "empty" => [(0, 0)],
+            _ when tail => [(0, 0), (0, 6), (2, 4), (4, 2)],
+            _ => [(0, 0), (0, 4), (2, 2)],
+        };
         requests.ShouldBe(windows);
         Mock.Mock<IPlexApiClientFactory>().Verify();
         progress.Verify();

@@ -182,14 +182,28 @@ internal sealed class LibraryPaging
 
             if (page.Metadata is not { Count: > 0 } items)
             {
-                // Valid live deletion can shrink the library right to the already-read boundary on the final tail page.
-                if (_offset > 0 && page.TotalSize == _offset && mediaList.Count >= _offset)
+                // Plex counts raw rows, including duplicates, when confirming a shortened inventory.
+                if (_offset > 0 && page.TotalSize == _offset)
                 {
                     totalSize = _offset;
                     break;
                 }
 
-                return Result.Fail<List<T>>("Plex returned no usable library media").LogIfFailed();
+                _log.Here()
+                    .Error(
+                        "Unexpected empty {MediaType} page for Plex library {PlexLibraryId}: requested offset {RequestedOffset} size {RequestedPageSize}, returned offset {ReturnedOffset} size {ReturnedSize}, reported total {ReportedTotalSize}, previous total {PreviousTotalSize}, received {ReceivedRows} rows ({UniqueItems} unique)",
+                        mediaType,
+                        plexLibrary.Id,
+                        _offset,
+                        _pageSize,
+                        page.Offset,
+                        page.Size,
+                        page.TotalSize,
+                        totalSize,
+                        _offset,
+                        mediaList.Count
+                    );
+                return Result.Fail<List<T>>("Plex returned no usable library media");
             }
 
             var previousCount = mediaList.Count;
