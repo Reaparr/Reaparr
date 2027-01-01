@@ -1,4 +1,4 @@
-import { describe, beforeAll, beforeEach, test, expect } from 'vitest';
+import { describe, beforeAll, beforeEach, test, expect, vi } from 'vitest';
 import { createPinia, setActivePinia } from 'pinia';
 import { baseSetup, baseVars, getAxiosMock, subscribeSpyTo } from '@services-test-base';
 import { DownloadStatus, PlexMediaType, type DownloadPatchMessagePackDTO, type ServerDownloadProgressDTO } from '@dto';
@@ -220,6 +220,7 @@ describe('DownloadStore reconnect snapshots', () => {
 	});
 
 	test('Should retain the queue and live patches after a failed reconnect without retrying automatically', async () => {
+		const measured = vi.spyOn(useNuxtApp().$telemetry, 'performanceMeasured').mockClear();
 		// Arrange
 		const store = useDownloadStore();
 		mock.onGet(url).reply(200, generateResultDTO({ downloads: queue(), patchSequenceByServer: {} }));
@@ -245,6 +246,7 @@ describe('DownloadStore reconnect snapshots', () => {
 
 		// Assert
 		expect(reconnect.getLastValue()?.isSuccess).toBe(false);
+		expect(measured).toHaveBeenCalledExactlyOnceWith('reconnect_snapshot', 'Failed', expect.any(Number), 3);
 		expect(store.serverDownloads[0]!.downloads.map(({ id, status }) => ({ id, status }))).toEqual([
 			{ id: 'current', status: DownloadStatus.Downloading }, { id: 'removed', status: DownloadStatus.Queued },
 		]);
@@ -262,6 +264,7 @@ describe('DownloadStore reconnect snapshots', () => {
 	});
 
 	test('Should reject an old-session snapshot and buffered patches after reset', async () => {
+		const measured = vi.spyOn(useNuxtApp().$telemetry, 'performanceMeasured').mockClear();
 		// Arrange
 		const store = useDownloadStore();
 		mock.onGet(url).reply(200, generateResultDTO({ downloads: queue(), patchSequenceByServer: {} }));
@@ -276,6 +279,7 @@ describe('DownloadStore reconnect snapshots', () => {
 		await subscribeSpyTo(store.fetchDownloadList()).onComplete();
 		old.resolve([200, generateResultDTO({ downloads: queue(DownloadStatus.Downloading), patchSequenceByServer: {} })]);
 		await reconnect.onComplete();
+		expect(measured).not.toHaveBeenCalled();
 		store.updateDownloadPatch(patch(1, DownloadStatus.Stopped));
 
 		// Assert

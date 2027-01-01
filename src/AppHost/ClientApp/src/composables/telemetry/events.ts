@@ -1,4 +1,6 @@
 export enum FrontendTelemetryEvent {
+	FrontendPerformanceMeasured = 'FrontendPerformanceMeasured',
+	FrontendServerCompatibilityObserved = 'FrontendServerCompatibilityObserved',
 	FrontendFeatureExposed = 'FrontendFeatureExposed',
 	FrontendMediaInfoLoaded = 'FrontendMediaInfoLoaded',
 	FrontendMediaInteraction = 'FrontendMediaInteraction',

@@ -426,14 +426,29 @@ if (props.plexServer.isEnabled) {
 		if (get(capabilities) === undefined) set(capabilities, result.isSuccess ? result.value ?? null : null);
 	}));
 	if (get(online)) refreshCapabilities();
-	else watch(() => get(online) === true, refreshCapabilities, { once: true });
+	else {
+		reportCompatibility(null);
+		watch(() => get(online) === true, refreshCapabilities, { once: true });
+	}
 } else {
 	set(capabilities, null);
 }
 
+function reportCompatibility(live: PlexServerCapabilitiesDTO | null, durationMs?: number) {
+	const route = get(downloadConnection);
+	const preference = get(preferred);
+	telemetry.serverCompatibilityObserved(props.plexServer, route, get(connections).length, get(reachable),
+		!!preference && !!route && preference.id !== route.id, get(ownerPass), live, durationMs);
+}
+
 function refreshCapabilities() {
-	useSubscription(serverStore.getServerCapabilities(props.plexServer.id).subscribe((result) => {
-		if (result.isSuccess && result.value) set(capabilities, result.value);
+	const started = performance.now();
+	const serverId = props.plexServer.id;
+	useSubscription(serverStore.getServerCapabilities(serverId).subscribe((result) => {
+		if (props.plexServer.id !== serverId) return;
+		const live = result.isSuccess ? result.value ?? null : null;
+		if (live) set(capabilities, live);
+		reportCompatibility(live, performance.now() - started);
 	}));
 }
 </script>

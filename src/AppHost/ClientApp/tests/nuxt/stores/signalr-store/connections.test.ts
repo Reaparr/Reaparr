@@ -20,6 +20,8 @@ interface MockHub {
 	on: (event: string, callback: (data: unknown) => void) => void;
 	off: (event: string) => void;
 	onreconnected: (callback: ReconnectedHandler) => void;
+	onreconnecting: (callback: ReconnectedHandler) => void;
+	reconnecting?: ReconnectedHandler;
 	reconnected?: ReconnectedHandler;
 	start: () => Promise<void>;
 	stop: () => Promise<void>;
@@ -455,23 +457,31 @@ describe('SignalrStore connections', () => {
 		mock.onGet('/api/Download').reply(200, generateResultDTO({ downloads: initial, patchSequenceByServer: {} }));
 		await subscribeSpyTo(signalrStore.setup()).onComplete();
 		await subscribeSpyTo(downloadStore.setup()).onComplete();
+		const measured = vi.spyOn(useNuxtApp().$telemetry, 'performanceMeasured').mockClear();
 		const oldDownloadHub = hubConnections.get('download')!;
 		mock.onGet('/api/Download').reply(200, generateResultDTO({ downloads: downloadQueue(DownloadStatus.Paused), patchSequenceByServer: {} }));
 		mock.resetHistory();
 
 		// Act
+		oldDownloadHub.reconnecting?.();
 		oldDownloadHub.reconnected?.();
 		await flushPromises();
 
 		// Assert
+		expect(measured.mock.calls).toEqual([
+			['download_reconnect', 'Succeeded', expect.any(Number)],
+			['reconnect_snapshot', 'Succeeded', expect.any(Number), 0],
+		]);
 		expect(downloadStore.serverDownloads[0]!.downloads[0]!.status).toBe(DownloadStatus.Paused);
 		expect(mock.history.get.filter((request) => request.url === '/api/Download')).toHaveLength(1);
 		await signalrStore.resetSession();
 		for (const name of hubConnections.keys()) hubConnections.set(name, createHub());
 		await subscribeSpyTo(signalrStore.setup()).onComplete();
 		mock.resetHistory();
+		oldDownloadHub.reconnecting?.();
 		oldDownloadHub.reconnected?.();
 		await flushPromises();
+		expect(measured).toHaveBeenCalledTimes(2);
 		expect(mock.history.get.filter((request) => request.url === '/api/Download')).toHaveLength(0);
 		expect(downloadStore.serverDownloads[0]!.downloads[0]!.status).toBe(DownloadStatus.Paused);
 		await signalrStore.resetSession();
@@ -645,6 +655,7 @@ function createHub(state = HubConnectionState.Disconnected): MockHub {
 		handlers: new Map<string, (data: unknown) => void>(),
 		on: vi.fn((event, callback) => { hub.handlers.set(event, callback); }),
 		off: vi.fn((event) => { hub.handlers.delete(event); }),
+		onreconnecting: (callback) => { hub.reconnecting = callback; },
 		onreconnected: (callback) => {
 			hub.reconnected = callback;
 		},

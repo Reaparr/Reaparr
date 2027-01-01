@@ -90,6 +90,7 @@ export const useSignalrStore = defineStore(StoreNames.SignalrStore, () => {
 	const libraryQueueRecoveryHubs = new Set<HubName.Progress | HubName.Notifications>();
 	let activeDownloadConnection: HubConnection | null = null;
 	let activeProgressConnection: HubConnection | null = null;
+	const telemetry = useTelemetry();
 
 	const actions = {
 		setup(): Observable<ISetupResult> {
@@ -264,7 +265,19 @@ export const useSignalrStore = defineStore(StoreNames.SignalrStore, () => {
 		activeDownloadConnection = connection;
 		connection.on(MessageTypes.ServerDownloadProgress, handleDownloadProgress);
 		connection.on(MessageTypes.DownloadPatch, handleDownloadPatch);
-		connection.onreconnected?.(() => recoverDownloadQueue(connection));
+		let disconnectedAt: number | undefined;
+		connection.onreconnecting?.(() => {
+			disconnectedAt = performance.now();
+		});
+		connection.onreconnected?.(() => {
+			if (activeDownloadConnection !== connection || connection.state !== HubConnectionState.Connected) return;
+			if (disconnectedAt !== undefined) {
+				telemetry.performanceMeasured('download_reconnect', 'Succeeded', performance.now() - disconnectedAt);
+				disconnectedAt = undefined;
+			}
+			downloadRecovery?.unsubscribe();
+			downloadRecovery = downloadStore.reconcileAfterReconnect().subscribe();
+		});
 
 		function handleDownloadProgress(rawData: ServerDownloadProgressMessagePackDTO | ServerDownloadProgressMessagePackTuple): void {
 			if (activeDownloadConnection !== connection) return;
@@ -280,12 +293,6 @@ export const useSignalrStore = defineStore(StoreNames.SignalrStore, () => {
 			if (activeDownloadConnection !== connection) return;
 			downloadStore.updateDownloadPatch(toDownloadPatchDTO(rawData));
 		}
-	}
-
-	function recoverDownloadQueue(connection: HubConnection): void {
-		if (activeDownloadConnection !== connection || connection.state !== HubConnectionState.Connected) return;
-		downloadRecovery?.unsubscribe();
-		downloadRecovery = useDownloadStore().reconcileAfterReconnect().subscribe();
 	}
 
 	function updateState<T>(propertyName: 'serverConnectionCheckStatusProgress', newObject: T, idName: keyof T): void {

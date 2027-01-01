@@ -245,6 +245,12 @@ const profileFlags = {
 	has_apprise_integration: true, has_webhook_integration: true, has_custom_download_paths: true,
 	has_multiple_plex_accounts: true, has_multiple_plex_servers: true, has_music_libraries: true,
 	has_photo_libraries: true, has_libraries: true, has_plex_servers: true, has_comparable_libraries: true,
+	has_owned_servers: true, has_shared_servers: true,
+};
+const profileBuckets = {
+	plex_server_count_bucket: ['0', '1', '2-5', '6-10', '11+'],
+	plex_library_count_bucket: ['0', '1-5', '6-15', '16+'],
+	media_item_count_bucket: ['0', '1-999', '1k-9k', '10k-99k', '100k+'],
 };
 const browserProperties: Record<string, true> = {
 	token: true, distinct_id: true, $anon_distinct_id: true, $user_id: true, $device_id: true, $is_identified: true,
@@ -474,6 +480,9 @@ function browserEventProperties(properties: CaptureResult['properties'], router:
 			if (route) output[key] = route;
 		} else if (event === '$set' && typeof value === 'boolean' && Object.hasOwn(profileFlags, key)) {
 			output[key] = value;
+		} else if (event === '$set' && typeof value === 'string' && Object.hasOwn(profileBuckets, key)
+			&& profileBuckets[key as keyof typeof profileBuckets].includes(value)) {
+			output[key] = value;
 		} else if (key === '$set' || key === '$set_once') {
 			if (value) output[key] = browserEventProperties(value, router, key);
 		} else if (key === '$browser_version' || key === '$initial_browser_version') {
@@ -527,22 +536,29 @@ export function sanitizeCapture(result: CaptureResult, router: Router): CaptureR
 	};
 }
 
-function featureProfile(): Record<keyof typeof profileFlags, boolean> {
+function featureProfile(): Record<keyof typeof profileFlags, boolean> & Record<keyof typeof profileBuckets, string> {
 	const providers = new Set<IntegrationType>();
 	for (const item of useIntegrationStore().items) {
 		if (item.enabled && item.configured) providers.add(item.type);
 	}
 	const servers = useServerStore().servers;
 	const ownership = new Map<number, boolean>();
+	let ownedCount = 0;
 	for (const server of servers) {
-		if (server.isEnabled) ownership.set(server.id, server.owned);
+		if (!server.isEnabled) continue;
+		ownership.set(server.id, server.owned);
+		if (server.owned) ownedCount++;
 	}
+	let libraryCount = 0;
+	let itemCount = 0;
 	const owned = new Set<PlexMediaType>();
 	const remote = new Set<PlexMediaType>();
 	for (const library of useLibraryStore().libraries) {
 		const isOwned = ownership.get(library.plexServerId);
 		if (!library.isEnabled || isOwned === undefined) continue;
 		(isOwned ? owned : remote).add(library.type);
+		libraryCount++;
+		itemCount += library.count;
 	}
 	return {
 		has_sonarr_integration: providers.has(IntegrationType.Sonarr),
@@ -554,6 +570,11 @@ function featureProfile(): Record<keyof typeof profileFlags, boolean> {
 			&& ![FolderType.DownloadFolder, FolderType.None, FolderType.Unknown].includes(path.folderType)),
 		has_multiple_plex_accounts: useAccountStore().accounts.length > 1,
 		has_multiple_plex_servers: servers.length > 1,
+		has_owned_servers: ownedCount > 0,
+		has_shared_servers: ownership.size > ownedCount,
+		plex_server_count_bucket: ownership.size < 2 ? String(ownership.size) : ownership.size <= 5 ? '2-5' : ownership.size <= 10 ? '6-10' : '11+',
+		plex_library_count_bucket: !libraryCount ? '0' : libraryCount <= 5 ? '1-5' : libraryCount <= 15 ? '6-15' : '16+',
+		media_item_count_bucket: !itemCount ? '0' : itemCount < 1000 ? '1-999' : itemCount < 10000 ? '1k-9k' : itemCount < 100000 ? '10k-99k' : '100k+',
 		has_music_libraries: owned.has(PlexMediaType.MusicArtist) || remote.has(PlexMediaType.MusicArtist),
 		has_photo_libraries: owned.has(PlexMediaType.PhotoAlbum) || remote.has(PlexMediaType.PhotoAlbum),
 		has_libraries: owned.size + remote.size > 0,
