@@ -59,9 +59,11 @@ public class LibrarySyncJobCompletionUnitTests : BaseUnitTest<LibrarySyncJob>
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<ScheduleAffectedLibraryComparisonJobsCommand>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Result.Ok());
+        var scheduler = Mock.Mock<IScheduler>();
+        scheduler.SetupGet(x => x.Status).Returns(SchedulerStatus.Started);
         var nextKey = LibrarySyncJob.GetJobKey(next.PlexServerId, next.Id, _createdAt);
-        Mock.Mock<IScheduler>().Setup(x => x.Exists(nextKey, It.IsAny<CancellationToken>())).ReturnsAsync(false);
-        Mock.Mock<IScheduler>()
+        scheduler.Setup(x => x.Exists(nextKey, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        scheduler
             .Setup(x =>
                 x.ScheduleJob(
                     It.Is<IJobDetail>(job =>
@@ -208,6 +210,7 @@ public class LibrarySyncJobCompletionUnitTests : BaseUnitTest<LibrarySyncJob>
             .Verifiable(Times.Once());
         var key = LibrarySyncJob.GetJobKey(next.PlexServerId, next.Id, _createdAt);
         var scheduler = Mock.Mock<IScheduler>();
+        scheduler.SetupGet(x => x.Status).Returns(SchedulerStatus.Started);
         scheduler
             .Setup(x => x.Exists(key, It.IsAny<CancellationToken>()))
             .ReturnsAsync(false)
