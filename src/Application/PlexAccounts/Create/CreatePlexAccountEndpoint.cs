@@ -20,6 +20,8 @@ public record CreatePlexAccountEndpointRequest
 
     public required DateTime? ValidatedAt { get; init; }
 
+    public required PlexSubscriptionStatus SubscriptionStatus { get; init; }
+
     public required string Uuid { get; init; }
 
     public required long PlexId { get; init; }
@@ -146,6 +148,7 @@ public class CreatePlexAccountEndpoint : Endpoint<CreatePlexAccountEndpointReque
             IsEnabled = req.IsEnabled,
             IsValidated = req.IsValidated,
             ValidatedAt = req.ValidatedAt,
+            SubscriptionStatus = req.SubscriptionStatus,
             PlexId = req.PlexId,
             Uuid = req.Uuid,
             ClientId = req.ClientId,

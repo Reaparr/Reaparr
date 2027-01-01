@@ -59,6 +59,7 @@ public class CreateAccountIntegrationTests : BaseIntegrationTests
             IsMain = plexAccount.IsMain,
             IsValidated = plexAccount.IsValidated,
             ValidatedAt = plexAccount.ValidatedAt,
+            SubscriptionStatus = plexAccount.SubscriptionStatus,
             Uuid = plexAccount.Uuid,
             PlexId = plexAccount.PlexId,
             Email = plexAccount.Email,

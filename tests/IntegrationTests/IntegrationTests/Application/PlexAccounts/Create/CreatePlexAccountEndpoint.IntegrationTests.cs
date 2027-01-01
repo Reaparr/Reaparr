@@ -57,6 +57,7 @@ public class CreatePlexAccountEndpointIntegrationTests : BaseIntegrationTests
             IsMain = plexAccount.IsMain,
             IsValidated = plexAccount.IsValidated,
             ValidatedAt = plexAccount.ValidatedAt,
+            SubscriptionStatus = plexAccount.SubscriptionStatus,
             Uuid = plexAccount.Uuid,
             PlexId = plexAccount.PlexId,
             Email = plexAccount.Email,
@@ -170,6 +171,7 @@ public class CreatePlexAccountEndpointIntegrationTests : BaseIntegrationTests
             IsMain = plexAccount.IsMain,
             IsValidated = plexAccount.IsValidated,
             ValidatedAt = plexAccount.ValidatedAt,
+            SubscriptionStatus = plexAccount.SubscriptionStatus,
             Uuid = plexAccount.Uuid,
             PlexId = plexAccount.PlexId,
             Email = plexAccount.Email,
@@ -231,6 +233,7 @@ public class CreatePlexAccountEndpointIntegrationTests : BaseIntegrationTests
             IsMain = plexAccount.IsMain,
             IsValidated = plexAccount.IsValidated,
             ValidatedAt = plexAccount.ValidatedAt,
+            SubscriptionStatus = plexAccount.SubscriptionStatus,
             Uuid = existingAccount.Uuid,
             PlexId = plexAccount.PlexId,
             Email = plexAccount.Email,
@@ -287,6 +290,7 @@ public class CreatePlexAccountEndpointIntegrationTests : BaseIntegrationTests
             IsMain = false,
             IsValidated = false, // Invalid - should be true
             ValidatedAt = null, // Invalid - should not be null
+            SubscriptionStatus = PlexSubscriptionStatus.Unknown,
             Uuid = "",
             PlexId = 0,
             Email = "",
@@ -351,6 +355,7 @@ public class CreatePlexAccountEndpointIntegrationTests : BaseIntegrationTests
             IsMain = plexAccount.IsMain,
             IsValidated = plexAccount.IsValidated,
             ValidatedAt = plexAccount.ValidatedAt,
+            SubscriptionStatus = plexAccount.SubscriptionStatus,
             Uuid = plexAccount.Uuid,
             PlexId = plexAccount.PlexId,
             Email = plexAccount.Email,
@@ -382,7 +387,10 @@ public class CreatePlexAccountEndpointIntegrationTests : BaseIntegrationTests
     }
 
     [Test]
-    public async Task ShouldCreatePlexAccount_WhenUsingAuthTokenMode()
+    [Arguments(PlexSubscriptionStatus.PlexPass)]
+    [Arguments(PlexSubscriptionStatus.RemoteWatchPass)]
+    [Arguments(PlexSubscriptionStatus.None)]
+    public async Task ShouldPersistSubscriptionWithoutRevalidating_WhenUsingAuthTokenMode(PlexSubscriptionStatus status)
     {
         // Arrange
         var seed = new Seed(99999);
@@ -400,6 +408,8 @@ public class CreatePlexAccountEndpointIntegrationTests : BaseIntegrationTests
             };
         });
 
+        using var before = container.DbContext;
+        (await before.PlexAccounts.AnyAsync(CancellationToken)).ShouldBeFalse();
         var plexAccount = FakeData.GetPlexAccount(seed.Next()).Generate();
         var request = new CreatePlexAccountEndpointRequest
         {
@@ -410,6 +420,7 @@ public class CreatePlexAccountEndpointIntegrationTests : BaseIntegrationTests
             IsMain = plexAccount.IsMain,
             IsValidated = plexAccount.IsValidated,
             ValidatedAt = plexAccount.ValidatedAt,
+            SubscriptionStatus = status,
             Uuid = plexAccount.Uuid,
             PlexId = plexAccount.PlexId,
             Email = plexAccount.Email,
@@ -431,13 +442,23 @@ public class CreatePlexAccountEndpointIntegrationTests : BaseIntegrationTests
 
         // Assert
         response.Response.StatusCode.ShouldBe(HttpStatusCode.Created);
+        response.Result.StatusCode.ShouldBe(StatusCodes.Status201Created);
         response.Result.IsSuccess.ShouldBeTrue();
         response.Result.Value.ShouldNotBeNull();
         response.Result.Errors.ShouldBeEmpty();
         response.Result.Value.CustomAuthenticationToken.ShouldBe(request.CustomAuthenticationToken);
         response.Result.Value.AuthenticationToken.ShouldBeEmpty();
+        response.Result.Value.SubscriptionStatus.ShouldBe(status);
+        response.Result.Value.ValidatedAt.ShouldBe(request.ValidatedAt);
+        container
+            .Resolve<Mock<HttpMessageHandler>>()
+            .Invocations.SelectMany(x => x.Arguments.OfType<HttpRequestMessage>())
+            .ShouldNotContain(x => x.Method == HttpMethod.Get && x.RequestUri!.AbsolutePath == "/api/v2/user");
 
-        var plexAccountDb = await container.DbContext.PlexAccounts.SingleAsync(CancellationToken);
+        using var after = container.DbContext;
+        var plexAccountDb = await after.PlexAccounts.SingleAsync(CancellationToken);
+        plexAccountDb.SubscriptionStatus.ShouldBe(status);
+        plexAccountDb.ValidatedAt.ShouldBe(request.ValidatedAt);
         plexAccountDb.Id.ShouldBe(response.Result.Value.Id);
         plexAccountDb.GetAuthToken.ShouldBe(request.CustomAuthenticationToken);
         plexAccountDb.AuthenticationToken.ShouldBeEmpty();
@@ -491,6 +512,7 @@ public class CreatePlexAccountEndpointIntegrationTests : BaseIntegrationTests
             IsMain = plexAccount.IsMain,
             IsValidated = plexAccount.IsValidated,
             ValidatedAt = plexAccount.ValidatedAt,
+            SubscriptionStatus = plexAccount.SubscriptionStatus,
             Uuid = plexAccount.Uuid,
             PlexId = plexAccount.PlexId,
             Email = plexAccount.Email,

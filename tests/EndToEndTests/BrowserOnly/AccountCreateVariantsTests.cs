@@ -72,7 +72,7 @@ public sealed class AccountCreateVariantsTests
                 IsValidated = !invalid, IsUnAuthorized = invalid, Is2Fa = false, ClientId = "token-client",
                 Username = "token-user", Email = "token@example.test", Title = "Token Plex", PlexId = 99,
                 Uuid = "token-account-uuid", CustomAuthenticationToken = request.ManualAuthenticationToken,
-                ValidatedAt = validatedAt, SubscriptionStatus = PlexSubscriptionStatus.Unknown,
+                ValidatedAt = validatedAt, SubscriptionStatus = invalid ? PlexSubscriptionStatus.Unknown : PlexSubscriptionStatus.PlexPass,
             };
         });
         app.Post("/api/PlexAccount", async context =>
@@ -105,13 +105,14 @@ public sealed class AccountCreateVariantsTests
             await page.GetByTestId("account-dialog-save-button").ClickAsync();
             await Expect(page.GetByTestId("account-dialog-form")).ToHaveCountAsync(0);
             await Expect(page.GetByTestId("account-card-id-99")).ToContainTextAsync("Manual token account");
+            await Expect(page.GetByTestId("account-card-id-99")).ToContainTextAsync("Plex Pass");
             validations.ShouldBe(correctInvalidToken ? 2 : 1);
             var expected = new CreatePlexAccountEndpointRequest
             {
                 CustomAuthenticationToken = "manual-token-1234567", AuthenticationToken = "", ClientId = "token-client",
                 DisplayName = "Manual token account", Email = "token@example.test", Is2Fa = false, IsEnabled = true,
                 IsMain = true, IsValidated = true, Password = "", PlexId = 99, Title = "Token Plex", Username = "token-user",
-                Uuid = "token-account-uuid", ValidatedAt = validatedAt,
+                Uuid = "token-account-uuid", ValidatedAt = validatedAt, SubscriptionStatus = PlexSubscriptionStatus.PlexPass,
             };
             var payload = createRequest.ShouldNotBeNull();
             JsonElement.DeepEquals(payload, JsonSerializer.SerializeToElement(expected, JsonSerializerOptions.Web)).ShouldBeTrue(payload.GetRawText());

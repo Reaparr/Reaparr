@@ -228,6 +228,7 @@ export interface CreatePlexAccountEndpointRequest {
   password: string;
   /** @format int64 */
   plexId: number;
+  subscriptionStatus: PlexSubscriptionStatus;
   title: string;
   username: string;
   /** @minLength 1 */
