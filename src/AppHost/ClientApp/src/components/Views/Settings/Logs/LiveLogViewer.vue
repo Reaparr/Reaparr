@@ -108,6 +108,9 @@
 		</div>
 
 		<div class="live-log-viewer__scroll">
+			<QResizeObserver
+				:debounce="0"
+				@resize="onViewportResize" />
 			<template v-if="logsStore.getLogs.length === 0">
 				<QAlert type="info">
 					{{ t('pages.settings.logs.empty') }}
@@ -395,10 +398,17 @@ function onRefreshLogs(): void {
 	telemetry.logsRefreshRequested();
 	useSubscription(logsStore.refreshLogs().subscribe());
 }
+function onViewportResize({ height }: { height: number }): void {
+	// The startup overlay can hide the list while Quasar measures its first rows.
+	if (height > 0 && !get(pauseScroll) && logsStore.getLogs.length) {
+		get(virtualScroll)?.refresh(logsStore.sortDirection === SortDirection.Asc ? logsStore.getLogs.length - 1 : 0);
+	}
+}
 function scrollToLatest(): void {
-	if (get(pauseScroll) || !logsStore.getLogs.length) return;
+	const list = get(virtualScroll);
+	if (get(pauseScroll) || !logsStore.getLogs.length || !list?.$el.clientHeight) return;
 	const ascending = logsStore.sortDirection === SortDirection.Asc;
-	get(virtualScroll)?.scrollTo(ascending ? logsStore.getLogs.length - 1 : 0, ascending ? 'end-force' : 'start-force');
+	list.scrollTo(ascending ? logsStore.getLogs.length - 1 : 0, ascending ? 'end-force' : 'start-force');
 }
 
 onMounted(() => useSubscription(logsStore.setup().subscribe()));
