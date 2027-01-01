@@ -56,6 +56,7 @@ public static partial class TelemetryProperty
     public const string HttpMethod = "http_method";
     public const string HttpRoute = "http_route";
     public const string HttpStatusCode = "http_status_code";
+    public const string NotificationEvent = "notification_event";
     public const string HResult = "hresult";
     public const string ExceptionStackTraces = "exception_stack_traces";
     public const string HttpRequestError = "http_request_error";

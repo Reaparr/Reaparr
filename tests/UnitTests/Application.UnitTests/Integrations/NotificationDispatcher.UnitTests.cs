@@ -107,6 +107,16 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
         dispatcher.GetStartupCheck(webhook).ShouldBeNull();
         dispatcher.GetStartupCheck(apprise).ShouldBeNull();
         requests.Order().ShouldBe(["/base/notify/a%2Fb", "/hook"]);
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x =>
+                    x.NotificationDeliveryFinished(
+                        It.IsAny<NotificationTransport>(),
+                        It.IsAny<NotificationEvent>(),
+                        It.IsAny<int?>()
+                    ),
+                Times.Never()
+            );
     }
 
     [Test]
@@ -278,18 +288,29 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
                     )
                 )
             );
+        var telemetry = new Mock<ITelemetry>();
         using var dispatcher = new NotificationDispatcher(
             logger,
             Mock.Container.Resolve<IReaparrDbContextFactory>(),
             TimeProvider.System,
             factory.Object,
             Mock.Container.Resolve<IAppBuildInfo>(),
-            Mock.Container.Resolve<IAppRuntimeInfo>()
+            Mock.Container.Resolve<IAppRuntimeInfo>(),
+            telemetry.Object
         );
         await dispatcher.SetupAsync(CancellationToken);
 
         dispatcher.TrackInstanceReady().ShouldBeTrue();
         var entry = await sink.Delivery.Task.WaitAsync(TimeSpan.FromSeconds(25), CancellationToken);
+        telemetry.Verify(
+            x =>
+                x.NotificationDeliveryFinished(
+                    NotificationTransport.Webhook,
+                    NotificationEvent.InstanceReady,
+                    transportFailure ? null : 424
+                ),
+            Times.Once
+        );
 
         entry.Level.ShouldBe(Serilog.Events.LogEventLevel.Verbose);
         entry.Exception.ShouldBeNull();
@@ -354,6 +375,12 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
         release.SetResult();
 
         (await receipts.Reader.ReadAsync(deadline.Token)).ShouldBe("/16");
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x =>
+                    x.NotificationDeliveryFinished(NotificationTransport.Webhook, NotificationEvent.InstanceReady, 204),
+                Times.Once()
+            );
     }
 
     private sealed class DelegateReceiver : HttpMessageHandler
@@ -1494,7 +1521,8 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
             clock,
             factory.Object,
             Mock.Container.Resolve<IAppBuildInfo>(),
-            Mock.Container.Resolve<IAppRuntimeInfo>()
+            Mock.Container.Resolve<IAppRuntimeInfo>(),
+            Mock.Container.Resolve<ITelemetry>()
         );
     }
 

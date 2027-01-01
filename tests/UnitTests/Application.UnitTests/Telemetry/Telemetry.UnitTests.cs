@@ -50,7 +50,7 @@ public class TelemetryUnitTests : BaseUnitTest
                 (_, name, properties, _, _, _) => events.Add((name, properties!))
             )
             .Returns(true)
-            .Verifiable(Times.Exactly(2));
+            .Verifiable(Times.Exactly(rootCount == 1 ? 2 : 4));
         using var telemetry = new Telemetry(
             client.Object,
             Mock.Container.Resolve<IAppBuildInfo>(),
@@ -63,10 +63,22 @@ public class TelemetryUnitTests : BaseUnitTest
         events.Clear();
 
         // Act
-        telemetry.DownloadCreationProcessed(new CreateDownloadTasksRequest([]), Result.Ok(report));
+        telemetry.DownloadCreationProcessed(
+            new CreateDownloadTasksRequest([]),
+            Result.Ok(report),
+            rootCount == 1 ? "private-path" : "library_comparison"
+        );
 
         // Assert
-        var captured = events.Single();
+        var captured = events.Single(x => x.Name == nameof(TelemetryEvent.DownloadCreationProcessed));
+        captured
+            .Properties[TelemetryProperty.Downloads.Origin]
+            .ShouldBe(rootCount == 1 ? "unknown" : "library_comparison");
+        var attributed = events.Where(x => x.Name == nameof(TelemetryEvent.DownloadRootAttributed)).ToList();
+        attributed
+            .Select(x => (Guid)x.Properties[TelemetryProperty.TaskId])
+            .ShouldBe(rootCount == 1 ? Array.Empty<Guid>() : rootTaskIds);
+        attributed.ShouldAllBe(x => (string)x.Properties[TelemetryProperty.Downloads.Origin] == "library_comparison");
         captured.Name.ShouldBe(nameof(TelemetryEvent.DownloadCreationProcessed));
         captured.Properties[TelemetryProperty.Outcome].ShouldBe(nameof(TelemetryOutcome.Succeeded));
         captured.Properties[TelemetryProperty.Downloads.CreatedTotal].ShouldBe(8);
@@ -1305,6 +1317,8 @@ public class TelemetryUnitTests : BaseUnitTest
                 key
                     is not (
                         TelemetryProfileProperty.Name
+                        or TelemetryProfileProperty.HasDownloadSchedule
+                        or TelemetryProfileProperty.HasServerScheduleOverride
                         or TelemetryProperty.HostPlatform
                         or TelemetryProperty.HostPlatformSource
                         or TelemetryProperty.ReleaseVersion

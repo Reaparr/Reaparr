@@ -120,6 +120,9 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
     public void InstallationCompleted() => Capture(TelemetryEvent.InstallationCompleted, []);
 
     /// <inheritdoc/>
+    public void SetupCompleted() => Capture(TelemetryEvent.SetupCompleted, []);
+
+    /// <inheritdoc/>
     public async Task SetTelemetryEnabledAsync(bool enabled)
     {
         if (IsDisabledByEnvironment || enabled == _settings.GeneralSettings.ShareUsageAndErrorReports)
@@ -465,6 +468,13 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
                 properties[$"{TelemetryProfileProperty.SettingsPrefix}{module.Name}.{property.Name}"] = property.Value;
             }
 
+            properties[TelemetryProfileProperty.HasDownloadSchedule] = _settings
+                .DownloadManagerSettings
+                .DownloadSchedule
+                .Enabled;
+            properties[TelemetryProfileProperty.HasServerScheduleOverride] = _settings.ServerSettings.Data.Any(x =>
+                x.DownloadSchedule?.Enabled == true
+            );
             properties[$"{TelemetryProfileProperty.SettingsPrefix}serverSettings.data"] =
                 JsonSerializer.SerializeToElement(
                     _settings.ServerSettings.Data.Select(x => new { x.AllowStreamDownloader, x.DownloadSchedule }),

@@ -137,6 +137,26 @@ public class ServerDownloadCalendarSpeedLimitsUnitTests : BaseUnitTest
                 .Select(x => limits.GetEffectiveDownloadSpeedLimit(x.MachineIdentifier))
                 .ShouldBe([expectedKb * 1024L, share, share]);
         }
+        var telemetry = Mock.Mock<ITelemetry>();
+        telemetry.Verify(
+            x => x.ScheduleEnforcementChanged(customServerId, true, TelemetryAction.Throttled),
+            expectedKb > 0 ? Times.Once() : Times.Never()
+        );
+        telemetry.Verify(
+            x => x.ScheduleEnforcementChanged(customServerId, true, TelemetryAction.LimitRemoved),
+            Times.Never()
+        );
+        foreach (var server in servers.Skip(1))
+        {
+            telemetry.Verify(
+                x => x.ScheduleEnforcementChanged(server.Id, false, TelemetryAction.Throttled),
+                Times.Once()
+            );
+            telemetry.Verify(
+                x => x.ScheduleEnforcementChanged(server.Id, false, TelemetryAction.LimitRemoved),
+                Times.Once()
+            );
+        }
     }
 
     [Test]
@@ -691,5 +711,71 @@ public class ServerDownloadCalendarSpeedLimitsUnitTests : BaseUnitTest
         result.Errors.Count.ShouldBe(1);
         speedLimits.GetEffectiveDownloadSpeedLimit("retained").ShouldBe(12345);
         clock.Verify(x => x.GetUtcNow(), Times.Never());
+    }
+
+    [Test]
+    public async Task ShouldClearThrottlesWithoutQueryingActiveServers_WhenGlobalWindowIsPausedAndNoCustomSchedulesAreEnabled()
+    {
+        // Arrange
+        await SetupDatabase(85336, config => config.MovieDownloadTasksCount = 1);
+        var dbContext = IDbContext;
+        await dbContext.DownloadTaskMovieFile.ExecuteUpdateAsync(
+            x => x.SetProperty(p => p.DownloadStatus, DownloadStatus.Downloading),
+            CancellationToken
+        );
+        var server = await dbContext.PlexServers.SingleAsync(CancellationToken);
+        var settings = new UserSettings
+        {
+            DownloadManagerSettings =
+            {
+                DownloadSchedule = new DownloadSchedule
+                {
+                    Enabled = true,
+                    Days = new Dictionary<string, Dictionary<string, int?>>
+                    {
+                        ["Monday"] = new() { ["00:00"] = 1000, ["13:00"] = DownloadSchedule.Pause },
+                    },
+                },
+            },
+        };
+        var dbContextFactory = new Mock<IReaparrDbContextFactory>(MockBehavior.Strict);
+        SetupDependencies(builder =>
+        {
+            builder.RegisterInstance(settings).As<IUserSettings>();
+            builder.RegisterInstance(dbContextFactory.Object).As<IReaparrDbContextFactory>();
+        });
+        var speedLimits = Mock.Container.Resolve<ServerDownloadCalendar>();
+        dbContextFactory
+            .Setup(x => x.CreateAsync())
+            .Returns(() => Task.FromResult(IDbContext))
+            .Verifiable(Times.Once());
+        var telemetry = Mock.Mock<ITelemetry>();
+        telemetry
+            .Setup(x => x.ScheduleEnforcementChanged(server.Id, false, TelemetryAction.Throttled))
+            .Verifiable(Times.Once());
+        telemetry
+            .Setup(x => x.ScheduleEnforcementChanged(server.Id, false, TelemetryAction.LimitRemoved))
+            .Verifiable(Times.Once());
+
+        // Act
+        var throttled = await speedLimits.UpdateScheduledLimitsAsync(
+            DateTimeOffset.Parse("2026-10-05T12:00:00Z"),
+            CancellationToken
+        );
+        var throttledLimit = speedLimits.GetEffectiveDownloadSpeedLimit(server.MachineIdentifier);
+        var paused = await speedLimits.UpdateScheduledLimitsAsync(
+            DateTimeOffset.Parse("2026-10-05T13:00:00Z"),
+            CancellationToken
+        );
+
+        // Assert
+        throttled.IsSuccess.ShouldBeTrue();
+        throttled.Errors.Count.ShouldBe(0);
+        throttledLimit.ShouldBe(1000 * 1024L);
+        paused.IsSuccess.ShouldBeTrue();
+        paused.Errors.Count.ShouldBe(0);
+        speedLimits.GetEffectiveDownloadSpeedLimit(server.MachineIdentifier).ShouldBe(0L);
+        dbContextFactory.Verify();
+        telemetry.Verify();
     }
 }

@@ -3,7 +3,7 @@ namespace Reaparr.Application.UnitTests;
 public class ServerDownloadCalendarUnitTests : BaseUnitTest
 {
     private ServerDownloadCalendar CreateCalendar(IUserSettings settings, TimeProvider clock) =>
-        new(Log, settings, Mock.Container.Resolve<IReaparrDbContextFactory>(), clock);
+        new(Log, settings, Mock.Container.Resolve<IReaparrDbContextFactory>(), clock, Mock.Mock<ITelemetry>().Object);
 
     [Test]
     public void ShouldBeValid_WhenScheduleIsNull()

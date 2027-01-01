@@ -75,7 +75,7 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
         Mock.Mock<ICommandExecutor>()
             .Setup(x =>
                 x.Send(
-                    new PauseDownloadTaskCommand(active.Id, true) { DownloadOnly = true },
+                    new PauseDownloadTaskCommand(active.Id, true) { DownloadOnly = true, IsCustomSchedule = custom },
                     It.IsAny<CancellationToken>()
                 )
             )
@@ -87,7 +87,7 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
             .Verifiable(Times.Once());
         using var cancellation = new CancellationTokenSource();
         var pauseToken = cancellation.Token;
-        var scheduledPause = new PausePlexServerDownloadsCommand(server.Id) { Scheduled = true };
+        var scheduledPause = new PausePlexServerDownloadsCommand(server.Id) { IsCustomSchedule = custom };
         var pauseHandler = Mock.Create<PausePlexServerDownloadsCommandHandler>();
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(scheduledPause, pauseToken))
@@ -145,6 +145,13 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
             manuallyPaused ? Times.Never() : Times.Once()
         );
         scheduler.Verify(x => x.StartDownloadTaskJob(individual, It.IsAny<CancellationToken>()), Times.Never());
+        Mock.Mock<ITelemetry>()
+            .Verify(x => x.ScheduleEnforcementChanged(server.Id, custom, TelemetryAction.Blocked), Times.Once());
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x => x.ScheduleEnforcementChanged(server.Id, custom, TelemetryAction.Released),
+                manuallyPaused ? Times.Never() : Times.Once()
+            );
         (await db.GetDownloadStatusAsync(individual)).ShouldBe(DownloadStatus.Paused);
         (await db.PlexServers.AsNoTracking().SingleAsync(CancellationToken)).IsDownloadsPausedByUser.ShouldBe(
             manuallyPaused
@@ -176,7 +183,7 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
             .ReturnsAsync([]);
         using var cancellation = new CancellationTokenSource();
         var token = cancellation.Token;
-        var pause = new PausePlexServerDownloadsCommand(serverId) { Scheduled = true };
+        var pause = new PausePlexServerDownloadsCommand(serverId) { IsCustomSchedule = false };
         var commands = Mock.Mock<ICommandExecutor>();
         commands.Setup(x => x.Send(pause, token)).ReturnOk();
         var queue = Mock.Create<DownloadQueue>(new NamedParameter("dbContextFactory", factory.Object));
@@ -304,7 +311,7 @@ public class DownloadQueueRetryCooldownUnitTests : BaseUnitTest<DownloadQueue>
         var remaining = TimeSpan.FromSeconds(secondsUntilOpen);
         _clock.Advance(TimeSpan.FromMinutes(30) - remaining);
         using var cancellation = new CancellationTokenSource();
-        var pause = new PausePlexServerDownloadsCommand(serverId) { Scheduled = true };
+        var pause = new PausePlexServerDownloadsCommand(serverId) { IsCustomSchedule = false };
         var commands = Mock.Mock<ICommandExecutor>();
         var failure = new Error("Interrupt failed");
         var attempts = 0;

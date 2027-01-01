@@ -6,7 +6,13 @@ namespace Reaparr.Application.UnitTests;
 public class ScheduledDownloadMembershipUnitTests : BaseUnitTest<DownloadTaskUpdateDispatcher>
 {
     private ServerDownloadCalendar CreateCalendar(IUserSettings settings) =>
-        new(Log, settings, Mock.Mock<IReaparrDbContextFactory>().Object, Mock.Mock<TimeProvider>().Object);
+        new(
+            Log,
+            settings,
+            Mock.Mock<IReaparrDbContextFactory>().Object,
+            Mock.Mock<TimeProvider>().Object,
+            Mock.Mock<ITelemetry>().Object
+        );
 
     [Test]
     public async Task ShouldReallocateAfterDownloadingTransitions_WhenMoviesAndEpisodesShareAServer()

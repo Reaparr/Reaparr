@@ -12,6 +12,7 @@ public sealed partial class ServerDownloadCalendar
     private readonly BehaviorSubject<IReadOnlyDictionary<string, long>> _scheduledLimits = new(
         new Dictionary<string, long>(StringComparer.Ordinal)
     );
+    private readonly Dictionary<int, bool> _throttledServers = new();
 
     /// <inheritdoc />
     public long GetEffectiveDownloadSpeedLimit(string machineIdentifier) =>
@@ -58,6 +59,7 @@ public sealed partial class ServerDownloadCalendar
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 SetScheduledDownloadSpeedLimits(new Dictionary<string, long>(StringComparer.Ordinal));
+                PublishThrottleChanges([]);
             });
             return clearResult.LogIfFailed();
         }
@@ -74,23 +76,28 @@ public sealed partial class ServerDownloadCalendar
         var result = await Result.Try(async Task () =>
         {
             var allocations = new Dictionary<string, long>(StringComparer.Ordinal);
+            List<(int ServerId, bool IsCustom)> grants = [];
             if (globalPoint is > 0 || hasEnabledServerSchedule)
             {
                 var activeServers = await GetActiveDownloadingServersAsync(cancellationToken);
                 var customSchedules = BuildCustomScheduleLookup();
                 var inheritingServers = new List<string>(activeServers.Count);
 
-                foreach (var (machineIdentifier, locationTimeZone) in activeServers)
+                foreach (var (serverId, machineIdentifier, locationTimeZone) in activeServers)
                 {
                     if (customSchedules.GetValueOrDefault(machineIdentifier) is { Enabled: true } customSchedule)
                     {
                         var customPoint = GetCurrentPoint(customSchedule, appZone, locationTimeZone, now);
                         if (customPoint is > 0)
+                        {
                             allocations.Add(machineIdentifier, customPoint.Value * BYTES_PER_KILOBYTE);
+                            grants.Add((serverId, true));
+                        }
                     }
                     else if (globalPoint is > 0)
                     {
                         inheritingServers.Add(machineIdentifier);
+                        grants.Add((serverId, false));
                     }
                 }
 
@@ -100,14 +107,15 @@ public sealed partial class ServerDownloadCalendar
 
             cancellationToken.ThrowIfCancellationRequested();
             SetScheduledDownloadSpeedLimits(allocations);
+            PublishThrottleChanges(grants);
         });
 
         return result.LogIfFailed();
     }
 
-    private async Task<List<(string MachineIdentifier, string? LocationTimeZone)>> GetActiveDownloadingServersAsync(
-        CancellationToken cancellationToken
-    )
+    private async Task<
+        List<(int ServerId, string MachineIdentifier, string? LocationTimeZone)>
+    > GetActiveDownloadingServersAsync(CancellationToken cancellationToken)
     {
         using var dbContext = await _dbContextFactory.CreateAsync();
         var activeServerIds = dbContext
@@ -136,10 +144,15 @@ public sealed partial class ServerDownloadCalendar
 
         var active = await dbContext
             .PlexServers.Where(x => activeServerIds.Contains(x.Id) && !x.IsDownloadsPausedByUser)
-            .Select(x => new { x.MachineIdentifier, x.LocationTimeZone })
+            .Select(x => new
+            {
+                x.Id,
+                x.MachineIdentifier,
+                x.LocationTimeZone,
+            })
             .ToListAsync(cancellationToken);
 
-        return active.ConvertAll(x => (x.MachineIdentifier, x.LocationTimeZone));
+        return active.ConvertAll(x => (x.Id, x.MachineIdentifier, x.LocationTimeZone));
     }
 
     private static void AllocateGlobalBudget(
@@ -166,6 +179,26 @@ public sealed partial class ServerDownloadCalendar
             remaining -= share;
             count--;
         }
+    }
+
+    private void PublishThrottleChanges(List<(int ServerId, bool IsCustom)> grants)
+    {
+        // A shared budget can change every time a peer starts or finishes without changing policy.
+        foreach (var (serverId, custom) in grants)
+        {
+            if (_throttledServers.Remove(serverId, out var previous))
+            {
+                if (previous == custom)
+                    continue;
+                _telemetry.ScheduleEnforcementChanged(serverId, previous, TelemetryAction.LimitRemoved);
+            }
+            _telemetry.ScheduleEnforcementChanged(serverId, custom, TelemetryAction.Throttled);
+        }
+        foreach (var (serverId, custom) in _throttledServers)
+            _telemetry.ScheduleEnforcementChanged(serverId, custom, TelemetryAction.LimitRemoved);
+        _throttledServers.Clear();
+        foreach (var (serverId, custom) in grants)
+            _throttledServers.Add(serverId, custom);
     }
 
     // Publication transfers ownership of the complete allocation, including an empty one to clear stale grants.

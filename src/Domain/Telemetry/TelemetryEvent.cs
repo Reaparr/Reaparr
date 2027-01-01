@@ -7,9 +7,12 @@ namespace Reaparr.Domain;
 public enum TelemetryEvent
 {
     SettingsChanged,
+    SetupCompleted,
     DownloadPreviewFinished,
     DownloadCreationProcessed,
+    DownloadRootAttributed,
     DownloadControlProcessed,
+    ScheduleEnforcementChanged,
     DownloadDeletionProcessed,
     CompletedDownloadsCleared,
     DownloadLogsCleared,
@@ -42,6 +45,7 @@ public enum TelemetryEvent
     AuthenticationProcessed,
     NotificationVisibilityProcessed,
     NotificationsCleared,
+    NotificationDeliveryFinished,
     UpdateDownloadFinished,
     UpdateApplyAccepted,
     UpdateLauncherFinished,

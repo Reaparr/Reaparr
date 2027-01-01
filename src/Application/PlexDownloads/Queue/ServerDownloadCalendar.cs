@@ -17,18 +17,21 @@ public sealed partial class ServerDownloadCalendar : IServerDownloadCalendar, ID
     private readonly IUserSettings _settings;
     private readonly IReaparrDbContextFactory _dbContextFactory;
     private readonly TimeProvider _clock;
+    private readonly ITelemetry _telemetry;
 
     public ServerDownloadCalendar(
         ILogger log,
         IUserSettings settings,
         IReaparrDbContextFactory dbContextFactory,
-        TimeProvider clock
+        TimeProvider clock,
+        ITelemetry telemetry
     )
     {
         _log = log.ForContext<ServerDownloadCalendar>();
         _settings = settings;
         _dbContextFactory = dbContextFactory;
         _clock = clock;
+        _telemetry = telemetry;
     }
 
     #region IServerDownloadCalendar Queries
@@ -113,7 +116,7 @@ public sealed partial class ServerDownloadCalendar : IServerDownloadCalendar, ID
     }
 
     /// <inheritdoc />
-    public (bool IsPaused, DateTimeOffset? NextChangeAt) GetQueueState(
+    public (bool IsPaused, DateTimeOffset? NextChangeAt, bool IsCustom) GetQueueState(
         string machineIdentifier,
         string? detectedTimeZone
     )
@@ -123,7 +126,7 @@ public sealed partial class ServerDownloadCalendar : IServerDownloadCalendar, ID
             return default;
 
         if (!TryResolveSchedule(schedule, _settings.DateTimeSettings.TimeZone, detectedTimeZone, out var zone, out _))
-            return (true, null);
+            return (true, null, schedule is ServerDownloadSchedule);
 
         // Rate changes are handled by the speed-limit job, not by queue admission.
         if (!schedule.Days.Values.Any(day => day.ContainsValue(DownloadSchedule.Pause)))
@@ -132,7 +135,11 @@ public sealed partial class ServerDownloadCalendar : IServerDownloadCalendar, ID
         var now = Instant.FromDateTimeOffset(_clock.GetUtcNow());
         var isPaused = EvaluatePointAt(schedule, now.InZone(zone!).LocalDateTime) == DownloadSchedule.Pause;
         var currentPoint = isPaused ? DownloadSchedule.Pause : (int?)null;
-        return (isPaused, FindNextChange(schedule, zone!, now, currentPoint, pausesOnly: true));
+        return (
+            isPaused,
+            FindNextChange(schedule, zone!, now, currentPoint, pausesOnly: true),
+            schedule is ServerDownloadSchedule
+        );
     }
 
     #endregion

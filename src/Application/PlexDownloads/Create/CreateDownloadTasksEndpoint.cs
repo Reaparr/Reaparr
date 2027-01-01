@@ -52,7 +52,11 @@ public class CreateDownloadTasksEndpoint : Endpoint<CreateDownloadTasksEndpointR
 
         var result = await _commandExecutor.Send(new CreateDownloadTasksCommand(req.Request), ct);
 
-        _telemetry.DownloadCreationProcessed(req.Request, result);
+        _telemetry.DownloadCreationProcessed(
+            req.Request,
+            result,
+            HttpContext.Request.Headers["X-Reaparr-Download-Origin"].ToString()
+        );
 
         await Send.FluentResult(
             result,
