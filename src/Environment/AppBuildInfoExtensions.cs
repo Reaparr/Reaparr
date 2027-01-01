@@ -2,26 +2,26 @@ namespace Reaparr.Environment;
 
 public static class AppBuildInfoExtensions
 {
-    private enum HostPlatform
-    {
-        Unraid,
-        UmbrelOS,
-        Synology,
-        TrueNAS,
-        CasaOS,
-        ZimaOS,
-        Linux,
-        Windows,
-        MacOS,
-    }
-
-    private static readonly string[] _hostPlatforms = Enum.GetNames<HostPlatform>();
+    private static readonly string[] _hostPlatforms =
+    [
+        "unraid",
+        "umbrelos",
+        "synology",
+        "truenas",
+        "casaos",
+        "zimaos",
+        "linux",
+        "windows",
+        "macos",
+    ];
 
     public static (string Platform, string Source) GetHostPlatform(this IAppBuildInfo build, IAppRuntimeInfo runtime)
     {
         var configured = runtime.ConfiguredHostPlatform?.Trim();
-        if (configured is not null && _hostPlatforms.Contains(configured, StringComparer.OrdinalIgnoreCase))
-            return (configured.ToLowerInvariant(), "configured");
+        if (configured is not null)
+            foreach (var platform in _hostPlatforms)
+                if (platform.Equals(configured, StringComparison.OrdinalIgnoreCase))
+                    return (platform, "configured");
 
         if (build.IsDesktopMode)
             return build.CurrentOS switch
