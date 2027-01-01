@@ -1,3 +1,6 @@
+using Serilog.Events;
+using Serilog.Sinks.TestCorrelator;
+
 namespace Reaparr.Application.UnitTests;
 
 public class ServerOnlineStatusChangedHandlerUnitTests : BaseUnitTest<ServerOnlineStatusChangedHandler>
@@ -40,9 +43,12 @@ public class ServerOnlineStatusChangedHandlerUnitTests : BaseUnitTest<ServerOnli
             .Verifiable(Times.Once());
 
         // Act
+        using var logContext = TestCorrelator.CreateContext();
         await Sut.HandleAsync(new ServerOnlineStatusChangedNotification(targetServer.Id, false), CancellationToken);
 
         // Assert
+        var warning = TestCorrelator.GetLogEventsFromCurrentContext().Single(e => e.Level == LogEventLevel.Warning);
+        warning.Properties["PlexServerId"].ShouldBeOfType<ScalarValue>().Value.ShouldBe(targetServer.Id);
         Mock.Mock<ICommandExecutor>()
             .Verify(
                 x => x.Send(It.IsAny<QueueMediaOverviewRebuildCommand>(), It.IsAny<CancellationToken>()),

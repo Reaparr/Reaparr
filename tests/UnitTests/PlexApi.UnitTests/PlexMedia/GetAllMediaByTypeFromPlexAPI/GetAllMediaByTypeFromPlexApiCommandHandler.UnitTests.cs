@@ -274,6 +274,7 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
 
     [Test]
     [Arguments("truncated")]
+    [Arguments("invalid-key")]
     [Arguments("wrong-offset")]
     [Arguments("missing-offset")]
     [Arguments("repeated")]
@@ -319,6 +320,8 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
                         return new HttpResponseMessage(status) { RequestMessage = request };
                     if (start == 2 && scenario == "truncated")
                         page = [];
+                    if (start == 2 && scenario == "invalid-key")
+                        page[1] = CreateItem(0, "movie");
                     if (start == 2 && scenario == "repeated")
                         page = items.Take(2).ToArray();
                     var offset = start == 2 && scenario == "wrong-offset" ? 1 : start;
@@ -354,9 +357,7 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
             result.Has503ServiceUnavailableError().ShouldBeTrue();
         else
             result.Errors.ShouldHaveSingleItem();
-        result.Errors.Count.ShouldBe(
-            scenario is "truncated" or "wrong-offset" or "missing-offset" or "repeated" or "contradictory-total" ? 1 : 2
-        );
+        result.Errors.Count.ShouldBe(scenario is "transport-failure" or "one-unique-item" or "rate-limit" ? 2 : 1);
         (string, string)[] windows =
             scenario == "transport-failure"
                 ? [("0", "0"), ("0", "2"), ("2", "2"), ("4", "2")]

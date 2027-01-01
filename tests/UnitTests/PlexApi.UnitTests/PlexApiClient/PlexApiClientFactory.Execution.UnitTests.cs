@@ -138,7 +138,7 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
         using var logContext = TestCorrelator.CreateContext();
 
         // Act
-        var result = await Task.FromException<IApiResponse<IdentityResponse>>(exception).ToResponse();
+        var result = await Task.FromException<IApiResponse<LibrarySectionListingResponse>>(exception).ToResponse();
 
         // Assert
         result.IsFailed.ShouldBeTrue();
@@ -147,6 +147,25 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
         result.Has408RequestTimeout().ShouldBeTrue();
         result.HasError<ExceptionalError>().ShouldBeFalse();
         TestCorrelator.GetLogEventsFromCurrentContext().Select(x => x.Level).ShouldBe([LogEventLevel.Warning]);
+    }
+
+    [Test]
+    [Arguments(408)]
+    [Arguments(502)]
+    public async Task ShouldKeepTransportStatusWithoutWarning_WhenIdentityProbeFails(int status)
+    {
+        using var logContext = TestCorrelator.CreateContext();
+        Exception failure =
+            status == 408
+                ? new Polly.Timeout.TimeoutRejectedException("probe timeout")
+                : new HttpRequestException(HttpRequestError.ConnectionError, "probe failed");
+
+        var result = await Task.FromException<IApiResponse<IdentityResponse>>(failure).ToResponse();
+
+        result.IsFailed.ShouldBeTrue();
+        result.GetStatusCode().ShouldBe(status);
+        result.HasError<ExceptionalError>().ShouldBeFalse();
+        TestCorrelator.GetLogEventsFromCurrentContext().Where(x => x.Level >= LogEventLevel.Warning).ShouldBeEmpty();
     }
 
     [Test]
@@ -524,6 +543,8 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
     [Arguments("1", true)]
     [Arguments("true", true)]
     [Arguments("false", false)]
+    [Arguments("\"true\"", true)]
+    [Arguments("\"false\"", false)]
     [Arguments("\"invalid\"", null)]
     [Arguments("2", null)]
     public async Task ShouldAcceptOnlyBooleanCreditsSettings_WhenListingShows(string value, bool? expected)
@@ -645,6 +666,7 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
                     "addedAt": "1700000000",
                     "updatedAt": "1700000500",
                     "year": "2024",
+                    "skipCount": "3",
                     "audienceRating": "8.7",
                     "enableCreditsMarkerGeneration": "-1",
                     "Media": [
@@ -700,6 +722,7 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
         metadata.AddedAt.ShouldBe(1700000000L);
         metadata.UpdatedAt.ShouldBe(1700000500L);
         metadata.Year.ShouldBe(2024);
+        metadata.SkipCount.ShouldBe(3);
         metadata.AudienceRating.ShouldBe(8.7f);
         metadata.EnableCreditsMarkerGeneration.ShouldBeNull();
         var media = metadata.Media!.Single();
@@ -769,19 +792,17 @@ public class PlexApiClientFactoryExecutionUnitTests : BaseUnitTest
         result.Errors.OfType<ExceptionalError>().Single().Exception.ShouldBeOfType<System.Text.Json.JsonException>();
         var diagnostic = TestCorrelator
             .GetLogEventsFromCurrentContext()
-            .Single(x => x.Properties.ContainsKey("JsonExcerpt"));
-        diagnostic.Exception.ShouldBeSameAs(result.Errors.OfType<ExceptionalError>().Single().Exception);
-        diagnostic.Properties["OperationPath"].ToString().ShouldBe("\"/identity\"");
+            .Single(x => x.Properties.ContainsKey("JsonBytePosition"));
+        diagnostic.Exception.ShouldBeNull();
+        diagnostic.Properties.Keys.ShouldNotContain("JsonExcerpt");
+        diagnostic.RenderMessage().ShouldNotContain("machineIdentifier");
+        diagnostic.RenderMessage().ShouldNotContain("é");
         diagnostic.Properties["ResponseType"].ToString().ShouldContain(nameof(IdentityResponse));
         diagnostic
             .Properties["JsonBytePosition"]
             .ShouldBeOfType<ScalarValue>()
             .Value.ShouldBeOfType<long>()
             .ShouldBeGreaterThan(0);
-        var excerpt = diagnostic.Properties["JsonExcerpt"].ShouldBeOfType<ScalarValue>().Value.ShouldBeOfType<string>();
-        excerpt.ShouldContain("machineIdentifier");
-        excerpt.ShouldNotContain("padding");
-        excerpt.Length.ShouldBeLessThanOrEqualTo(512);
     }
 
     [Test]

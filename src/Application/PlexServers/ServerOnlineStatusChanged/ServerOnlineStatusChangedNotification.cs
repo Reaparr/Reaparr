@@ -56,7 +56,11 @@ public class ServerOnlineStatusChangedHandler : IEventHandler<ServerOnlineStatus
         if (notification.IsOnline)
             await _notificationIntegration.TrackPlexConnectivityServerOnlineAsync(notification.PlexServerId);
         else
+        {
+            _log.Here()
+                .Warning("All connections to Plex server {PlexServerId} went offline", notification.PlexServerId);
             await _notificationIntegration.TrackPlexConnectivityServerOfflineAsync(notification.PlexServerId);
+        }
 
         if (notification.IsOnline)
         {

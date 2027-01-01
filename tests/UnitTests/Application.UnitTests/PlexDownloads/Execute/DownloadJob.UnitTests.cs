@@ -183,8 +183,9 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
     [Arguments(503, DownloadStatus.ServerUnreachable)]
     [Arguments(HttpCodes.Status601PlexAuthenticationFailed, DownloadStatus.AuthError)]
     [Arguments(403, DownloadStatus.DownloadClientError)]
+    [Arguments(null, DownloadStatus.Paused)]
     public async Task ShouldSetExpectedStatus_WhenPlexClientSelectionFails(
-        int statusCode,
+        int? statusCode,
         DownloadStatus expectedStatus
     )
     {
@@ -192,9 +193,9 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
         await SetupDatabase(39402, config => config.MovieDownloadTasksCount = 1);
         var key = (await IDbContext.DownloadTaskMovieFile.FirstAsync(CancellationToken)).ToKey();
         var context = SetupJobContext(key);
-        var failure = Result
-            .Fail<PlexDownloadClientType>("Plex decision failed")
-            .AddStatusCode((System.Net.HttpStatusCode)statusCode);
+        var failure = statusCode is { } code
+            ? Result.Fail<PlexDownloadClientType>("Plex decision failed").AddStatusCode((System.Net.HttpStatusCode)code)
+            : Result.Fail<PlexDownloadClientType>(new ExceptionalError(new JsonException("Invalid Plex decision")));
         var errors = failure.Errors;
         Mock.Mock<ICommandExecutor>()
             .Setup(x =>
@@ -210,7 +211,9 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
                     3L,
                     expectedStatus,
                     CancellationToken.None,
-                    It.Is<Result>(r => r.Errors.SequenceEqual(errors) && r.HasStatusCode(statusCode))
+                    It.Is<Result>(r =>
+                        r.Errors.SequenceEqual(errors) && (!statusCode.HasValue || r.HasStatusCode(statusCode.Value))
+                    )
                 )
             )
             .ReturnsAsync((true, Result.Ok()))
@@ -224,7 +227,7 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
             )
             .Returns(Task.CompletedTask)
             .Verifiable(
-                expectedStatus is DownloadStatus.AuthError or DownloadStatus.SourceUnavailable
+                expectedStatus is DownloadStatus.AuthError or DownloadStatus.SourceUnavailable or DownloadStatus.Paused
                     ? Times.Once()
                     : Times.Never()
             );
@@ -1708,6 +1711,7 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
     [Arguments("manifest400", DownloadStatus.SourceUnavailable)]
     [Arguments("streamLimit", DownloadStatus.SourceUnavailable)]
     [Arguments("dashTimeout", DownloadStatus.ServerUnreachable)]
+    [Arguments("dashJson", DownloadStatus.Paused)]
     [Arguments("direct400", DownloadStatus.DownloadClientError)]
     [Arguments("generic", DownloadStatus.DownloadClientError)]
     [Arguments("http", DownloadStatus.ServerUnreachable)]
@@ -1732,7 +1736,7 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
 
         var testDownloadTask = IDbContext.DownloadTaskMovieFile.First();
         var context = SetupJobContext(testDownloadTask.ToKey());
-        var clientType = failureKind is "manifest400" or "streamLimit" or "dashTimeout"
+        var clientType = failureKind is "manifest400" or "streamLimit" or "dashTimeout" or "dashJson"
             ? PlexDownloadClientType.Dash
             : PlexDownloadClientType.Direct;
 
@@ -1751,6 +1755,7 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
         {
             "manifest400" or "direct400" => ResultExtensions.Create400BadRequestResult("Bad request"),
             "dashTimeout" => Result.Fail("DASH gateway timeout").Add504GatewayTimeoutError(),
+            "dashJson" => Result.Fail(new ExceptionalError(new JsonException("Invalid Plex decision"))),
             "streamLimit" => Result.Fail(new PlexError("Too many active streams") { Code = 2007 }),
             "http" => Result.Fail(
                 new ExceptionalError(
@@ -1815,10 +1820,10 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
         // Assert
         if (clientType == PlexDownloadClientType.Dash)
         {
-            TestCorrelator
+            var failureLog = TestCorrelator
                 .GetLogEventsFromCurrentContext()
-                .Where(x => x.Level == LogEventLevel.Error && x.RenderMessage().Contains(startResult.Errors[0].Message))
-                .ShouldHaveSingleItem();
+                .Single(x => x.RenderMessage().Contains(startResult.Errors[0].Message));
+            failureLog.Level.ShouldBe(failureKind == "dashTimeout" ? LogEventLevel.Warning : LogEventLevel.Error);
         }
         Mock.Mock<IDownloadTaskUpdateDispatcher>()
             .Verify(

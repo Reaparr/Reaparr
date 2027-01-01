@@ -196,6 +196,11 @@ internal sealed class LibraryPaging
             foreach (var metadata in items)
             {
                 var item = metadata.ToMediaItemDTO();
+                if (item.RatingKey <= 0)
+                    return Result
+                        .Fail<List<T>>("Plex returned a library item without a valid rating key")
+                        .LogIfFailed();
+
                 if (ratingKeys.Add(item.RatingKey))
                     mediaList.Add(project(item));
             }
@@ -229,7 +234,7 @@ internal sealed class LibraryPaging
         if (mediaList.Count < totalSize)
             _log.Here()
                 .Warning(
-                    "Using partial Plex inventory for library {PlexLibraryId}: received {MediaCount} of {TotalSize} {MediaType} items",
+                    "Plex library {PlexLibraryId} returned {MediaCount} unique items across {TotalSize} {MediaType} rows",
                     plexLibrary.Id,
                     mediaList.Count,
                     totalSize,

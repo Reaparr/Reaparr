@@ -1377,9 +1377,10 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
     }
 
     [Test]
-    [Arguments(false, DownloadStatus.SourceUnavailable)]
-    [Arguments(true, DownloadStatus.AuthError)]
-    public async Task ShouldReturnFailedResult_WhenGetDashDownloadUrlFails(bool missingGrant, DownloadStatus expected)
+    [Arguments("source", DownloadStatus.SourceUnavailable)]
+    [Arguments("grant", DownloadStatus.AuthError)]
+    [Arguments("json", DownloadStatus.Paused)]
+    public async Task ShouldReturnFailedResult_WhenGetDashDownloadUrlFails(string kind, DownloadStatus expected)
     {
         await SetupDatabase(12003, config =>
         {
@@ -1390,9 +1391,12 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
 
         var downloadTask = await IDbContext.DownloadTaskMovieFile.FirstAsync(CancellationToken);
 
-        var failure = missingGrant
-            ? Result.Fail("No authorized Plex account").AddPlex401UnauthorizedError()
-            : Result.Fail("Could not get DASH URL");
+        var failure = kind switch
+        {
+            "grant" => Result.Fail("No authorized Plex account").AddPlex401UnauthorizedError(),
+            "json" => Result.Fail(new ExceptionalError(new JsonException("Invalid Plex decision"))),
+            _ => Result.Fail("Could not get DASH URL"),
+        };
         SetupCommandExecutor(failure.ToResult<GetTranscodeUrlResult>());
         var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
         dispatcher.Setup(x => x.GetLifecycleRevision(downloadTask.Id)).Returns(3L).Verifiable(Times.Once());
@@ -1420,7 +1424,8 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
 
         result.IsFailed.ShouldBeTrue();
         result.Errors.Count.ShouldBe(1);
-        result.HasPlex401UnauthorizedError().ShouldBe(missingGrant);
+        result.HasPlex401UnauthorizedError().ShouldBe(kind == "grant");
+        result.Errors.Single().ShouldBeSameAs(failure.Errors.Single());
         dispatcher.Verify();
         dispatcher.VerifyNoOtherCalls();
         dashWrapperMock.Verify(x => x.StartAsync(It.IsAny<DashMpdCliOptions>()), Times.Never());
