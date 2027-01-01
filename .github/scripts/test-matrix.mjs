@@ -20,9 +20,9 @@ for (const project of projects) {
   }
 }
 
-// Stripe the shorter suites across three runners, sharing a build within each group.
-for (let i = 0; i < Math.min(3, small.length); i++) {
-  backend.push({ kind: 'Unit', label: `group-${i + 1}`, projects: small.filter((_, j) => j % 3 === i) });
+// Share one build per group without putting the long suites behind a solution build.
+for (let i = 0; i < Math.min(2, small.length); i++) {
+  backend.push({ kind: 'Unit', label: `group-${i + 1}`, projects: small.filter((_, j) => j % 2 === i) });
 }
 if (!backend.length || !integration.length) throw new Error('Incomplete backend test project discovery');
 
