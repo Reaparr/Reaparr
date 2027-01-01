@@ -330,14 +330,25 @@ jobs:
             -   name: Client App Install
                 uses: ./.github/actions/client-app-install/
             -   name: Discover unfiltered Vitest files
-                if: matrix.shard == 1
                 working-directory: src/AppHost/ClientApp/
                 run: |
                     mkdir -p test-results
-                    bun run vitest list --config vitest.config.ts --filesOnly --json=test-results/discovery.json
+                    bun run vitest list --config vitest.config.ts --filesOnly --json=vitest-files.json
+                    if [[ ${{ matrix.shard }} == 1 ]]; then cp vitest-files.json test-results/discovery.json; fi
             -   name: Run Vitest tests
                 id: tests
-                run: bun run unit-test --shard=${{ matrix.shard }}/2 --reporter=default --reporter=json --outputFile.json=test-results/vitest.json
+                run: |
+                    # Pair the slowest fixtures by historical runtime, then stripe the rest by path.
+                    jq -jer --argjson shard '${{ matrix.shard }}' '
+                      ["download-schedule-section", "server-download-schedule-editor",
+                       "download-schedule-grid", "media-comparison-details-dialog",
+                       "download-schedule-editor", "music-media-list",
+                       "download-confirmation", "date-and-time-section"] as $slow |
+                      map(.file) | sort_by((split("/")[-1] | rtrimstr(".test.ts")) as $name | [($slow | index($name) // 99), .]) |
+                      to_entries[] | select(.key % 2 == $shard - 1) | .value + "\u0000"
+                    ' vitest-files.json > vitest-shard.txt
+                    mapfile -d '' -t files < vitest-shard.txt
+                    bun run unit-test "${files[@]}" --reporter=default --reporter=json --outputFile.json=test-results/vitest.json
                 working-directory: src/AppHost/ClientApp/
             -   name: Summarize Vitest results
                 if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
@@ -415,7 +426,10 @@ jobs:
             -   name: Package test host and executable Playwright driver
                 env:
                     TARGET_FRAMEWORK: ${{ needs.Check-Changes.outputs.target_framework }}
-                run: tar -cf host.tar "tests/EndToEndTests/bin/Debug/$TARGET_FRAMEWORK"
+                run: |
+                    host="tests/EndToEndTests/bin/Debug/$TARGET_FRAMEWORK"
+                    tar -cf host.tar --exclude="$host/runtimes/*" --exclude='dash-mpd-cli-linux-aarch64' "$host"
+                    tar -rf host.tar "$host/runtimes/linux-x64"
             -   uses: actions/upload-artifact@v7
                 with:
                     name: playwright-build-host
