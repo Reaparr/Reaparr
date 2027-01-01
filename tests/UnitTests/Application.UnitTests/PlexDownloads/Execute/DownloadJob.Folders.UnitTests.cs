@@ -264,11 +264,24 @@ public class DownloadJobFoldersUnitTests : BaseUnitTest<DownloadJob>
 
         // Assert
         context.Result.ShouldBeOfType<BackgroundJobResult>().Status.ShouldBe(JobStatus.Failed);
+        var expectedStatus =
+            reason is "capacity" or "failed-cleanup" ? DownloadStatus.StorageError : DownloadStatus.Paused;
         var after = await IDbContext.DownloadTaskMovieFile.SingleAsync(CancellationToken);
-        (after.ToKey(), after.DownloadStatus, after.DirectoryMeta).ShouldBe((key, DownloadStatus.StorageError, before));
+        (after.ToKey(), after.DownloadStatus, after.DirectoryMeta).ShouldBe((key, expectedStatus, before));
         (after.DataReceived, after.FileDataTransferred, after.DirectDownloadSnapshot?.FileName).ShouldBe(
             (file.DataReceived, file.FileDataTransferred, file.DirectDownloadSnapshot?.FileName)
         );
+        var candidates = await IDbContext.GetDownloadQueueCandidatesAsync(
+            key.PlexServerId,
+            [DownloadStatus.StorageError, DownloadStatus.Paused],
+            CancellationToken
+        );
+        var selection = Mock.Create<DownloadQueue>().GetNextDownloadTask(candidates, out _);
+        (selection.IsSuccess, selection.Errors.Count).ShouldBe((true, 0));
+        if (reason == "capacity")
+            selection.Value.ShouldNotBeNull().Id.ShouldBe(key.Id);
+        else
+            selection.Value.ShouldBeNull();
         if (artifact is not null)
             (await Mock.Container.Resolve<IFile>().ReadAllTextAsync(artifact, CancellationToken)).ShouldBe("keep");
         executor.Verify(
@@ -278,6 +291,68 @@ public class DownloadJobFoldersUnitTests : BaseUnitTest<DownloadJob>
         executor.Verify();
         executor.VerifyNoOtherCalls();
         publisher.Verify();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldAllowCleanSameRootDownload_WhenPlainFileExistsOrRetainedSavedFolderWasDeleted(bool retained)
+    {
+        // Arrange
+        await SetupDatabase(39423, c => c.MovieDownloadTasksCount = 1);
+        var db = IDbContext;
+        var file = await db.DownloadTaskMovieFile.AsTracking().SingleAsync(CancellationToken);
+        var key = file.ToKey();
+        var staging = await db.GetDownloadFolder();
+        var before = file.DirectoryMeta with
+        {
+            DownloadRootPath = staging.DirectoryPath,
+            DestinationRootPath = retained ? string.Empty : "/movies",
+            DestinationSource = retained ? DownloadDestinationSource.SavedFolder : DownloadDestinationSource.Library,
+            KeepCompletedInDownloadFolder = retained,
+        };
+        db.Entry(file).CurrentValues.SetValues(new { DirectoryMeta = before });
+        file.DestinationFolderPathId = retained ? 99 : null;
+        file.DataReceived = 0;
+        await db.SaveChangesAsync(CancellationToken);
+        var plainPath = file.DownloadFilePath.RemoveReapTempSuffix();
+        var directory = file.DownloadDirectory;
+        SetupFileSystem(fs =>
+        {
+            fs.AddDirectory(directory);
+            fs.AddFile(plainPath, new MockFileData("existing"));
+        });
+        SetupDependencies(b =>
+            b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>().SingleInstance()
+        );
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x => x.Send(new EnsureDownloadDirectoryCommand(directory, file.DataTotal), CancellationToken))
+            .ReturnsAsync(Result.Ok())
+            .Verifiable(Times.Once());
+        executor
+            .Setup(x =>
+                x.Send(It.Is<DeterminePlexDownloadClientCommand>(c => c.DownloadTaskKey == key), CancellationToken)
+            )
+            .ReturnsAsync(Result.Ok(PlexDownloadClientType.Direct))
+            .Verifiable(Times.Once());
+        var client = Mock.Mock<IPlexDownloadClient>();
+        client.Setup(x => x.Start(key, CancellationToken)).ReturnsAsync(Result.Ok()).Verifiable(Times.Once());
+        client.Setup(x => x.DisposeAsync()).Returns(ValueTask.CompletedTask).Verifiable(Times.Once());
+        var clients = new Mock<IIndex<PlexDownloadClientType, IPlexDownloadClient>>(MockBehavior.Strict);
+        clients.Setup(x => x[PlexDownloadClientType.Direct]).Returns(client.Object).Verifiable(Times.Once());
+        var job = Mock.Create<DownloadJob>(new NamedParameter("plexDownloadClientFactory", clients.Object));
+        var context = CreateContext(key);
+
+        // Act
+        await job.Execute(context, CancellationToken);
+
+        // Assert
+        BackgroundJobTerminalOutcome.From(context, null).Status.ShouldBe(JobStatus.Completed);
+        (await Mock.Container.Resolve<IFile>().ReadAllTextAsync(plainPath, CancellationToken)).ShouldBe("existing");
+        executor.Verify();
+        client.Verify();
+        clients.Verify();
     }
 
     private static IJobExecutionContext CreateContext(DownloadTaskKey key)

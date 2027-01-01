@@ -16,7 +16,13 @@ public sealed class DownloadOutputPaths
         _directories = directories;
     }
 
-    internal Result CheckForArtifacts(DownloadTaskFileBase task)
+    internal static bool SameRoot(string previous, string current) =>
+        PhotoDownloadSelector.DestinationPathComparer.Equals(
+            PhotoDownloadSelector.NormalizeRootPath(previous),
+            PhotoDownloadSelector.NormalizeRootPath(current)
+        );
+
+    internal Result CheckForArtifacts(DownloadTaskFileBase task, bool includePlain = true)
     {
         var directory = task.DownloadDirectory;
         if (!string.IsNullOrEmpty(directory))
@@ -36,14 +42,14 @@ public sealed class DownloadOutputPaths
         if (task.DirectDownloadSnapshot is { FileName.Length: > 0 } snapshot)
         {
             var saved = CheckAbsent(snapshot.FileName + snapshot.DownloadingFileExtension);
-            return saved.IsFailed ? saved : CheckAbsent(snapshot.FileName);
+            return saved.IsFailed || !includePlain ? saved : CheckAbsent(snapshot.FileName);
         }
         return Result.Ok();
 
         Result CheckPair(string path, bool legacyName = false)
         {
             var partial = CheckAbsent(path, legacyName);
-            return partial.IsFailed ? partial : CheckAbsent(path.RemoveReapTempSuffix(), legacyName);
+            return partial.IsFailed || !includePlain ? partial : CheckAbsent(path.RemoveReapTempSuffix(), legacyName);
         }
 
         Result CheckAbsent(string path, bool legacyName = false)

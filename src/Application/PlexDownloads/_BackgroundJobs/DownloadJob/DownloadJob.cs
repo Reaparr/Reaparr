@@ -117,15 +117,18 @@ public class DownloadJob : IJob
             {
                 if (!result.IsCancelled && !cancellationToken.IsCancellationRequested)
                 {
-                    await FinishClientAsync(
-                        initialStatus,
-                        initialRevision,
-                        result.ToResult(),
+                    var failure = result.ToResult();
+                    var status =
                         downloadTask.DirectoryMeta.DestinationSource == DownloadDestinationSource.Legacy
-                        && result.HasError<DownloadDirectoryInvalidPathError>()
-                            ? DownloadStatus.Paused
-                            : DownloadStatus.StorageError
-                    );
+                            ? failure.HasError<DownloadDirectoryInvalidPathError>()
+                                ? DownloadStatus.Paused
+                                : DownloadStatus.StorageError
+                        : downloadTask.DirectoryMeta.RestartCleanupRequired ? DownloadStatus.StorageError
+                        : DownloadDirectoryAccessDeniedError.IsAccessDenied(failure) ? DownloadStatus.Paused
+                        : failure.HasError<DownloadDirectoryStorageError>() || failure.HasStorageError()
+                            ? DownloadStatus.StorageError
+                        : DownloadStatus.Paused;
+                    await FinishClientAsync(initialStatus, initialRevision, failure, status);
                 }
 
                 return result.LogIfFailed().ToResult();
@@ -570,7 +573,7 @@ public class DownloadJob : IJob
             return Result.Fail(new DownloadDirectoryInvalidPathError(root)).LogError();
 
         var destination = meta.DestinationRootPath;
-        var stagingChanged = !SameRoot(meta.DownloadRootPath, root);
+        var stagingChanged = !DownloadOutputPaths.SameRoot(meta.DownloadRootPath, root);
         if (meta.DestinationSource == DownloadDestinationSource.Custom)
         {
             if (stagingChanged)
@@ -578,7 +581,7 @@ public class DownloadJob : IJob
                     .Fail("Cannot change the download folder for custom destination {Path}", destination)
                     .LogError();
         }
-        else
+        else if (!meta.KeepCompletedInDownloadFolder)
         {
             var library = task.PlexLibrary!;
             var folderId = meta.DestinationSource switch
@@ -597,12 +600,15 @@ public class DownloadJob : IJob
                     .LogError();
             destination = folder.DirectoryPath;
         }
-        if (!EnsureDownloadDirectoryCommand.IsValidRoot(destination, OperatingSystem.IsWindows()))
+        if (
+            !meta.KeepCompletedInDownloadFolder
+            && !EnsureDownloadDirectoryCommand.IsValidRoot(destination, OperatingSystem.IsWindows())
+        )
             return Result
                 .Fail("Invalid destination directory {Path} for task {TaskId}", destination, task.Id)
                 .LogError();
 
-        var destinationChanged = !SameRoot(meta.DestinationRootPath, destination);
+        var destinationChanged = !DownloadOutputPaths.SameRoot(meta.DestinationRootPath, destination);
         if (
             task.DataReceived != 0
             || task.FileDataTransferred != 0
@@ -618,7 +624,9 @@ public class DownloadJob : IJob
                 .LogError();
         }
 
-        var original = _outputs.CheckForArtifacts(task);
+        // Only require plain-file absence when moving to a different staging root; same-root clean
+        // downloads (e.g. KeepCompletedInDownloadFolder or Clear Completed + re-queue) write to .reaptemp.
+        var original = _outputs.CheckForArtifacts(task, includePlain: stagingChanged);
         if (original.IsFailed)
             return original;
 
@@ -651,12 +659,6 @@ public class DownloadJob : IJob
         if (storage.IsCancelledOrFailed)
             return storage.LogIfFailed();
         return _outputs.CheckWritable(directory);
-
-        static bool SameRoot(string previous, string current) =>
-            PhotoDownloadSelector.DestinationPathComparer.Equals(
-                PhotoDownloadSelector.NormalizeRootPath(previous),
-                PhotoDownloadSelector.NormalizeRootPath(current)
-            );
     }
 
     private async Task<Result> ResolveLegacyFolders(

@@ -49,6 +49,8 @@ public class DeleteFolderPathEndpointUnitTests
     [Arguments(PlexMediaType.Movie, "pending")]
     [Arguments(PlexMediaType.OtherVideos, "pending")]
     [Arguments(PlexMediaType.Movie, "pinned")]
+    [Arguments(PlexMediaType.Movie, "saved-pinned")]
+    [Arguments(PlexMediaType.Movie, "saved-retained")]
     [Arguments(PlexMediaType.Movie, "completed")]
     [Arguments(PlexMediaType.Movie, "retained")]
     public async Task ShouldBlockDeletionOnlyWhileDownloadNeedsSelectedFolder(PlexMediaType type, string scenario)
@@ -78,16 +80,28 @@ public class DeleteFolderPathEndpointUnitTests
             ? await db.DownloadTaskMovieFile.SingleAsync(CancellationToken)
             : await db.DownloadTaskOtherVideoFiles.SingleAsync(CancellationToken);
         file.DestinationFolderPathId = folder.Id;
-        file.DirectoryMeta.DestinationRootPath = scenario == "pinned" ? folder.DirectoryPath : string.Empty;
-        file.DirectoryMeta.KeepCompletedInDownloadFolder = scenario == "retained";
-        file.DownloadStatus = scenario == "completed" ? DownloadStatus.Completed : DownloadStatus.Queued;
+        var directoryMeta = file.DirectoryMeta with
+        {
+            DestinationRootPath = scenario is "pinned" or "saved-pinned" or "saved-retained"
+                ? folder.DirectoryPath
+                : string.Empty,
+            DestinationSource = scenario is "saved-pinned" or "saved-retained"
+                ? DownloadDestinationSource.SavedFolder
+                : DownloadDestinationSource.Legacy,
+            KeepCompletedInDownloadFolder = scenario is "retained" or "saved-retained",
+        };
+        db.Entry(file).CurrentValues.SetValues(new { DirectoryMeta = directoryMeta });
+        file.DownloadStatus =
+            scenario == "completed" ? DownloadStatus.Completed
+            : scenario == "saved-pinned" ? DownloadStatus.Paused
+            : DownloadStatus.Queued;
         db.Entry(file).State = EntityState.Modified;
         await db.SaveChangesAsync(CancellationToken);
         var key = file.ToKey();
-        var pending = scenario == "pending";
+        var pending = scenario is "pending" or "saved-pinned";
         var initial = (await db.GetDownloadTaskFileAsync(key, CancellationToken)).ShouldNotBeNull();
         initial.DestinationFolderPathId.ShouldBe(11);
-        initial.DirectoryMeta.ShouldBe(file.DirectoryMeta);
+        initial.DirectoryMeta.ShouldBe(directoryMeta);
         (await db.GetDestinationFolder(file.PlexLibraryId))
             .ShouldNotBeNull()
             .Id.ShouldBe(type.ToDefaultDestinationFolderId());
@@ -113,7 +127,7 @@ public class DeleteFolderPathEndpointUnitTests
         ).ShouldBe(pending);
         var saved = (await read.GetDownloadTaskFileAsync(key, CancellationToken)).ShouldNotBeNull();
         saved.DownloadStatus.ShouldBe(file.DownloadStatus);
-        saved.DirectoryMeta.ShouldBe(file.DirectoryMeta);
+        saved.DirectoryMeta.ShouldBe(directoryMeta);
         if (pending)
             saved.DestinationFolderPathId.ShouldBe(11);
         (await read.GetDestinationFolder(file.PlexLibraryId))

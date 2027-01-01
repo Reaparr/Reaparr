@@ -88,14 +88,21 @@ public class DeleteFolderPathEndpoint : Endpoint<DeleteFolderPathEndpointRequest
 
     private static async Task<bool> HasUnresolvedDestinationAsync(IReaparrDbContext db, int id, CancellationToken ct)
     {
-        // DownloadJob pins the selected path at startup. DirectoryMeta is a JSON-converted value.
+        // DownloadJob re-resolves SavedFolder targets on start/resume and pins legacy targets at startup.
+        // DirectoryMeta is a JSON-converted value.
         var directories = Candidates(db.DownloadTaskMovieFile)
             .Concat(Candidates(db.DownloadTaskTvShowEpisodeFile))
             .Concat(Candidates(db.DownloadTaskMusicTrackFiles))
             .Concat(Candidates(db.DownloadTaskPhotoImageFiles))
             .Concat(Candidates(db.DownloadTaskOtherVideoFiles));
         await foreach (var directory in directories.AsAsyncEnumerable().WithCancellation(ct))
-            if (!directory.KeepCompletedInDownloadFolder && string.IsNullOrEmpty(directory.DestinationRootPath))
+            if (
+                !directory.KeepCompletedInDownloadFolder
+                && (
+                    directory.DestinationSource == DownloadDestinationSource.SavedFolder
+                    || string.IsNullOrEmpty(directory.DestinationRootPath)
+                )
+            )
                 return true;
         return false;
 
