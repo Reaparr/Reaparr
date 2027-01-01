@@ -190,30 +190,35 @@ public class GetAllMediaByTypeEndpointIntegrationTests : BaseIntegrationTests
             PlexMediaType.Movie,
             context.PlexMovies,
             context.MediaOverviewMovieSnapshots.OrderBy(x => x.TitleRank).Select(x => x.PlexMovieId),
+            context,
             client
         );
         await CheckPagesAsync(
             PlexMediaType.TvShow,
             context.PlexTvShows,
             context.MediaOverviewTvShowSnapshots.OrderBy(x => x.TitleRank).Select(x => x.PlexTvShowId),
+            context,
             client
         );
         await CheckPagesAsync(
             PlexMediaType.MusicArtist,
             context.PlexMusicArtists,
             context.MediaOverviewMusicArtistSnapshots.OrderBy(x => x.TitleRank).Select(x => x.PlexArtistId),
+            context,
             client
         );
         await CheckPagesAsync(
             PlexMediaType.OtherVideos,
             context.PlexOtherVideos,
             context.MediaOverviewOtherVideoSnapshots.OrderBy(x => x.TitleRank).Select(x => x.PlexOtherVideoId),
+            context,
             client
         );
         await CheckPagesAsync(
             PlexMediaType.PhotoAlbum,
             context.PlexPhotoAlbums,
             context.MediaOverviewPhotoAlbumSnapshots.OrderBy(x => x.TitleRank).Select(x => x.PlexPhotoAlbumId),
+            context,
             client
         );
 
@@ -231,6 +236,7 @@ public class GetAllMediaByTypeEndpointIntegrationTests : BaseIntegrationTests
             PlexMediaType type,
             IQueryable<T> rows,
             IQueryable<int> rankedIds,
+            IReaparrDbContext db,
             HttpClient apiClient
         )
             where T : BaseEntity
@@ -250,19 +256,19 @@ public class GetAllMediaByTypeEndpointIntegrationTests : BaseIntegrationTests
             var coldId = ids[0];
             var removed = type switch
             {
-                PlexMediaType.Movie => await context
+                PlexMediaType.Movie => await db
                     .MediaOverviewMovieSnapshots.Where(x => x.PlexMovieId == coldId)
                     .ExecuteDeleteAsync(CancellationToken),
-                PlexMediaType.TvShow => await context
+                PlexMediaType.TvShow => await db
                     .MediaOverviewTvShowSnapshots.Where(x => x.PlexTvShowId == coldId)
                     .ExecuteDeleteAsync(CancellationToken),
-                PlexMediaType.MusicArtist => await context
+                PlexMediaType.MusicArtist => await db
                     .MediaOverviewMusicArtistSnapshots.Where(x => x.PlexArtistId == coldId)
                     .ExecuteDeleteAsync(CancellationToken),
-                PlexMediaType.OtherVideos => await context
+                PlexMediaType.OtherVideos => await db
                     .MediaOverviewOtherVideoSnapshots.Where(x => x.PlexOtherVideoId == coldId)
                     .ExecuteDeleteAsync(CancellationToken),
-                PlexMediaType.PhotoAlbum => await context
+                PlexMediaType.PhotoAlbum => await db
                     .MediaOverviewPhotoAlbumSnapshots.Where(x => x.PlexPhotoAlbumId == coldId)
                     .ExecuteDeleteAsync(CancellationToken),
                 _ => throw new ArgumentOutOfRangeException(nameof(type)),
