@@ -83,7 +83,7 @@ public class SetLibraryEnabledEndpointUnitTests
             }
         );
         await db.SaveChangesAsync(CancellationToken);
-        Mock.SetupCommand(() => new CancelLibrarySyncJobCommand(library.Id, false))
+        Mock.SetupCommand(() => new CancelLibrarySyncJobCommand(library.Id))
             .ReturnsAsync(
                 cancelled ? Result.Ok() : ResultExtensions.Create503ServiceUnavailableResult("Sync still running")
             )
