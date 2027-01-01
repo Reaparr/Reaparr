@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from 'vitest';
 import { createTelemetry } from '@composables/telemetry/createTelemetry';
-import { FrontendTelemetryAction as Action, FrontendTelemetryEvent as Event } from '@composables/telemetry/events';
-import { DownloadActions, IntegrationType, PlexMediaType } from '@dto';
+import { FrontendTelemetryAction as Action, FrontendTelemetryEvent as Event, FrontendTelemetrySettingsModule as Module } from '@composables/telemetry/events';
+import { DownloadActions, IntegrationType, PlexMediaType, StreamType } from '@dto';
 import type { CreateDownloadTasksRequest } from '@dto';
 import { MediaMetaDataTypes } from '@enums';
 
@@ -17,13 +17,35 @@ describe('Business telemetry facade', () => {
 		};
 
 		// Act
-		telemetry.downloadRequested(request);
-		telemetry.downloadPreviewRequested(request, PlexMediaType.Movie, true);
+		telemetry.downloadRequested(request, 'search');
+		telemetry.downloadPreviewRequested(request, PlexMediaType.Movie, true, 'search');
 
 		// Assert
 		expect(capture.mock.calls).toEqual([
-			[Event.FrontendDownloadInteraction, { action: Action.Download, selection_count: 2, selection_group_count: 1, media_ids: [1, 2], media_types: [PlexMediaType.Movie], library_ids: [3], server_ids: [4] }],
-			[Event.FrontendDownloadInteraction, { action: Action.Preview, media_type: PlexMediaType.Movie, selection_count: 2, destination_id: 12, is_custom_destination: false, is_retry: true }],
+			[Event.FrontendDownloadInteraction, { action: Action.Download, download_origin: 'search', selection_count: 2, selection_group_count: 1, media_ids: [1, 2], media_types: [PlexMediaType.Movie], library_ids: [3], server_ids: [4] }],
+			[Event.FrontendDownloadInteraction, { action: Action.Preview, download_origin: 'search', media_type: PlexMediaType.Movie, selection_count: 2, destination_id: 12, is_custom_destination: false, is_retry: true }],
+		]);
+	});
+
+	test('Should scope detail opens, retries, version changes, and server views without sensitive values', () => {
+		const capture = vi.fn();
+		const telemetry = createTelemetry({ capture });
+		const media = { id: 3, type: PlexMediaType.Movie, plexLibraryId: 4, plexServerId: 5 };
+
+		telemetry.mediaDetailOpened(media, 'files');
+		telemetry.mediaDetailRetryRequested(PlexMediaType.Movie);
+		telemetry.mediaStreamsLoaded(media, 'live', new Set([StreamType.Video, StreamType.Audio]), true);
+		telemetry.mediaVersionSelected(media);
+		telemetry.serverTabChanged(5, 2, 'config');
+		telemetry.serverInformationOpened(5, 'location');
+
+		expect(capture.mock.calls).toEqual([
+			[Event.FrontendMediaInteraction, { action: Action.Open, media_id: 3, media_type: PlexMediaType.Movie, library_id: 4, server_id: 5, section: 'files' }],
+			[Event.FrontendMediaInteraction, { action: Action.Retry, media_type: PlexMediaType.Movie, section: 'metadata' }],
+			[Event.FrontendMediaInfoLoaded, { media_id: 3, media_type: PlexMediaType.Movie, library_id: 4, server_id: 5, outcome: 'live', has_streams: true, has_versions: true, has_video: true, has_audio: true, has_subtitles: false }],
+			[Event.FrontendMediaInteraction, { action: Action.ChangeView, media_id: 3, media_type: PlexMediaType.Movie, library_id: 4, server_id: 5, section: 'version' }],
+			[Event.FrontendServerInteraction, { action: Action.ChangeView, server_id: 5, tab_index: 2, section: 'config' }],
+			[Event.FrontendServerInteraction, { action: Action.Discover, server_id: 5, section: 'location' }],
 		]);
 	});
 
@@ -99,6 +121,33 @@ describe('Business telemetry facade', () => {
 		]);
 	});
 
+	test('Should count a feature once after admission without consuming a dropped exposure', () => {
+		const capture = vi.fn().mockReturnValueOnce(undefined).mockReturnValue({});
+		const telemetry = createTelemetry({ capture });
+		telemetry.featureExposed('availability');
+		telemetry.featureExposed('availability');
+		telemetry.featureExposed('availability');
+		telemetry.featureExposed('schedule_chip');
+		expect(capture.mock.calls).toEqual([
+			[Event.FrontendFeatureExposed, { feature: 'availability' }],
+			[Event.FrontendFeatureExposed, { feature: 'availability' }],
+			[Event.FrontendFeatureExposed, { feature: 'schedule_chip' }],
+		]);
+	});
+
+	test('Should report schedule scope and safe summary without schedule values', () => {
+		const capture = vi.fn();
+		const telemetry = createTelemetry({ capture });
+		telemetry.downloadScheduleSaved('server', 'server_dialog', { enabled: true, useReaparrTime: false, days: { Monday: { '00:00': -1, '08:00': 500, '18:00': null } } }, 'apply');
+		telemetry.downloadScheduleSaved('global', 'settings', { enabled: false, days: {} }, 'reset');
+		telemetry.downloadScheduleChipDiscovered('server');
+
+		expect(capture.mock.calls).toEqual([
+			[Event.FrontendSettingsInteraction, { action: Action.Save, settings_module: Module.DownloadManager, schedule_scope: 'server', entry_point: 'server_dialog', section: 'apply', enabled: true, has_pauses: true, has_speed_limits: true, configured_days: 1, use_reaparr_time: false }],
+			[Event.FrontendSettingsInteraction, { action: Action.Reset, settings_module: Module.DownloadManager, schedule_scope: 'global', entry_point: 'settings', section: 'reset', enabled: false, has_pauses: false, has_speed_limits: false, configured_days: 0 }],
+			[Event.FrontendDownloadInteraction, { action: Action.Discover, schedule_scope: 'server', entry_point: 'downloads', section: 'schedule_chip' }],
+		]);
+	});
 	test('Should map business download commands without generating events for unrelated commands', () => {
 		// Arrange
 		const capture = vi.fn();

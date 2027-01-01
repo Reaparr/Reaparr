@@ -17,6 +17,15 @@ describe('IntegrationStore', () => {
 		vi.restoreAllMocks();
 	});
 
+	test('Should not report readiness for a failed integration snapshot', async () => {
+		vi.spyOn(integrationApi, 'getIntegrationsEndpoint').mockReturnValue(of({
+			isSuccess: false, value: [], errors: [], successes: [], statusCode: 500,
+		}));
+		const result = subscribeSpyTo(useIntegrationStore().setup());
+		await result.onComplete();
+		expect(result.getFirstValue()?.isSuccess).toBe(false);
+	});
+
 	test('Should open a typed draft when adding an integration', () => {
 		// Arrange
 		const store = useIntegrationStore();

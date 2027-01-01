@@ -1,18 +1,22 @@
-import type { CreateDownloadTasksRequest, DownloadPreviewRequest, DownloadActions, DownloadTaskDTO, FolderPathDTO, IntegrationType, NotificationLevel, PhotoItemKind, PlexMediaComparisonState, PlexMediaSlimDTO, PlexMediaType, PlexServerConnectionDTO, SortDirection } from '@dto';
+import type { CreateDownloadTasksRequest, DownloadPreviewRequest, DownloadActions, DownloadTaskDTO, FolderPathDTO, IntegrationType, NotificationLevel, PhotoItemKind, PlexMediaComparisonState, PlexMediaSlimDTO, PlexMediaType, PlexServerConnectionDTO, SortDirection, StreamType } from '@dto';
 import type { ISelection } from '@interfaces';
 import type { IMediaOverviewSort } from '@composables/event-bus';
+import type { DownloadScheduleDays } from '@composables/download-schedule';
 
 export type MediaIdentity = Pick<PlexMediaSlimDTO, 'id' | 'type' | 'plexLibraryId' | 'plexServerId'>;
+export type DownloadOrigin = 'overview' | 'search' | 'details' | 'library_comparison' | 'photos' | 'music' | 'unknown';
+export type FeatureExposure = 'media_details' | 'availability' | 'schedule_chip' | 'server_information';
 export type PhotoIdentity = { id: number; plexLibraryId: number; plexServerId: number };
 export type IntegrationIdentity = { id: string; type: IntegrationType };
 export type AccountContext = { id: number; isNewAccount: boolean; isAuthTokenMode: boolean };
 
 /** User intents only. Native analytics names, payloads, identity and recording stay behind this boundary. */
 export interface ITelemetry {
-	downloadRequested(request: CreateDownloadTasksRequest): void;
+	featureExposed(feature: FeatureExposure): void;
+	downloadRequested(request: CreateDownloadTasksRequest, origin: DownloadOrigin): void;
 	downloadCommandRequested(action: DownloadActions, serverId: number | undefined, taskIds: string[]): void;
-	downloadPreviewRequested(request: DownloadPreviewRequest, mediaType: PlexMediaType, retry: boolean): void;
-	downloadDismissed(media: CreateDownloadTasksRequest['downloadMedias'], mediaType: PlexMediaType): void;
+	downloadPreviewRequested(request: DownloadPreviewRequest, mediaType: PlexMediaType, retry: boolean, origin: DownloadOrigin): void;
+	downloadDismissed(media: CreateDownloadTasksRequest['downloadMedias'], mediaType: PlexMediaType, origin: DownloadOrigin): void;
 	downloadDetailsOpened(task: { id: string; mediaType: PlexMediaType }, serverId: number): void;
 	downloadDetailsClosed(taskId: string, task?: Pick<DownloadTaskDTO, 'mediaType' | 'plexLibraryId' | 'plexServerId'> | null): void;
 	helpOpened(): void;
@@ -48,7 +52,8 @@ export interface ITelemetry {
 	serverDeleteRequested(serverId: number): void;
 	serverPausedChanged(serverId: number, paused: boolean): void;
 	serverOpened(serverId: number): void;
-	serverTabChanged(serverId: number, tabIndex: number): void;
+	serverTabChanged(serverId: number, tabIndex: number, section?: string): void;
+	serverInformationOpened(serverId: number, section: 'network' | 'location' | 'capabilities' | 'availability'): void;
 	serverRefreshRequested(serverId: number, forceMediaRefresh: boolean): void;
 	serverInspectionRequested(serverId: number): void;
 	libraryRefreshRequested(libraryId: number, forceMediaRefresh: boolean): void;
@@ -85,8 +90,8 @@ export interface ITelemetry {
 	networkSettingsChanged(): void;
 	debugSettingsChanged(): void;
 	serverStreamDownloaderChanged(serverId: number): void;
-	downloadScheduleSaved(): void;
-	downloadScheduleResetRequested(): void;
+	downloadScheduleSaved(scope: 'global' | 'server', entryPoint: 'settings' | 'server_dialog' | 'downloads', policy: { enabled: boolean; days: DownloadScheduleDays; useReaparrTime?: boolean }, action: 'apply' | 'reset' | 'toggle' | 'clock'): void;
+	downloadScheduleChipDiscovered(scope: 'global' | 'server'): void;
 	setupStepSelected(step: number): void;
 	setupNextRequested(step: number): void;
 	setupPreviousRequested(step: number): void;
@@ -101,6 +106,10 @@ export interface ITelemetry {
 	githubOpened(): void;
 	externalLinkOpened(href?: string): void;
 	mediaInspected(media: MediaIdentity): void;
+	mediaDetailOpened(media: MediaIdentity, section: 'files' | 'availability' | 'metadata'): void;
+	mediaDetailRetryRequested(mediaType: PlexMediaType): void;
+	mediaStreamsLoaded(media: MediaIdentity, outcome: 'live' | 'empty' | 'failed', streams: ReadonlySet<StreamType>, hasVersions: boolean): void;
+	mediaVersionSelected(media: MediaIdentity): void;
 	mediaComparisonRetryRequested(media: MediaIdentity): void;
 	mediaComparisonSelectionChanged(media: MediaIdentity, count: number, selected?: boolean): void;
 	mediaCountryFilterChanged(value: number, libraryId: number, mediaType: PlexMediaType): void;

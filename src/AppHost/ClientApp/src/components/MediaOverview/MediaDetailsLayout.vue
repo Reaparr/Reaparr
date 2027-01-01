@@ -41,6 +41,8 @@ const props = defineProps<{
 const { screen } = useQuasar();
 const posterWidth = computed(() => screen.xs ? 100 : screen.sm ? 150 : 200);
 const mediaStore = useMediaStore();
+const telemetry = useTelemetry();
+onMounted(() => telemetry.featureExposed('media_details'));
 
 watch(() => props.mediaItem, (item, _, onCleanup) => {
 	const stop = mediaStore.preloadMediaFileInfo(item);

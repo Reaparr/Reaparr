@@ -13,7 +13,7 @@
 				<small>{{ t('components.server-dialog.tabs.server-data.location') }}</small>
 				<QSpinner v-if="location === undefined && !masked" />
 				<span v-else>{{ masked ? redacted : country }}</span>
-				<q-tooltip v-if="!masked && location && (location.city || location.timeZone)">
+				<q-tooltip v-if="!masked && location && (location.city || location.timeZone)" @show.once="telemetry.serverInformationOpened(plexServer.id, 'location')">
 					<div>{{ [location.city, country].filter(Boolean).join(', ') }}</div>
 					<div v-if="location.timeZone">
 						{{ zone }}
@@ -80,6 +80,7 @@
 				group="server-data"
 				icon="mdi-earth"
 				data-cy="server-data-network"
+				@show="telemetry.serverInformationOpened(plexServer.id, 'network')"
 				:label="t('components.server-dialog.tabs.server-data.network')">
 				<table>
 					<tbody>
@@ -97,6 +98,7 @@
 			<q-expansion-item
 				group="server-data"
 				icon="mdi-lan-connect"
+				@show="telemetry.serverInformationOpened(plexServer.id, 'availability')"
 				:label="t('components.server-dialog.tabs.server-data.availability')">
 				<table>
 					<tbody>
@@ -166,6 +168,7 @@
 				group="server-data"
 				icon="mdi-shield-check-outline"
 				data-cy="server-data-capabilities"
+				@show="telemetry.serverInformationOpened(plexServer.id, 'capabilities')"
 				:label="t('components.server-dialog.tabs.server-data.capabilities')">
 				<QSpinner
 					v-if="capabilities === undefined"
@@ -236,6 +239,7 @@ import { useAccountStore, useLibraryAccessTimelineStore, useServerConnectionStor
 const props = defineProps<{ plexServer: PlexServerDTO }>();
 const { t, locale } = useI18n();
 const serverStore = useServerStore();
+const telemetry = useTelemetry();
 const connectionsStore = useServerConnectionStore();
 const settings = useSettingsStore();
 const { copy } = useClipboard({ legacy: true });
@@ -410,6 +414,7 @@ async function copyIdentifier() {
 	}
 }
 
+onMounted(() => telemetry.featureExposed('server_information'));
 if (!get(masked)) {
 	useSubscription(serverStore.getServerLocation(props.plexServer.id).subscribe((result) => {
 		set(location, result.isSuccess ? result.value ?? null : null);

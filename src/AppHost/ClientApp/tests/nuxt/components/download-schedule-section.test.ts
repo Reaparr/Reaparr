@@ -271,8 +271,10 @@ describe('DownloadScheduleSection autosave and reset', () => {
 		const dialog = await openReset();
 
 		// Act
+		const savedSchedule = vi.spyOn(useNuxtApp().$telemetry, 'downloadScheduleSaved');
 		fireEvent.click(getByRole(dialog, 'button', { name: 'Reset to default' }));
 		await waitFor(() => expect(getByRole(container, 'alert').textContent).toContain('Save failed.'));
+		expect(savedSchedule).not.toHaveBeenCalled();
 
 		// Assert
 		expect(store.confirmedDownloadSchedule.days.Friday).toEqual({ '09:00': 3000, '18:00': null });
@@ -287,6 +289,7 @@ describe('DownloadScheduleSection autosave and reset', () => {
 		const saved: SettingsModelDTO = JSON.parse(mock.history.put[2]!.data);
 		expect(saved.downloadManagerSettings.downloadSchedule).toEqual(store.confirmedDownloadSchedule);
 		expect(saved.serverSettings).toEqual(settings.serverSettings);
+		expect(savedSchedule).toHaveBeenCalledExactlyOnceWith('global', 'settings', { enabled: true, days: {} }, 'reset');
 	});
 
 	test('Should save an explicit Pause limit and display it after confirmation', async () => {

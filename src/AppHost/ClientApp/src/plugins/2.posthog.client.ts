@@ -1,9 +1,11 @@
 import client, { type CaptureResult, type CapturedNetworkRequest, type PostHogConfig } from 'posthog-js';
+import { FolderType, IntegrationType, PlexMediaType } from '@dto';
+import { isEqual } from 'lodash-es';
 import type { Router } from 'vue-router';
 import type { Subscription } from 'rxjs';
 import { watch } from 'vue';
 import { telemetryApi } from '@api';
-import { useGlobalStore, useSettingsStore } from '@store';
+import { useAccountStore, useFolderPathStore, useGlobalStore, useIntegrationStore, useLibraryStore, useServerStore, useSettingsStore } from '@store';
 import type { BrowserTelemetryBootstrapDTO } from '@dto';
 import { defineNuxtPlugin } from '#app';
 import { createTelemetry } from '@composables/telemetry/createTelemetry';
@@ -238,6 +240,12 @@ const routeProperties: Record<string, true> = {
 	$current_url: true, $pathname: true, $initial_current_url: true, $initial_pathname: true,
 	$session_entry_url: true, $session_entry_pathname: true, $prev_pageview_pathname: true,
 };
+const profileFlags = {
+	has_sonarr_integration: true, has_radarr_integration: true, has_notification_integration: true,
+	has_apprise_integration: true, has_webhook_integration: true, has_custom_download_paths: true,
+	has_multiple_plex_accounts: true, has_multiple_plex_servers: true, has_music_libraries: true,
+	has_photo_libraries: true, has_libraries: true, has_plex_servers: true, has_comparable_libraries: true,
+};
 const browserProperties: Record<string, true> = {
 	token: true, distinct_id: true, $anon_distinct_id: true, $user_id: true, $device_id: true, $is_identified: true,
 	$had_persisted_distinct_id: true, $session_id: true, $window_id: true, $pageview_id: true, $prev_pageview_id: true,
@@ -464,6 +472,8 @@ function browserEventProperties(properties: CaptureResult['properties'], router:
 		} else if (routeProperties[key] === true) {
 			const route = routeTemplate(value, router);
 			if (route) output[key] = route;
+		} else if (event === '$set' && typeof value === 'boolean' && Object.hasOwn(profileFlags, key)) {
+			output[key] = value;
 		} else if (key === '$set' || key === '$set_once') {
 			if (value) output[key] = browserEventProperties(value, router, key);
 		} else if (key === '$browser_version' || key === '$initial_browser_version') {
@@ -514,6 +524,42 @@ export function sanitizeCapture(result: CaptureResult, router: Router): CaptureR
 		properties,
 		$set: result.$set && browserEventProperties(result.$set, router, '$set'),
 		$set_once: result.$set_once && browserEventProperties(result.$set_once, router, '$set_once'),
+	};
+}
+
+function featureProfile(): Record<keyof typeof profileFlags, boolean> {
+	const providers = new Set<IntegrationType>();
+	for (const item of useIntegrationStore().items) {
+		if (item.enabled && item.configured) providers.add(item.type);
+	}
+	const servers = useServerStore().servers;
+	const ownership = new Map<number, boolean>();
+	for (const server of servers) {
+		if (server.isEnabled) ownership.set(server.id, server.owned);
+	}
+	const owned = new Set<PlexMediaType>();
+	const remote = new Set<PlexMediaType>();
+	for (const library of useLibraryStore().libraries) {
+		const isOwned = ownership.get(library.plexServerId);
+		if (!library.isEnabled || isOwned === undefined) continue;
+		(isOwned ? owned : remote).add(library.type);
+	}
+	return {
+		has_sonarr_integration: providers.has(IntegrationType.Sonarr),
+		has_radarr_integration: providers.has(IntegrationType.Radarr),
+		has_notification_integration: providers.has(IntegrationType.Apprise) || providers.has(IntegrationType.Webhook),
+		has_apprise_integration: providers.has(IntegrationType.Apprise),
+		has_webhook_integration: providers.has(IntegrationType.Webhook),
+		has_custom_download_paths: useFolderPathStore().folderPaths.some((path) => !path.isDefault
+			&& ![FolderType.DownloadFolder, FolderType.None, FolderType.Unknown].includes(path.folderType)),
+		has_multiple_plex_accounts: useAccountStore().accounts.length > 1,
+		has_multiple_plex_servers: servers.length > 1,
+		has_music_libraries: owned.has(PlexMediaType.MusicArtist) || remote.has(PlexMediaType.MusicArtist),
+		has_photo_libraries: owned.has(PlexMediaType.PhotoAlbum) || remote.has(PlexMediaType.PhotoAlbum),
+		has_libraries: owned.size + remote.size > 0,
+		has_plex_servers: servers.length > 0,
+		has_comparable_libraries: [PlexMediaType.Movie, PlexMediaType.TvShow, PlexMediaType.MusicArtist]
+			.some((type) => owned.has(type) && remote.has(type)),
 	};
 }
 
@@ -614,6 +660,10 @@ export default defineNuxtPlugin({
 			const releaseProperties = { $app_version: bootstrap.releaseVersion, build_date: bootstrap.buildDate };
 			if (identityChanged) client.identify(bootstrap.distinctId, releaseProperties);
 			else client.setPersonProperties(releaseProperties);
+			stopProfileWatch?.();
+			stopProfileWatch = watch(() => globalStore.featureProfileReady ? featureProfile() : undefined, (profile, previous) => {
+				if (profile && !isEqual(profile, previous)) client.setPersonProperties(profile);
+			}, { immediate: true });
 			client.set_config(collectorConfig);
 			const backendHostname = getBackendHostname(globalStore.config.baseUrl);
 			client.set_config({ tracing_headers: backendHostname ? [backendHostname] : [] });
@@ -623,12 +673,15 @@ export default defineNuxtPlugin({
 		}
 
 		let bootstrapSubscription: Subscription | undefined;
+		let stopProfileWatch: (() => void) | undefined;
 
 		function disableCapture(): void {
 			bootstrapSubscription?.unsubscribe();
 			bootstrapSubscription = undefined;
 			if (!activeIdentity) return;
 			activeIdentity = undefined;
+			stopProfileWatch?.();
+			stopProfileWatch = undefined;
 			client.opt_out_capturing();
 			client.stopSessionRecording();
 			client.stopExceptionAutocapture();

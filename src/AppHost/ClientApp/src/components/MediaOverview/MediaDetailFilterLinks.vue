@@ -5,6 +5,7 @@
 			<RouterLink
 				v-if="path && option.id"
 				:to="{ path, query: { [filter]: option.id } }"
+				@click="telemetry.mediaDetailOpened(mediaItem, section)"
 				:title="option.label"
 				:aria-label="`${label}: ${option.label}`">
 				<slot>{{ option.label }}</slot>
@@ -32,6 +33,8 @@ const props = defineProps<{
 }>();
 
 const { t } = useI18n();
+const telemetry = useTelemetry();
+const section = computed(() => ['audioLanguage', 'subtitleLanguage', 'qualityId'].includes(props.filter) ? 'availability' : 'metadata');
 const row = useTemplateRef<HTMLElement>('row');
 const toggle = useTemplateRef<HTMLButtonElement>('toggle');
 const expanded = ref(false);

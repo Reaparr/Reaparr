@@ -23,12 +23,14 @@
 <script setup lang="ts">
 import { AudioQuality, PlexMediaType, StreamType, VideoQuality, type PlexMediaDTO, type PlexMediaStreamDTO } from '@dto';
 import { translateVideoQuality } from '@composables';
+import { get } from '@vueuse/core';
 import { useMediaOverviewStore } from '@store';
 
 const props = defineProps<{ mediaItem: PlexMediaDTO }>();
 const { t } = useI18n();
 const overview = useMediaOverviewStore();
 const compactLimit = 5;
+const telemetry = useTelemetry();
 
 const availability = computed(() => {
 	const audio = new Set<string>();
@@ -70,6 +72,9 @@ const availability = computed(() => {
 	].filter((group) => group.options.length);
 	return { filters, qualities: [...qualities] };
 });
+watch(() => Boolean(get(availability).filters.length || get(availability).qualities.length), (visible) => {
+	if (visible) telemetry.featureExposed('availability');
+}, { immediate: true });
 </script>
 
 <style scoped lang="scss">

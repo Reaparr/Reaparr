@@ -12,8 +12,9 @@ import {
 	PlexServerPaths,
 	SettingsPaths,
 } from '@api/api-paths';
-import { useBackgroundJobsStore, useDownloadStore, useGlobalStore, useServerStore, useSignalrStore } from '@store';
+import { useAuthenticationStore, useBackgroundJobsStore, useDownloadStore, useGlobalStore, useServerStore, useSignalrStore } from '@store';
 import { BackgroundJobsPaths } from '@api/generated/BackgroundJobs';
+import { IntegrationPaths } from '@api/generated/Integration';
 import { DebugPaths } from '@api-urls';
 import { generateJobStatusUpdate } from '@factories';
 import { JobStatus, JobTypes } from '@dto';
@@ -42,6 +43,7 @@ describe('GlobalService.setup()', () => {
 	});
 
 	function mockDependencyEndpoints() {
+		mock.onGet(IntegrationPaths.getIntegrationsEndpoint()).reply(200, generateResultDTO([]));
 		mock.onGet(DownloadPaths.getAllDownloadTasksEndpoint()).reply(200, generateResultDTO({ downloads: [], patchSequenceByServer: {} }));
 		mock.onGet(PlexAccountPaths.getAllPlexAccountsEndpoint()).reply(200, generateResultDTO([]));
 		mock.onGet(FolderPathPaths.getAllFolderPathsEndpoint()).reply(200, generateResultDTO([]));
@@ -52,6 +54,39 @@ describe('GlobalService.setup()', () => {
 		mock.onGet(SettingsPaths.getUserSettingsEndpoint()).reply(200, generateResultDTO(generateSettingsModel({ config })));
 		mock.onGet(PlexServerConnectionPaths.getAllPlexServerConnectionsEndpoint()).reply(200, generateResultDTO([]));
 	}
+
+	test('Should keep the page usable without publishing incomplete feature eligibility', async () => {
+		mockDependencyEndpoints();
+		mock.onGet(IntegrationPaths.getIntegrationsEndpoint()).reply(200, generateFailedResultDTO());
+		const globalStore = useGlobalStore();
+		const ready = subscribeSpyTo(globalStore.getPageSetupReady);
+		await subscribeSpyTo(globalStore.setupServices({ config: appConfig })).onComplete();
+		expect(ready.getLastValue()).toBe(true);
+		expect(globalStore.featureProfileReady).toBe(false);
+		ready.unsubscribe();
+	});
+
+	test('Should keep the page ready when a stale authentication setup resolves after a session reset', async () => {
+		// Arrange
+		const authSetup = new Subject<ISetupResult>();
+		vi.spyOn(useAuthenticationStore(), 'setup').mockReturnValue(authSetup);
+		const globalStore = useGlobalStore();
+		const ready = subscribeSpyTo(globalStore.getPageSetupReady);
+
+		// Act
+		const setupResult = subscribeSpyTo(globalStore.setupServices({ config: appConfig }));
+		await globalStore.resetSession();
+		expect(ready.getLastValue()).toBe(true);
+		authSetup.next({ name: StoreNames.AuthenticationStore, isSuccess: true });
+		authSetup.complete();
+		await setupResult.onComplete();
+
+		// Assert
+		expect(ready.getLastValue()).toBe(true);
+		expect(globalStore.featureProfileReady).toBe(false);
+		expect(mock.history.get).toHaveLength(0);
+		ready.unsubscribe();
+	});
 
 	test('Should complete bootstrap while the running jobs request is pending and reconcile the late result', async () => {
 		// Arrange
@@ -95,6 +130,7 @@ describe('GlobalService.setup()', () => {
 
 		// Assert
 		expect(ready.getLastValue()).toBe(true);
+		expect(globalStore.featureProfileReady).toBe(true);
 		expect(useDownloadStore().initialSnapshot).toBe('loading');
 		expect(useDownloadStore().latestPatchSequenceByServer).toEqual({});
 		held.resolve([200, generateResultDTO({ downloads: [], patchSequenceByServer: { 7: 12 } })]);
@@ -140,6 +176,7 @@ describe('GlobalService.setup()', () => {
 		// Act
 		await subscribeSpyTo(globalStore.setupServices({ config: appConfig })).onComplete();
 		await globalStore.resetSession();
+		expect(globalStore.featureProfileReady).toBe(false);
 		held.resolve([200, generateResultDTO([stale])]);
 		await flushPromises();
 

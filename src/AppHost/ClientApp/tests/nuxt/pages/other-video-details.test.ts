@@ -217,7 +217,7 @@ describe('Other Videos root detail - request lifetime', () => {
 		mounted.push(settings);
 		const command = [{ type: PlexMediaType.OtherVideos, mediaIds: [20], plexServerId: 3, plexLibraryId: 5, qualities: [], selectionKind: toDownloadSelectionKind(PlexMediaType.OtherVideos), keepCompletedInDownloadFolder: false }];
 		sendMediaOverviewDownloadCommand(command);
-		expect(open).toHaveBeenCalledExactlyOnceWith(command);
+		expect(open).toHaveBeenCalledExactlyOnceWith(command, 'details');
 		open.mockClear();
 
 		// Act
@@ -226,7 +226,7 @@ describe('Other Videos root detail - request lifetime', () => {
 
 		// Assert
 		expect(open).not.toHaveBeenCalled();
-		expect(download).toHaveBeenCalledExactlyOnceWith({ downloadMedias: command, customDestinationFolderPath: '', destinationFolderPathId: null });
+		expect(download).toHaveBeenCalledExactlyOnceWith({ downloadMedias: command, customDestinationFolderPath: '', destinationFolderPathId: null }, 'details');
 		expect(useSettingsStore().confirmationSettings.askDownloadMovieConfirmation).toBe(true);
 		expect(useSettingsStore().confirmationSettings.askDownloadTvShowConfirmation).toBe(true);
 	});

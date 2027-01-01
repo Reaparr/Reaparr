@@ -20,7 +20,8 @@ import type {
 import { DownloadActions, DownloadStatus, RefreshDataType } from '@dto';
 import { downloadApi } from '@api';
 import { translateDownloadNotification } from '@composables';
-import { useServerStore, useSignalrStore } from '@store';
+import { useServerStore, useSettingsStore, useSignalrStore } from '@store';
+import type { DownloadOrigin } from '@composables/telemetry/ITelemetry';
 
 interface IDownloadsStoreState {
 	initialSnapshot: 'loading' | 'failed' | 'ready';
@@ -188,11 +189,12 @@ export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 				return null;
 			}));
 		},
-		downloadMedia(request: CreateDownloadTasksRequest): void {
-			telemetry.downloadRequested(request);
+		downloadMedia(request: CreateDownloadTasksRequest, origin: DownloadOrigin): void {
+			telemetry.downloadRequested(request, origin);
+			const headers = useSettingsStore().isTelemetryEnabled ? { 'X-Reaparr-Download-Origin': origin } : undefined;
 
 			downloadApi
-				.createDownloadTasksEndpoint(request)
+				.createDownloadTasksEndpoint(request, { headers })
 				.pipe(tap((result) => {
 					const message = translateDownloadNotification(result, request);
 					if (message === null) {

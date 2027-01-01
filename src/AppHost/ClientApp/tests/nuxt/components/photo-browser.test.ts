@@ -204,11 +204,11 @@ describe('PhotoBrowser - unified route context', () => {
 		// Assert
 		const groups = selected.map(({ type, id }) => expect.objectContaining({ type, mediaIds: [id] }));
 		if (askAlbum || askImage) {
-			expect(preview).toHaveBeenCalledExactlyOnceWith(groups);
+			expect(preview).toHaveBeenCalledExactlyOnceWith(groups, 'photos');
 			expect(create).not.toHaveBeenCalled();
 		} else {
 			expect(preview).not.toHaveBeenCalled();
-			expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ downloadMedias: groups }));
+			expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ downloadMedias: groups }), 'photos');
 		}
 	});
 

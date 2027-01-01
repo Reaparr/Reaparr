@@ -1,9 +1,10 @@
 import type { PostHog } from 'posthog-js';
-import type { CreateDownloadTasksRequest, DownloadPreviewRequest, FolderPathDTO, PlexServerConnectionDTO, DownloadTaskDTO, PlexMediaType, IntegrationType, NotificationLevel, SortDirection, PlexMediaComparisonState } from '@dto';
-import { PhotoItemKind, DownloadActions } from '@dto';
+import type { FolderPathDTO, PlexServerConnectionDTO, DownloadTaskDTO, PlexMediaType, IntegrationType, NotificationLevel, SortDirection, PlexMediaComparisonState } from '@dto';
+import { PhotoItemKind, DownloadActions, StreamType } from '@dto';
 import { MediaMetaDataTypes, SetupPanelType } from '@enums';
 import { FrontendTelemetryAction as Action, FrontendTelemetryEvent as Event, FrontendTelemetrySettingsModule as Module, FrontendTelemetryLink as Link } from '@composables/telemetry/events';
-import type { ITelemetry, MediaIdentity, PhotoIdentity, IntegrationIdentity, AccountContext } from './ITelemetry';
+import type { ITelemetry, MediaIdentity, PhotoIdentity, IntegrationIdentity, AccountContext, FeatureExposure } from './ITelemetry';
+import { DOWNLOAD_SCHEDULE_PAUSE } from '@composables/download-schedule';
 import type { ISelection } from '@interfaces';
 import type { IMediaOverviewSort } from '@composables/event-bus';
 
@@ -29,22 +30,26 @@ export function createTelemetry(client?: Pick<PostHog, 'capture'>): ITelemetry {
 		capture(Event.FrontendMediaInteraction, { action: value > 0 ? Action.Filter : Action.RemoveFilter, filter_type: filterType, library_id: libraryId, media_type: mediaType });
 	}
 
+	const exposed = new Set<FeatureExposure>();
 	return {
-		downloadRequested(request: CreateDownloadTasksRequest) {
+		featureExposed(feature) {
+			if (!exposed.has(feature) && client?.capture(Event.FrontendFeatureExposed, { feature })) exposed.add(feature);
+		},
+		downloadRequested(request, origin) {
 			const mediaIds = request.downloadMedias.flatMap((media) => media.mediaIds);
-			capture(Event.FrontendDownloadInteraction, { action: Action.Download, selection_count: mediaIds.length, selection_group_count: request.downloadMedias.length, media_ids: mediaIds, media_types: request.downloadMedias.map((media) => media.type), library_ids: request.downloadMedias.map((media) => media.plexLibraryId), server_ids: request.downloadMedias.map((media) => media.plexServerId) });
+			capture(Event.FrontendDownloadInteraction, { action: Action.Download, download_origin: origin, selection_count: mediaIds.length, selection_group_count: request.downloadMedias.length, media_ids: mediaIds, media_types: request.downloadMedias.map((media) => media.type), library_ids: request.downloadMedias.map((media) => media.plexLibraryId), server_ids: request.downloadMedias.map((media) => media.plexServerId) });
 		},
 		downloadCommandRequested(action: DownloadActions, serverId: number | undefined, taskIds: string[]) {
 			const actions = { [DownloadActions.Pause]: Action.Pause, [DownloadActions.Clear]: Action.ClearCompleted, [DownloadActions.Delete]: Action.Delete, [DownloadActions.Stop]: Action.Stop, [DownloadActions.Restart]: Action.Restart, [DownloadActions.Start]: Action.Start };
 			const telemetryAction = actions[action as keyof typeof actions];
 			if (telemetryAction) capture(Event.FrontendDownloadInteraction, { action: telemetryAction, server_id: serverId, selection_count: taskIds.length, ...(taskIds.length === 1 ? { download_task_id: taskIds[0] } : {}) });
 		},
-		downloadPreviewRequested(request: DownloadPreviewRequest, mediaType: PlexMediaType, retry: boolean) {
+		downloadPreviewRequested(request, mediaType, retry, origin) {
 			const destinationId = request.destinationFolderPathId ?? 0;
-			capture(Event.FrontendDownloadInteraction, { action: Action.Preview, media_type: mediaType, selection_count: request.downloadMedias.reduce((count, item) => count + item.mediaIds.length, 0), destination_id: destinationId, is_custom_destination: destinationId === 0, is_retry: retry });
+			capture(Event.FrontendDownloadInteraction, { action: Action.Preview, download_origin: origin, media_type: mediaType, selection_count: request.downloadMedias.reduce((count, item) => count + item.mediaIds.length, 0), destination_id: destinationId, is_custom_destination: destinationId === 0, is_retry: retry });
 		},
-		downloadDismissed(media: CreateDownloadTasksRequest['downloadMedias'], mediaType: PlexMediaType) {
-			capture(Event.FrontendDownloadInteraction, { action: Action.Dismiss, media_type: mediaType, selection_count: media.reduce((count, item) => count + item.mediaIds.length, 0) });
+		downloadDismissed(media, mediaType, origin) {
+			capture(Event.FrontendDownloadInteraction, { action: Action.Dismiss, download_origin: origin, media_type: mediaType, selection_count: media.reduce((count, item) => count + item.mediaIds.length, 0) });
 		},
 		downloadDetailsOpened(task: { id: string; mediaType: PlexMediaType }, serverId: number) {
 			capture(Event.FrontendDownloadInteraction, { action: Action.OpenDetails, download_task_id: task.id, server_id: serverId, media_type: task.mediaType });
@@ -85,7 +90,8 @@ export function createTelemetry(client?: Pick<PostHog, 'capture'>): ITelemetry {
 		serverDeleteRequested(serverId: number) { capture(Event.FrontendServerInteraction, { action: Action.Delete, server_id: serverId }); },
 		serverPausedChanged(serverId: number, paused: boolean) { capture(Event.FrontendServerInteraction, { action: paused ? Action.Pause : Action.Resume, server_id: serverId, paused }); },
 		serverOpened(serverId: number) { capture(Event.FrontendServerInteraction, { action: Action.Open, server_id: serverId }); },
-		serverTabChanged(serverId: number, tabIndex: number) { capture(Event.FrontendServerInteraction, { action: Action.ChangeView, server_id: serverId, tab_index: tabIndex }); },
+		serverTabChanged(serverId: number, tabIndex: number, section?: string) { capture(Event.FrontendServerInteraction, { action: Action.ChangeView, server_id: serverId, tab_index: tabIndex, ...(section ? { section } : {}) }); },
+		serverInformationOpened(serverId, section) { capture(Event.FrontendServerInteraction, { action: Action.Discover, server_id: serverId, section }); },
 		serverRefreshRequested(serverId: number, forceMediaRefresh: boolean) { capture(Event.FrontendServerInteraction, { action: Action.Refresh, server_id: serverId, force_media_refresh: forceMediaRefresh }); },
 		serverInspectionRequested(serverId: number) { capture(Event.FrontendServerInteraction, { action: Action.Inspect, server_id: serverId }); },
 		libraryRefreshRequested(libraryId: number, forceMediaRefresh: boolean) { capture(Event.FrontendLibraryInteraction, { action: Action.Refresh, library_id: libraryId, force_media_refresh: forceMediaRefresh }); },
@@ -122,8 +128,18 @@ export function createTelemetry(client?: Pick<PostHog, 'capture'>): ITelemetry {
 		networkSettingsChanged() { capture(Event.FrontendSettingsInteraction, { action: Action.Update, settings_module: Module.Network }); },
 		debugSettingsChanged() { capture(Event.FrontendSettingsInteraction, { action: Action.Update, settings_module: Module.Debug }); },
 		serverStreamDownloaderChanged(serverId: number) { capture(Event.FrontendSettingsInteraction, { action: Action.Update, settings_module: Module.Server, server_id: serverId }); },
-		downloadScheduleSaved() { capture(Event.FrontendSettingsInteraction, { action: Action.Save, settings_module: Module.DownloadManager }); },
-		downloadScheduleResetRequested() { capture(Event.FrontendSettingsInteraction, { action: Action.Reset, settings_module: Module.DownloadManager }); },
+		downloadScheduleSaved(scope, entryPoint, policy, action) {
+			const days = Object.values(policy.days);
+			capture(Event.FrontendSettingsInteraction, {
+				action: action === 'reset' ? Action.Reset : action === 'apply' ? Action.Save : Action.Update,
+				settings_module: Module.DownloadManager, schedule_scope: scope, entry_point: entryPoint, section: action,
+				enabled: policy.enabled, has_pauses: days.some((day) => Object.values(day).includes(DOWNLOAD_SCHEDULE_PAUSE)),
+				has_speed_limits: days.some((day) => Object.values(day).some((value) => value !== null && value > 0)),
+				configured_days: days.filter((day) => Object.values(day).some((value) => value !== null)).length,
+				...(scope === 'server' ? { use_reaparr_time: policy.useReaparrTime } : {}),
+			});
+		},
+		downloadScheduleChipDiscovered(scope) { capture(Event.FrontendDownloadInteraction, { action: Action.Discover, schedule_scope: scope, entry_point: 'downloads', section: 'schedule_chip' }); },
 		setupStepSelected(step: number) { capture(Event.FrontendSetupInteraction, { action: Action.ChooseStep, step }); },
 		setupNextRequested(step: number) { capture(Event.FrontendSetupInteraction, { action: Action.Next, step }); },
 		setupPreviousRequested(step: number) { capture(Event.FrontendSetupInteraction, { action: Action.Previous, step }); },
@@ -138,6 +154,15 @@ export function createTelemetry(client?: Pick<PostHog, 'capture'>): ITelemetry {
 		githubOpened() { capture(Event.FrontendNavigationInteraction, { action: Action.Open, link_category: Link.GitHub }); },
 		externalLinkOpened(href?: string) { capture(Event.FrontendNavigationInteraction, { action: Action.Open, link_category: getLinkCategory(href) }); },
 		mediaInspected(media: MediaIdentity) { capture(Event.FrontendMediaInteraction, { action: Action.Inspect, ...mediaIdentity(media) }); },
+		mediaDetailOpened(media, section) { capture(Event.FrontendMediaInteraction, { action: Action.Open, ...mediaIdentity(media), section }); },
+		mediaDetailRetryRequested(mediaType) { capture(Event.FrontendMediaInteraction, { action: Action.Retry, media_type: mediaType, section: 'metadata' }); },
+		mediaStreamsLoaded(media, outcome, streams, hasVersions) {
+			capture(Event.FrontendMediaInfoLoaded, {
+				...mediaIdentity(media), outcome, has_streams: streams.size > 0, has_versions: hasVersions,
+				has_video: streams.has(StreamType.Video), has_audio: streams.has(StreamType.Audio), has_subtitles: streams.has(StreamType.Subtitle),
+			});
+		},
+		mediaVersionSelected(media: MediaIdentity) { capture(Event.FrontendMediaInteraction, { action: Action.ChangeView, ...mediaIdentity(media), section: 'version' }); },
 		mediaComparisonRetryRequested(media: MediaIdentity) { capture(Event.FrontendMediaInteraction, { action: Action.Retry, ...mediaIdentity(media) }); },
 		mediaComparisonSelectionChanged(media: MediaIdentity, count: number, selected = count > 0) { capture(Event.FrontendMediaInteraction, { action: selected ? Action.Select : Action.ClearSelection, ...mediaIdentity(media), selection_count: count }); },
 		mediaCountryFilterChanged(value: number, libraryId: number, mediaType: PlexMediaType) { mediaFilterChanged(MediaMetaDataTypes.Country, value, libraryId, mediaType); },

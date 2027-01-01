@@ -129,7 +129,7 @@ describe('DownloadConfirmation - family destinations and preview lifetime', () =
 			folder(20, rootType, folderType), folder(21, rootType, folderType, true),
 		], [response]);
 
-		wrapper.getComponent(CardDialog).vm.$emit('opened', command(type));
+		wrapper.getComponent(CardDialog).vm.$emit('opened', { downloadMedias: command(type), origin: 'overview' });
 		await flushPromises();
 		const submit = () => wrapper.get('[data-cy="download-confirmation-submit"]').findAll('button')[0]!;
 		expect(submit().attributes('disabled')).toBeDefined();
@@ -151,7 +151,7 @@ describe('DownloadConfirmation - family destinations and preview lifetime', () =
 		const initial = new Subject<DownloadPreviewContainerDTO | null>();
 		const custom = new Subject<DownloadPreviewContainerDTO | null>();
 		const wrapper = await render([folder(21, type, FolderType.MovieFolder, true)], [initial, custom]);
-		wrapper.getComponent(CardDialog).vm.$emit('opened', selections);
+		wrapper.getComponent(CardDialog).vm.$emit('opened', { downloadMedias: selections, origin: 'search' });
 		initial.next(preview('Movies', type));
 		await flushPromises();
 		const label = mixed ? 'Some files stay in the download folder. The rest move to:' : 'Completed files stay in the download folder. Configured destination:';
@@ -169,13 +169,13 @@ describe('DownloadConfirmation - family destinations and preview lifetime', () =
 		expect(wrapper.text()).toContain('/custom');
 		await wrapper.get('[data-cy="download-confirmation-submit"]').findAll('button')[0]!.trigger('click');
 		expect(previewRequests[1]).toEqual({ downloadMedias: selections, destinationFolderPathId: null, customDestinationFolderPath: '/custom' });
-		expect(wrapper.emitted('download')).toEqual([[previewRequests[1]]]);
+		expect(wrapper.emitted('download')).toEqual([[previewRequests[1], 'search']]);
 	});
 
 	test.each([PlexMediaType.MusicTrack, PlexMediaType.PhotoImage])('Should omit video quality controls from a %s preview', async (type) => {
 		const response = new Subject<DownloadPreviewContainerDTO | null>();
 		const wrapper = await render([], [response]);
-		wrapper.getComponent(CardDialog).vm.$emit('opened', command(type));
+		wrapper.getComponent(CardDialog).vm.$emit('opened', { downloadMedias: command(type), origin: 'overview' });
 		response.next(preview('Non-video asset', type));
 		await flushPromises();
 		expect(wrapper.text()).toContain('Non-video asset');
@@ -188,7 +188,7 @@ describe('DownloadConfirmation - family destinations and preview lifetime', () =
 		const wrapper = await render([folder(10, PlexMediaType.Movie, FolderType.MovieFolder, true)], [response, customDestinationResponse]);
 		const dialogStore = useDialogStore();
 		const closeDialog = vi.spyOn(dialogStore, 'closeDialog');
-		wrapper.getComponent(CardDialog).vm.$emit('opened', command(PlexMediaType.OtherVideos));
+		wrapper.getComponent(CardDialog).vm.$emit('opened', { downloadMedias: command(PlexMediaType.OtherVideos), origin: 'details' });
 		response.next(preview('Personal video', PlexMediaType.OtherVideos));
 		await flushPromises();
 		expect(wrapper.text()).toContain('Quality');
@@ -214,7 +214,7 @@ describe('DownloadConfirmation - family destinations and preview lifetime', () =
 	test('Should treat a successful empty preview as an ineligible selection rather than a failed request', async () => {
 		const response = new Subject<DownloadPreviewContainerDTO | null>();
 		const wrapper = await render([], [response]);
-		wrapper.getComponent(CardDialog).vm.$emit('opened', command(PlexMediaType.PhotoImage));
+		wrapper.getComponent(CardDialog).vm.$emit('opened', { downloadMedias: command(PlexMediaType.PhotoImage), origin: 'photos' });
 		response.next({ previews: [], expanded: {}, totalSize: 0 });
 		await flushPromises();
 
@@ -226,7 +226,7 @@ describe('DownloadConfirmation - family destinations and preview lifetime', () =
 		const failed = new Subject<DownloadPreviewContainerDTO | null>();
 		const retried = new Subject<DownloadPreviewContainerDTO | null>();
 		const wrapper = await render([], [failed, retried]);
-		wrapper.getComponent(CardDialog).vm.$emit('opened', command(PlexMediaType.PhotoImage));
+		wrapper.getComponent(CardDialog).vm.$emit('opened', { downloadMedias: command(PlexMediaType.PhotoImage), origin: 'photos' });
 		failed.error(new Error('Preview unavailable'));
 		await flushPromises();
 		expect(wrapper.get('[data-cy="download-confirmation-error"]').text()).toContain('Unable to load the download preview');
@@ -254,7 +254,7 @@ describe('DownloadConfirmation - family destinations and preview lifetime', () =
 			folder(42, PlexMediaType.PhotoAlbum, FolderType.PhotosFolder),
 		], [initial, failed, recovered]);
 		const buttons = () => wrapper.get('[data-cy="download-confirmation-submit"]').findAll('button');
-		wrapper.getComponent(CardDialog).vm.$emit('opened', command(PlexMediaType.PhotoImage));
+		wrapper.getComponent(CardDialog).vm.$emit('opened', { downloadMedias: command(PlexMediaType.PhotoImage), origin: 'photos' });
 		initial.next(preview('Initial image', PlexMediaType.PhotoImage));
 		await flushPromises();
 
@@ -289,6 +289,7 @@ describe('DownloadConfirmation - family destinations and preview lifetime', () =
 		await buttons()[0]!.trigger('click');
 		expect(wrapper.emitted('download')).toEqual([[
 			{ downloadMedias: command(PlexMediaType.PhotoImage), destinationFolderPathId: 5, customDestinationFolderPath: '' },
+			'photos',
 		]]);
 	});
 
@@ -300,9 +301,9 @@ describe('DownloadConfirmation - family destinations and preview lifetime', () =
 			folder(41, PlexMediaType.PhotoAlbum, FolderType.PhotosFolder, true),
 		], [stale, current]);
 		const dialog = wrapper.getComponent(CardDialog);
-		dialog.vm.$emit('opened', command(PlexMediaType.MusicArtist));
+		dialog.vm.$emit('opened', { downloadMedias: command(PlexMediaType.MusicArtist), origin: 'music' });
 		dialog.vm.$emit('closed');
-		dialog.vm.$emit('opened', command(PlexMediaType.PhotoImage));
+		dialog.vm.$emit('opened', { downloadMedias: command(PlexMediaType.PhotoImage), origin: 'photos' });
 		current.next(preview('Current image', PlexMediaType.PhotoImage));
 		stale.next(preview('Stale artist', PlexMediaType.MusicArtist));
 		await flushPromises();
@@ -310,6 +311,7 @@ describe('DownloadConfirmation - family destinations and preview lifetime', () =
 		expect(wrapper.text()).not.toContain('Stale artist');
 		expect(wrapper.text()).toContain('/destination/41');
 		await wrapper.get('[data-cy="download-confirmation-submit"]').findAll('button')[0]!.trigger('click');
+		expect(wrapper.emitted('download')?.[0]?.[1]).toBe('photos');
 		expect(wrapper.emitted('download')?.[0]?.[0]).toMatchObject({
 			destinationFolderPathId: null,
 			downloadMedias: [{ type: PlexMediaType.PhotoImage, selectionKind: toDownloadSelectionKind(PlexMediaType.PhotoImage) }],
@@ -319,13 +321,14 @@ describe('DownloadConfirmation - family destinations and preview lifetime', () =
 		const response = new Subject<DownloadPreviewContainerDTO | null>();
 		const wrapper = await render([], [response]);
 		const dialog = wrapper.getComponent(CardDialog);
-		dialog.vm.$emit('opened', command(PlexMediaType.Movie));
+		dialog.vm.$emit('opened', { downloadMedias: command(PlexMediaType.Movie), origin: 'library_comparison' });
 		response.next(preview('Movie title', PlexMediaType.Movie));
 		await flushPromises();
 		await wrapper.get('[data-cy="download-confirmation-cancel"]').trigger('click');
 
 		expect(capture).toHaveBeenCalledWith(FrontendTelemetryEvent.FrontendDownloadInteraction, {
 			action: FrontendTelemetryAction.Preview,
+			download_origin: 'library_comparison',
 			media_type: PlexMediaType.Movie,
 			selection_count: 1,
 			destination_id: 0,
@@ -334,6 +337,7 @@ describe('DownloadConfirmation - family destinations and preview lifetime', () =
 		});
 		expect(capture).toHaveBeenCalledWith(FrontendTelemetryEvent.FrontendDownloadInteraction, {
 			action: FrontendTelemetryAction.Dismiss,
+			download_origin: 'library_comparison',
 			media_type: PlexMediaType.Movie,
 			selection_count: 1,
 		});
@@ -344,7 +348,7 @@ describe('DownloadConfirmation - family destinations and preview lifetime', () =
 		const response = new Subject<DownloadPreviewContainerDTO | null>();
 		const wrapper = await render([], [response]);
 		const dialog = wrapper.getComponent(CardDialog);
-		dialog.vm.$emit('opened', command(PlexMediaType.Movie));
+		dialog.vm.$emit('opened', { downloadMedias: command(PlexMediaType.Movie), origin: 'library_comparison' });
 		response.next(preview('Movie title', PlexMediaType.Movie));
 		await flushPromises();
 		await wrapper.get('[data-cy="download-confirmation-submit"]').findAll('button')[0]!.trigger('click');

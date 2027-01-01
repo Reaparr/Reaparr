@@ -36,14 +36,14 @@
 				v-if="validRoute"
 				class="other-video-details__control"
 				:label="t('components.media-overview.retry-media-load')"
-				@click="requestDetail" />
+				@click="telemetry.mediaDetailRetryRequested(PlexMediaType.OtherVideos); requestDetail()" />
 			<q-btn
 				flat
 				class="other-video-details__control"
 				:label="t('general.commands.back')"
 				@click="backToVideos" />
 		</div>
-		<DownloadConfirmation @download="downloadStore.downloadMedia($event)" />
+		<DownloadConfirmation @download="downloadStore.downloadMedia" />
 	</QPage>
 </template>
 
@@ -72,6 +72,7 @@ const mediaStore = useMediaStore();
 const mediaOverviewStore = useMediaOverviewStore();
 const settingsStore = useSettingsStore();
 const dialogStore = useDialogStore();
+const telemetry = useTelemetry();
 const downloadStore = useDownloadStore();
 useSubscription(requests.pipe(
 	switchMap(() => get(validRoute)
@@ -98,9 +99,9 @@ listenMediaOverviewDownloadCommand((command) => {
 		|| item.plexLibraryId !== current.plexLibraryId || item.plexServerId !== current.plexServerId))
 		return;
 	if (settingsStore.isConfirmationEnabled(PlexMediaType.OtherVideos))
-		dialogStore.openMediaConfirmationDownloadDialog(command);
+		dialogStore.openMediaConfirmationDownloadDialog(command, 'details');
 	else
-		downloadStore.downloadMedia({ downloadMedias: command, customDestinationFolderPath: '', destinationFolderPathId: null });
+		downloadStore.downloadMedia({ downloadMedias: command, customDestinationFolderPath: '', destinationFolderPathId: null }, 'details');
 });
 
 function backToVideos(): void {

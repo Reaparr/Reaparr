@@ -270,7 +270,7 @@ describe('MediaComparisonDetailsDialog - missing Music leaves and request lifeti
 				videoQuality: VideoQuality.None, audioQuality: AudioQuality.FLAC24Bit96KHz,
 			}],
 		}];
-		expect(download.mock.calls.map(([commands]) => commands)).toEqual([expected, expected]);
+		expect(download.mock.calls).toEqual([[expected, 'library_comparison'], [expected, 'library_comparison']]);
 		expect(wrapper.findAllComponents(MediaAudioQuality).map((chip) => chip.props('quality')).filter((quality) => quality !== AudioQuality.None)).toEqual([
 			AudioQuality.FLAC16Bit441KHz, AudioQuality.FLAC24Bit96KHz,
 		]);
@@ -324,7 +324,7 @@ describe('MediaComparisonDetailsDialog - missing Music leaves and request lifeti
 		expect(request).toHaveBeenCalledTimes(2);
 		expect(request).toHaveBeenLastCalledWith(999, PlexMediaType.MusicArtist);
 		expect(wrapper.find('[data-cy="media-comparison-details-error"]').exists()).toBe(false);
-		expect(download).toHaveBeenCalledExactlyOnceWith([expectedTracks[0]]);
+		expect(download).toHaveBeenCalledExactlyOnceWith([expectedTracks[0]], 'library_comparison');
 	});
 
 	test('Should treat a completed request without details as failure rather than empty success', async () => {
@@ -369,7 +369,7 @@ describe('MediaComparisonDetailsDialog - missing Music leaves and request lifeti
 		expect(wrapper.text()).toContain('Current missing track');
 		expect(wrapper.text()).not.toContain('Stale album');
 		expect(wrapper.find('[data-cy="media-comparison-details-error"]').exists()).toBe(false);
-		expect(download).toHaveBeenCalledExactlyOnceWith([{ ...expectedTracks[0], mediaIds: [88] }]);
+		expect(download).toHaveBeenCalledExactlyOnceWith([{ ...expectedTracks[0], mediaIds: [88] }], 'library_comparison');
 	});
 
 	test('Should submit only the displayed upgrade when it is the only comparison in a season', async () => {
@@ -393,7 +393,7 @@ describe('MediaComparisonDetailsDialog - missing Music leaves and request lifeti
 
 		// Assert
 		const expected = [{ type: PlexMediaType.Episode, mediaIds: [81], plexServerId: 3, plexLibraryId: 4, selectionKind: null, qualities: [], keepCompletedInDownloadFolder: false }];
-		expect(download.mock.calls.map(([commands]) => commands)).toEqual([expected, expected]);
+		expect(download.mock.calls).toEqual([[expected, 'library_comparison'], [expected, 'library_comparison']]);
 		expect(wrapper.get('tr[aria-level="1"] [role="checkbox"]').attributes('aria-checked')).toBe('false');
 		expect(submit(wrapper).attributes('disabled')).toBeDefined();
 	});

@@ -96,7 +96,7 @@ export const useIntegrationStore = defineStore(StoreNames.IntegrationStore, () =
 	const actions = {
 		setup(): Observable<ISetupResult> {
 			return actions.refresh().pipe(
-				map(() => ({ name: StoreNames.IntegrationStore, isSuccess: true })),
+				map((result) => ({ name: StoreNames.IntegrationStore, isSuccess: result.isSuccess })),
 				catchError((error) => {
 					Log.error('Failed to setup integration store', error);
 					return of({ name: StoreNames.IntegrationStore, isSuccess: false });

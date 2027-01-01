@@ -38,6 +38,7 @@ interface IAppConfigStoreState {
 	platform: string;
 	config: IAppConfig;
 	pageReadyObservable: Subject<boolean>;
+	featureProfileReady: boolean;
 }
 
 export const useGlobalStore = defineStore(StoreNames.GlobalStore, () => {
@@ -46,12 +47,16 @@ export const useGlobalStore = defineStore(StoreNames.GlobalStore, () => {
 		platform: '?',
 		config: {} as IAppConfig,
 		pageReadyObservable: new ReplaySubject<boolean>(1),
+		featureProfileReady: false,
 	};
 
 	const state = reactive<IAppConfigStoreState>(cloneDeep(defaultState));
 	let resetOperation: Promise<void> | null = null;
+	let setupRevision = 0;
 
 	async function resetSessionState(): Promise<void> {
+		++setupRevision;
+		state.featureProfileReady = false;
 		const resumeApiRequests = suspendApiRequests();
 		try {
 			useAuthenticationStore().$reset();
@@ -97,16 +102,23 @@ export const useGlobalStore = defineStore(StoreNames.GlobalStore, () => {
 			return actions.setup();
 		},
 		setup(): Observable<ISetupResult[]> {
+			const revision = ++setupRevision;
+			state.featureProfileReady = false;
 			return useAuthenticationStore().setup().pipe(
-				tap(() => state.pageReadyObservable.next(false)),
 				switchMap((authResult: ISetupResult): Observable<ISetupResult[]> => {
+					if (revision !== setupRevision) return of([authResult]);
+					state.pageReadyObservable.next(false);
 					if (!authResult.isSuccess) {
 						state.pageReadyObservable.next(true);
 						return of([authResult]);
 					}
 
-					return actions.setupDependencies().pipe(
-						tap(() => state.pageReadyObservable.next(true)),
+					const dependencies = actions.setupDependencies();
+					const dependenciesRevision = setupRevision;
+					return dependencies.pipe(
+						tap(() => {
+							if (dependenciesRevision === setupRevision) state.pageReadyObservable.next(true);
+						}),
 						switchMap((results) => of([authResult, ...results])),
 					);
 				}),
@@ -120,6 +132,8 @@ export const useGlobalStore = defineStore(StoreNames.GlobalStore, () => {
 			);
 		},
 		setupDependencies(): Observable<ISetupResult[]> {
+			const revision = ++setupRevision;
+			state.featureProfileReady = false;
 			const downloads = useDownloadStore().setup();
 			const stores = [
 				useAccountStore().setup(),
@@ -150,6 +164,11 @@ export const useGlobalStore = defineStore(StoreNames.GlobalStore, () => {
 					return useIntegrationStore().setup().pipe(
 						switchMap((integrationResult) => of([...results, integrationResult])),
 					);
+				}),
+				tap((results) => {
+					if (revision !== setupRevision) return;
+					state.featureProfileReady = [StoreNames.AccountStore, StoreNames.FolderPathStore, StoreNames.LibraryStore,
+						StoreNames.ServerStore, StoreNames.IntegrationStore].every((name) => results.some((result) => result.name === name && result.isSuccess));
 				}),
 			);
 		},

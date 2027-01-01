@@ -27,7 +27,7 @@
 				v-if="validRoute"
 				class="q-mt-md"
 				:label="t('components.media-overview.retry-media-load')"
-				@click="loadArtist" />
+				@click="telemetry.mediaDetailRetryRequested(PlexMediaType.MusicArtist); loadArtist()" />
 			<q-btn
 				flat
 				class="q-mt-md"
@@ -35,7 +35,7 @@
 				@click="backToArtists" />
 		</div>
 
-		<DownloadConfirmation @download="downloadStore.downloadMedia($event)" />
+		<DownloadConfirmation @download="downloadStore.downloadMedia" />
 		<QLoadingOverlay :loading="loading" />
 	</QPage>
 </template>
@@ -65,6 +65,7 @@ const { t } = useI18n();
 const mediaStore = useMediaStore();
 const mediaOverviewStore = useMediaOverviewStore();
 const dialogStore = useDialogStore();
+const telemetry = useTelemetry();
 const downloadStore = useDownloadStore();
 const settingsStore = useSettingsStore();
 useSubscription(requests.pipe(
@@ -98,13 +99,13 @@ listenMediaOverviewDownloadCommand((command) => {
 		return;
 	if (!first) return;
 	if (command.some((item) => settingsStore.isConfirmationEnabled(item.type))) {
-		dialogStore.openMediaConfirmationDownloadDialog(command);
+		dialogStore.openMediaConfirmationDownloadDialog(command, 'details');
 	} else {
 		downloadStore.downloadMedia({
 			downloadMedias: command,
 			customDestinationFolderPath: '',
 			destinationFolderPathId: null,
-		});
+		}, 'details');
 	}
 });
 

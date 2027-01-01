@@ -6,10 +6,10 @@ import { createMemoryHistory, createRouter, type Router } from 'vue-router';
 import type { CaptureResult, CapturedNetworkRequest, PostHogConfig } from 'posthog-js';
 import { mockNuxtImport } from '@nuxt/test-utils/runtime';
 
-import type { BrowserTelemetryBootstrapDTO } from '@dto';
-import { useAuthenticationStore, useGlobalStore, useSettingsStore } from '@store';
+import { type BrowserTelemetryBootstrapDTO, IntegrationType, PlexMediaType } from '@dto';
+import { useAuthenticationStore, useGlobalStore, useIntegrationStore, useLibraryStore, useServerStore, useSettingsStore } from '@store';
 import { baseSetup, baseVars, getAxiosMock, subscribeSpyTo } from '@services-test-base';
-import { generateFailedResultDTO, generateResultDTO, generateSettingsModel } from '@mock';
+import { generateFailedResultDTO, generatePlexLibrary, generatePlexServer, generateResultDTO, generateSettingsModel, Seed } from '@mock';
 import { SettingsPaths, TelemetryPaths } from '@api-urls';
 import posthogPlugin, {
 	maskReplayAttribute,
@@ -114,6 +114,54 @@ describe('PostHog browser plugin', () => {
 	afterEach(() => {
 		useSettingsStore().$reset();
 		mock.restore();
+	});
+
+	test('Should allow only known boolean eligibility in native person updates', () => {
+		const flags = { has_music_libraries: true, has_plex_servers: false, has_private: true, has_libraries: 'private' };
+		const result = sanitizeCapture({
+			uuid: bootstrap.distinctId, event: '$set', properties: { $set: flags }, $set: flags, $set_once: flags,
+		}, privacyRouter);
+		expect(result?.$set).toEqual({ has_music_libraries: true, has_plex_servers: false });
+		expect(result?.properties.$set).toEqual(result?.$set);
+		expect(result?.$set_once).toEqual({});
+	});
+
+	test('Should publish only changed authenticated eligibility and never publish a logout as empty inventory', async () => {
+		const global = useGlobalStore();
+		global.config = appConfig;
+		mock.onGet(TelemetryPaths.getBrowserTelemetryBootstrapEndpoint()).reply(200, generateResultDTO(bootstrap));
+		runPlugin(privacyRouter, new Map());
+		await flushPromises();
+		const updates = posthogMock.client.setPersonProperties;
+		expect(updates).toHaveBeenCalledExactlyOnceWith({ $app_version: bootstrap.releaseVersion, build_date: bootstrap.buildDate });
+		updates.mockClear();
+		useServerStore().servers = [1, 2].map((id) => generatePlexServer({ id, partialData: { owned: id === 1, isEnabled: true } }));
+		const libraries = useLibraryStore();
+		libraries.libraries = [PlexMediaType.MusicArtist, PlexMediaType.Movie, PlexMediaType.MusicArtist].map((type, i) =>
+			generatePlexLibrary({ seed: new Seed(40 + i), plexServerId: i + 1, type, partialData: { isEnabled: true } }));
+		const integrations = useIntegrationStore();
+		integrations.items = [IntegrationType.Apprise, IntegrationType.Sonarr, IntegrationType.Radarr].map((type) => ({
+			id: type, type, name: 'private', baseUrl: 'https://private.test', enabled: type !== IntegrationType.Sonarr, configured: type !== IntegrationType.Radarr,
+		}));
+		await flushPromises();
+		expect(updates).not.toHaveBeenCalled();
+		global.featureProfileReady = true;
+		await flushPromises();
+		expect(updates).toHaveBeenCalledExactlyOnceWith({
+			has_sonarr_integration: false, has_radarr_integration: false, has_notification_integration: true,
+			has_apprise_integration: true, has_webhook_integration: false, has_custom_download_paths: false,
+			has_multiple_plex_accounts: false, has_multiple_plex_servers: true, has_music_libraries: true,
+			has_photo_libraries: false, has_libraries: true, has_plex_servers: true, has_comparable_libraries: false,
+		});
+		integrations.items = [...integrations.items];
+		await flushPromises();
+		expect(updates).toHaveBeenCalledOnce();
+		libraries.libraries[1]!.type = PlexMediaType.MusicArtist;
+		await flushPromises();
+		expect(updates).toHaveBeenLastCalledWith(expect.objectContaining({ has_comparable_libraries: true }));
+		await global.resetSession();
+		await flushPromises();
+		expect(updates).toHaveBeenCalledTimes(2);
 	});
 
 	test.each(['$pageview', '$pageleave', 'navigation'])('Should use registered routes and retain GeoIP and correlation for %s', (event) => {
@@ -721,6 +769,7 @@ describe('PostHog browser plugin', () => {
 		useGlobalStore().config = appConfig;
 		const path = TelemetryPaths.getBrowserTelemetryBootstrapEndpoint();
 		mock.onGet(path).replyOnce(200, generateResultDTO(null)).onGet(path).reply(200, generateResultDTO(bootstrap));
+		useGlobalStore().featureProfileReady = true;
 		const settings = generateSettingsModel({ config });
 		settings.generalSettings.shareUsageAndErrorReports = false;
 		settings.generalSettings.telemetryDisabledByEnvironment = false;
@@ -734,6 +783,7 @@ describe('PostHog browser plugin', () => {
 		const telemetry = posthogMock.provide.mock.calls[0]![1];
 		telemetry.generalSettingsChanged();
 		expect(posthogMock.client.init).not.toHaveBeenCalled();
+		expect(posthogMock.client.setPersonProperties).not.toHaveBeenCalled();
 
 		vi.useFakeTimers();
 		try {
@@ -747,6 +797,7 @@ describe('PostHog browser plugin', () => {
 
 			// Assert
 			expect(posthogMock.client.init).toHaveBeenCalledOnce();
+			expect(posthogMock.client.setPersonProperties).toHaveBeenLastCalledWith(expect.objectContaining({ has_libraries: false }));
 			expect(posthogMock.client.capture.mock.calls).toEqual([['$pageview']]);
 			telemetry.generalSettingsChanged();
 			expect(posthogMock.client.capture).toHaveBeenCalledTimes(2);

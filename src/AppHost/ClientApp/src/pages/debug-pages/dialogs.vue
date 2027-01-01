@@ -236,7 +236,7 @@ function openDownloadConfirmationDialog(): void {
 			keepCompletedInDownloadFolder: false,
 		},
 	];
-	dialogStore.openMediaConfirmationDownloadDialog(demo);
+	dialogStore.openMediaConfirmationDownloadDialog(demo, 'unknown');
 }
 function openHelpDialog(): void {
 	helpStore.openHelpDialog({
