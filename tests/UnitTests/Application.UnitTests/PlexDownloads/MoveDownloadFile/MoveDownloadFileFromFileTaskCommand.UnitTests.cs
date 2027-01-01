@@ -1512,7 +1512,15 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
             )
             .Verifiable(Times.Once());
         using var realDispatcher = Mock.Create<DownloadTaskUpdateDispatcher>();
-        Func<DownloadTaskKey, DownloadStatus, long, DownloadStatus, CancellationToken, Result?, Task<(bool Committed, Result Outcome)>> changeStatus = realDispatcher.TryChangeStatusAsync;
+        Func<
+            DownloadTaskKey,
+            DownloadStatus,
+            long,
+            DownloadStatus,
+            CancellationToken,
+            Result?,
+            Task<(bool Committed, Result Outcome)>
+        > changeStatus = realDispatcher.TryChangeStatusAsync;
         var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
         var interrupted = status != DownloadStatus.Moving;
         dispatcher
@@ -1552,7 +1560,14 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
                     ).ShouldBe(1);
                 else
                     (await db.SetDownloadStatus(key, status)).ShouldBe(1);
-                return await changeStatus(key, DownloadStatus.Moving, 1L, DownloadStatus.MoveFinished, CancellationToken.None, null);
+                return await changeStatus(
+                    key,
+                    DownloadStatus.Moving,
+                    1L,
+                    DownloadStatus.MoveFinished,
+                    CancellationToken.None,
+                    null
+                );
             })
             .Verifiable(Times.Once());
         dispatcher
@@ -1690,7 +1705,15 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
         Mock.Mock<IDownloadManagerSettings>().SetupGet(x => x.KeepCompletedInDownloadFolder).Returns(false);
         Mock.Mock<IHostApplicationLifetime>().SetupGet(x => x.ApplicationStopping).Returns(CancellationToken.None);
         using var realDispatcher = Mock.Create<DownloadTaskUpdateDispatcher>();
-        Func<DownloadTaskKey, DownloadStatus, long, DownloadStatus, CancellationToken, Result?, Task<(bool Committed, Result Outcome)>> changeStatus = realDispatcher.TryChangeStatusAsync;
+        Func<
+            DownloadTaskKey,
+            DownloadStatus,
+            long,
+            DownloadStatus,
+            CancellationToken,
+            Result?,
+            Task<(bool Committed, Result Outcome)>
+        > changeStatus = realDispatcher.TryChangeStatusAsync;
         var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
         var before = target.DownloadStatus;
         dispatcher.Setup(x => x.GetLifecycleRevision(key.Id)).Returns(0L).Verifiable(Times.Exactly(2));
@@ -1839,7 +1862,15 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
                 fs.AddFile(stage, new MockFileData(source[..2]));
         });
         using var real = Mock.Create<DownloadTaskUpdateDispatcher>();
-        Func<DownloadTaskKey, DownloadStatus, long, DownloadStatus, CancellationToken, Result?, Task<(bool Committed, Result Outcome)>> changeStatus = real.TryChangeStatusAsync;
+        Func<
+            DownloadTaskKey,
+            DownloadStatus,
+            long,
+            DownloadStatus,
+            CancellationToken,
+            Result?,
+            Task<(bool Committed, Result Outcome)>
+        > changeStatus = real.TryChangeStatusAsync;
         var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
         dispatcher
             .Setup(x => x.GetLifecycleRevision(key.Id))
@@ -1855,7 +1886,14 @@ public class MoveDownloadFileFromFileTaskCommandUnitTests : BaseCommandUnitTest<
             {
                 claim.SetResult();
                 await resume.Task.WaitAsync(CancellationToken);
-                return await changeStatus(key, DownloadStatus.MovePaused, 0L, DownloadStatus.Moving, CancellationToken, null);
+                return await changeStatus(
+                    key,
+                    DownloadStatus.MovePaused,
+                    0L,
+                    DownloadStatus.Moving,
+                    CancellationToken,
+                    null
+                );
             })
             .Verifiable(Times.Once());
         Mock.Mock<IDownloadManagerSettings>().SetupGet(x => x.KeepCompletedInDownloadFolder).Returns(false);

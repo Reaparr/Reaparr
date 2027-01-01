@@ -1014,7 +1014,15 @@ public class StartDownloadTaskCommandHandoffUnitTests : BaseCommandUnitTest<Star
         before.Select(x => (x.ToKey(), x.DownloadStatus)).ShouldBe(files.Select(x => (x, DownloadStatus.Paused)));
         var failure = cancelled ? ResultExtensions.TaskIsCancelled("Queue file") : Result.Fail("Queue file failed");
         using var real = Mock.Create<DownloadTaskUpdateDispatcher>();
-        Func<DownloadTaskKey, DownloadStatus, long, DownloadStatus, CancellationToken, Result?, Task<(bool Committed, Result Outcome)>> changeStatus = real.TryChangeStatusAsync;
+        Func<
+            DownloadTaskKey,
+            DownloadStatus,
+            long,
+            DownloadStatus,
+            CancellationToken,
+            Result?,
+            Task<(bool Committed, Result Outcome)>
+        > changeStatus = real.TryChangeStatusAsync;
         var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
         foreach (var file in files)
         {
@@ -1029,7 +1037,14 @@ public class StartDownloadTaskCommandHandoffUnitTests : BaseCommandUnitTest<Star
                 {
                     if (file == rejected && !afterCommit)
                         return (false, failure);
-                    var change = await changeStatus(file, DownloadStatus.Paused, 0L, DownloadStatus.Queued, CancellationToken, null);
+                    var change = await changeStatus(
+                        file,
+                        DownloadStatus.Paused,
+                        0L,
+                        DownloadStatus.Queued,
+                        CancellationToken,
+                        null
+                    );
                     return file == rejected ? (change.Committed, failure) : change;
                 })
                 .Verifiable(attempted ? Times.Once() : Times.Never());

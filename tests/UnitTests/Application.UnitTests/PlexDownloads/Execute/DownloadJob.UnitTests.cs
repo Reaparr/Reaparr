@@ -354,9 +354,10 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
         var exception = new InvalidOperationException(
             failurePoint == "notification" ? "Notification failed" : "Download client failed unexpectedly"
         );
-        var returnedFailure = failurePoint == "notification"
-            ? Result.Fail(new ExceptionalError(new IOException("Disk write failed")))
-            : Result.Fail(new ExceptionalError(exception));
+        var returnedFailure =
+            failurePoint == "notification"
+                ? Result.Fail(new ExceptionalError(new IOException("Disk write failed")))
+                : Result.Fail(new ExceptionalError(exception));
         if (failurePoint == "returned")
             returnedFailure.Add503ServiceUnavailableError();
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -404,7 +405,9 @@ public class DownloadJobUnitTests : BaseUnitTest<DownloadJob>
         clients.Setup(x => x[PlexDownloadClientType.Direct]).Returns(client.Object).Verifiable(Times.Once());
         var publisher = Mock.Mock<IEventPublisher>();
         publisher
-            .Setup(x => x.PublishAsync(It.Is<SendNotificationResult>(e => e.Result == returnedFailure), CancellationToken))
+            .Setup(x =>
+                x.PublishAsync(It.Is<SendNotificationResult>(e => e.Result == returnedFailure), CancellationToken)
+            )
             .ThrowsAsync(exception)
             .Verifiable(failurePoint == "notification" ? Times.Once() : Times.Never());
         publisher
