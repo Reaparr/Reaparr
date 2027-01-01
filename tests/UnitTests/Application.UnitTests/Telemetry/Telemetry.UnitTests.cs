@@ -2734,7 +2734,7 @@ public class TelemetryUnitTests : BaseUnitTest
         using var source = new ActivitySource(TelemetryProtocol.ActivitySourceName);
         var events = new List<(string Name, Dictionary<string, object> Properties)>();
         var client = new Mock<IPostHogClient>(MockBehavior.Strict);
-        var healthy = Result.Ok(new List<PlexServerStatus> { Status(successful: true) });
+        var healthy = Result.Ok(new List<PlexServerStatus> { Status(successful: true), Status(successful: false) });
         var unhealthy = Result
             .Ok(new List<PlexServerStatus> { Status(successful: false), Status(successful: false) })
             .WithError("all connections failed");
@@ -2786,6 +2786,11 @@ public class TelemetryUnitTests : BaseUnitTest
                 nameof(TelemetryHealth.Unknown),
             ]);
         events.ShouldAllBe(x => (int)x.Properties[TelemetryProperty.ServerId] == 77);
+        events[0].Properties[TelemetryProperty.Accounts.ConnectionCount].ShouldBe(2);
+        events[0].Properties[TelemetryProperty.Accounts.ReachableCount].ShouldBe(1);
+        events[1].Properties[TelemetryProperty.Accounts.ReachableCount].ShouldBe(0);
+        events[2].Properties.ContainsKey(TelemetryProperty.Accounts.ConnectionCount).ShouldBeFalse();
+        events[3].Properties.ContainsKey(TelemetryProperty.Accounts.ReachableCount).ShouldBeFalse();
         user.Verify();
         client.Verify();
     }

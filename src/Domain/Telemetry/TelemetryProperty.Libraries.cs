@@ -28,5 +28,8 @@ public static partial class TelemetryProperty
         public const string Interrupted = "interrupted";
         public const string ItemCount = "item_count";
         public const string FolderType = "folder_type";
+        public const string SnapshotPath = "snapshot_path";
+        public const string FallbackReason = "fallback_reason";
+        public const string QueryDurationMs = "media_query_duration_ms";
     }
 }

@@ -69,6 +69,7 @@ public class LibrarySyncJob : IJob
 
         var shouldDispatch = true;
         var refreshReturned = false;
+        int? syncedItemCount = null;
         var isServerOffline = false;
         LibrarySyncJobQueue? queueItem = null;
 
@@ -152,6 +153,8 @@ public class LibrarySyncJob : IJob
                     cancellationToken
                 );
                 refreshReturned = true;
+                if (refresh.IsSuccess)
+                    syncedItemCount = refresh.ValueOrDefault?.MediaCount;
                 return refresh.ToResult();
             },
             exception =>
@@ -245,6 +248,8 @@ public class LibrarySyncJob : IJob
                 is (LibrarySyncJobStatus.Completed or LibrarySyncJobStatus.Failed or LibrarySyncJobStatus.Cancelled)
         )
         {
+            if (status == LibrarySyncJobStatus.Completed && syncedItemCount.HasValue)
+                Activity.Current?.SetTag(TelemetryProperty.Libraries.ItemCount, syncedItemCount.Value);
             _telemetry.LibrarySyncFinished(
                 queueItem,
                 queueItem.PlexLibrary?.Type,

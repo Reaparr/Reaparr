@@ -13,6 +13,8 @@ public static partial class TelemetryProperty
         public const string Connection = "connection";
         public const string PlexServerConnectionId = "plex_server_connection_id";
         public const string AccountCount = "account_count";
+        public const string ConnectionCount = "connection_count";
+        public const string ReachableCount = "reachable_count";
         public const string GrantedCount = "granted_count";
         public const string UpdatedCount = "updated_count";
         public const string RevokedCount = "revoked_count";

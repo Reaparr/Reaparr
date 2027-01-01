@@ -113,6 +113,18 @@ public partial interface ITelemetry
     /// <returns>The created activity, or <see langword="null"/> when no activity is created.</returns>
     Activity? StartDashDownloadAttempt(DownloadTaskFileBase downloadTask, long effectiveSpeedLimitBytes);
 
+    /// <summary>Sets observed transfer measurements on an existing download attempt.</summary>
+    /// <param name="activity">The attempt activity.</param>
+    /// <param name="firstProgressMilliseconds">Elapsed milliseconds until first callback reporting positive progress.</param>
+    /// <param name="transferredBytes">Bytes transferred during this attempt.</param>
+    /// <param name="transferDurationMilliseconds">Elapsed milliseconds from first positive-progress callback through attempt completion.</param>
+    void CompleteDownloadAttempt(
+        Activity? activity,
+        double? firstProgressMilliseconds,
+        long transferredBytes,
+        double transferDurationMilliseconds
+    );
+
     /// <summary>Starts telemetry for moving a download file.</summary>
     /// <param name="downloadTask">The task whose file is being moved.</param>
     /// <param name="keepInDownloads">Whether the file should remain in the downloads directory.</param>

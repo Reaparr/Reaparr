@@ -23,6 +23,10 @@ public static partial class TelemetryProperty
         public const string KeepInDownloads = "keep_in_downloads";
         public const string RetentionReason = "retention_reason";
         public const string EffectiveSpeedLimitBytes = "effective_speed_limit_bytes";
+        public const string FirstProgressMilliseconds = "download.first_progress_ms";
+        public const string TransferredBytes = "download.transferred_bytes";
+        public const string TransferDurationMilliseconds = "download.transfer_duration_ms";
+        public const string FileSizeBucket = "download.file_size_bucket";
         public const string SelectedCount = "selected_count";
         public const string SelectionCount = "selection_count";
         public const string SelectedMediaTypes = "selected_media_types";

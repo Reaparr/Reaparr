@@ -353,6 +353,29 @@ public sealed partial class Telemetry
         activity.SetTag(TelemetryProperty.Downloads.Source, TelemetryProperty.Downloads.PlexSource);
         activity.SetTag(TelemetryProperty.Downloads.ClientTag, clientType.ToString());
         activity.SetTag(TelemetryProperty.Downloads.SourceTag, clientType.ToString());
+        if (downloadTask.DataTotal > 0)
+            activity.SetTag(
+                TelemetryProperty.Downloads.FileSizeBucket,
+                GetDownloadFileSizeBucket(downloadTask.DataTotal)
+            );
+    }
+
+    /// <inheritdoc/>
+    public void CompleteDownloadAttempt(
+        Activity? activity,
+        double? firstProgressMilliseconds,
+        long transferredBytes,
+        double transferDurationMilliseconds
+    )
+    {
+        if (activity is null)
+            return;
+
+        if (firstProgressMilliseconds is { } firstProgress)
+            activity.SetTag(TelemetryProperty.Downloads.FirstProgressMilliseconds, firstProgress);
+
+        activity.SetTag(TelemetryProperty.Downloads.TransferredBytes, transferredBytes);
+        activity.SetTag(TelemetryProperty.Downloads.TransferDurationMilliseconds, transferDurationMilliseconds);
     }
 
     /// <inheritdoc/>
@@ -376,6 +399,12 @@ public sealed partial class Telemetry
     /// <inheritdoc/>
     public void CompleteScheduledDownloadLimits(Activity? activity, ResultBase result) =>
         activity?.SetTag(TelemetryProperty.Outcome, Outcome(result));
+
+    private static string GetDownloadFileSizeBucket(long bytes) =>
+        bytes < 100_000_000 ? "under_100mb"
+        : bytes < 1_000_000_000 ? "100mb_to_1gb"
+        : bytes < 5_000_000_000 ? "1gb_to_5gb"
+        : "5gb_plus";
 
     private static Dictionary<string, object> ToTaskSelectionProperties(
         IReadOnlyCollection<Guid> requestedTaskIds,

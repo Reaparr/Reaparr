@@ -54,6 +54,10 @@ public sealed class GetMediaOverviewMovieCommandHandler
         var sort = options.ResolveSort();
         if (sort is null || filter.ComparisonState.HasValue)
         {
+            timing.RecordSnapshotPath(
+                "canonical",
+                filter.ComparisonState.HasValue ? "comparison_state" : "unsupported_sort"
+            );
             var mediaResult = await _commandExecutor.Send(new GetMovieMediaByTypeCommand(filter), cancellationToken);
             timing.RecordPhase("CanonicalFallback", mediaResult.ValueOrDefault?.Items.Count);
             return mediaResult.LogIfFailed();
@@ -64,6 +68,7 @@ public sealed class GetMediaOverviewMovieCommandHandler
         timing.RecordPhase("ResolveLibraries");
         if (allowedLibraryIds.Count == 0)
         {
+            timing.RecordSnapshotPath("empty", "no_allowed_libraries");
             return Result.Ok(
                 new PagedMediaQueryResult
                 {
@@ -85,12 +90,14 @@ public sealed class GetMediaOverviewMovieCommandHandler
         )
         {
             timing.RecordPhase("SnapshotMissing");
+            timing.RecordSnapshotPath("canonical", "snapshot_missing");
             var mediaResult = await _commandExecutor.Send(new GetMovieMediaByTypeCommand(filter), cancellationToken);
             timing.RecordPhase("CanonicalFallback", mediaResult.ValueOrDefault?.Items.Count);
             return mediaResult.LogIfFailed();
         }
 
         timing.RecordPhase("SnapshotExists");
+        timing.RecordSnapshotPath("snapshot");
 
         var candidates = context
             .PlexMovies.ApplyFilter(options)
