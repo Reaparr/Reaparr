@@ -167,6 +167,8 @@ Use available framework skills for gaps in .NET, EF Core, FastEndpoints, Quartz,
 
 ### EF Core migrations
 
+**Never create, regenerate, edit, remove or squash an EF Core migration without explicit user approval for that specific operation.** This includes temporary migrations and changes to designer files or model snapshots. Approval to implement a feature, fix a bug, change the model or resolve a pending-model warning is not migration approval. If a migration is needed, explain the schema change and why it is necessary, then ask and wait for approval before touching migration files or running migration generation tools.
+
 - Use the .NET tools MCP `dotnet_ef` with `MigrationsAdd`, the active worktree, owning project and correct context (`ReaparrDbContext` versus `AuthDbContext`). Do not hand-author schema migrations or snapshots.
 - A generated migration's `Up` or `Down` method may be manually extended with reviewed `migrationBuilder.Sql(...)` statements only for deterministic data backfills or transformations that EF Core cannot generate. Keep schema operations, designer files, and model snapshots generated-only.
 - For authorized migration removal use `dotnet_ef` with `MigrationsRemove`, not manual file deletion. Follow the settled SQLite startup recovery policy in root `AGENTS.md`.
