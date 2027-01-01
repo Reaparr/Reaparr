@@ -464,15 +464,13 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                         if (attemptActivity is not null)
                         {
                             // Completion can precede the last progress callback. Exclude bytes saved by earlier attempts.
-                            if (completion?.Reasons is [VerifiedDownload verified])
-                                attemptBytesReceived = Math.Max(
-                                    attemptBytesReceived,
-                                    verified.SizeBytes - resumedBytes
-                                );
+                            var transferredBytes = completion?.Reasons is [VerifiedDownload verified]
+                                ? Math.Max(attemptBytesReceived, verified.SizeBytes - resumedBytes)
+                                : attemptBytesReceived;
                             _telemetry.CompleteDownloadAttempt(
                                 attemptActivity,
                                 firstProgressMs,
-                                attemptBytesReceived,
+                                transferredBytes,
                                 transferDurationMs
                             );
                         }
