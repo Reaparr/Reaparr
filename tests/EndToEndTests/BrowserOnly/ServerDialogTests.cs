@@ -255,9 +255,9 @@ public sealed class ServerDialogTests
         var app = Servers();
         await app.RunAsync(Browser, async page =>
         {
+            await page.Clock.SetFixedTimeAsync(_now);
             await page.GotoAsync("/empty");
             await Expect(page.GetByTestId("page-load-completed")).ToBeVisibleAsync();
-            await page.Clock.SetFixedTimeAsync(_now);
             await Show(page);
             await Expand(page, NETWORK);
             await Expect(Value(page, "Server local time")).ToContainTextAsync("11:00:00");
@@ -290,9 +290,9 @@ public sealed class ServerDialogTests
         app.Get(LOCATION, _ => BrowserApp.Result(location));
         await app.RunAsync(Browser, async page =>
         {
+            await page.Clock.SetFixedTimeAsync(_now);
             await page.GotoAsync("/empty");
             await Expect(page.GetByTestId("page-load-completed")).ToBeVisibleAsync();
-            await page.Clock.SetFixedTimeAsync(_now);
             foreach (var (countryCode, city, timeZone, expected) in new[] { (null, null, null, "UTC (UTC+00:00)"), ("US", "Portland", "America/Los_Angeles", "America/Los_Angeles (UTC-08:00)"), ("IN", "Mumbai", "Asia/Kolkata", "Asia/Kolkata (UTC+05:30)") })
             {
                 location = new { countryCode, city, timeZone };
@@ -357,9 +357,9 @@ public sealed class ServerDialogTests
         } }));
         await app.RunAsync(Browser, async page =>
         {
+            await page.Clock.SetFixedTimeAsync(_now);
             await page.GotoAsync("/empty");
             await Expect(page.GetByTestId("page-load-completed")).ToBeVisibleAsync();
-            await page.Clock.SetFixedTimeAsync(_now);
             await Show(page);
             await Expect(page.GetByTestId(INFO)).Not.ToContainTextAsync("Server Plex Pass");
             await Expect(page.GetByTestId("server-dialog-tab-content-1")).Not.ToContainTextAsync("Ownership");
