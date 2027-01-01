@@ -68,7 +68,7 @@ public sealed class SettingsLogsTests
             await Expect(viewer.GetByText("Log entry #1000", new() { Exact = true })).ToBeInViewportAsync();
             (await viewer.Locator(".live-log-viewer__row").CountAsync()).ShouldBeLessThan(100);
             await viewer.Locator("input[type='text']").First.FillAsync("#345");
-            await Expect(viewer.Locator(".live-log-viewer__message")).ToHaveTextAsync("Log entry #345");
+            await Expect(viewer.Locator(".live-log-viewer__message")).ToHaveTextAsync(["Log entry #345"]);
             requests.ShouldBe(1);
         });
     }
