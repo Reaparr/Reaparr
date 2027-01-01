@@ -62,10 +62,10 @@ test('missing unit or integration projects stop discovery', () => {
 test('the class predicates are complementary and FullStack is excluded from all browser partitions', () => {
   const { backend_matrix: jobs, browser_matrix: browser } = matrix([integration, unit('Only')]);
   assert.deepEqual(jobs.filter(job => job.projects.includes(integration)).map(job => job.filter), [
-    '/*/*/(C*)/*',
-    '/*/*/(P*)|(T*)/*',
-    '/*/*/(D*)|(G*)|(M*)|(U*)/*',
-    '/*/*/(!C*)&(!P*)&(!T*)&(!D*)&(!G*)&(!M*)&(!U*)/*',
+    '/*/*/(C*)|(Th*)/*',
+    '/*/*/(P*)|(Torz*)|(N*)/*',
+    '/*/*/(D*)|(G*)|(M*)|(U*)|(H*)/*',
+    '/*/*/(!C*)&(!Th*)&(!P*)&(!Torz*)&(!N*)&(!D*)&(!G*)&(!M*)&(!U*)&(!H*)/*',
   ]);
   assert.deepEqual(browser.map(job => job.filter), [
     '/*/*/*/*[Category=FullStack]',

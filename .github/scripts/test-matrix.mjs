@@ -28,8 +28,8 @@ if (!backend.length || !integration.length) throw new Error('Incomplete backend 
 
 function classPartitions(groups) {
   return [
-    ...groups.map(initials => ({ label: initials.toLowerCase(), predicate: [...initials].map(letter => `(${letter}*)`).join('|') })),
-    { label: 'other', predicate: [...groups.join('')].map(letter => `(!${letter}*)`).join('&') },
+    ...groups.map(prefixes => ({ label: prefixes.join('').toLowerCase(), predicate: prefixes.map(prefix => `(${prefix}*)`).join('|') })),
+    { label: 'other', predicate: groups.flat().map(prefix => `(!${prefix}*)`).join('&') },
   ];
 }
 
@@ -37,7 +37,7 @@ for (const project of integration) {
   const name = basename(project, '.csproj');
   const suite = { kind: 'Integration', projects: [project] };
   if (name === 'IntegrationTests') {
-    for (const { label, predicate } of classPartitions(['C', 'PT', 'DGMU'])) {
+    for (const { label, predicate } of classPartitions([['C', 'Th'], ['P', 'Torz', 'N'], [...'DGMUH']])) {
       backend.push({ ...suite, label: `${name}-${label}`, filter: `/*/*/${predicate}/*` });
     }
   } else {
@@ -47,7 +47,7 @@ for (const project of integration) {
 
 const browser = [
   { shard: 'full-stack', filter: '/*/*/*/*[Category=FullStack]' },
-  ...classPartitions(['ADR', 'MS']).map(({ label, predicate }) => ({
+  ...classPartitions([[...'ADR'], [...'MS']]).map(({ label, predicate }) => ({
     shard: `browser-${label}`, filter: `/*/*/${predicate}/*[Category!=FullStack]`,
   })),
 ];
