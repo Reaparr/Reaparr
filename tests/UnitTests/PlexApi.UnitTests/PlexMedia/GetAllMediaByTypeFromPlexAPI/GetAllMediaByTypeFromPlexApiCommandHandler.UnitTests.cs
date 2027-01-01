@@ -566,6 +566,67 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
     }
 
     [Test]
+    [Arguments(4)]
+    [Arguments(5)]
+    public async Task ShouldDiscardBufferedEpisodesOnlyWhenFreshEmptyPageConfirmsDeletion(int finalTotal)
+    {
+        // Arrange
+        var library = FakeData.GetPlexLibrary(new Seed(628206), PlexMediaType.TvShow).Generate();
+        var buffered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var starts = new ConcurrentQueue<int>();
+        var transport = PlexApiHttpClientFixture.CreateStrictHandler(
+            async (request, ct) =>
+            {
+                var start = int.Parse(request.ParseQueryToDictionary()["X-Plex-Container-Start"]);
+                starts.Enqueue(start);
+                if (start == 2)
+                    await buffered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+                var page = start switch
+                {
+                    0 => CreateResponse(8, 0, CreateItem(1, "episode"), CreateItem(2, "episode")),
+                    2 => CreateResponse(4, 2, CreateItem(2, "episode"), CreateItem(4, "episode")),
+                    4 => CreateResponse(8, 4, CreateItem(5, "episode"), CreateItem(6, "episode")),
+                    6 => CreateResponse(finalTotal, 6),
+                    _ => throw new InvalidOperationException($"Unexpected offset {start}"),
+                };
+                var response = page.MediaContainerWithMetadata.ToJsonHttpResponse(request, HttpStatusCode.OK);
+                if (start == 4)
+                    buffered.SetResult();
+                return response;
+            }
+        );
+        SetupFactory(library, transport.Object, timeout: 120);
+        var updates = new List<(int Received, int Total)>();
+        var progress = Mock.Mock<ILibrarySyncProgressStore>();
+        progress
+            .Setup(x => x.UpdateItemAsync(library.Id, It.Is<LibraryProgressItem>(p => p.MediaType == PlexMediaType.Episode)))
+            .Callback<int, LibraryProgressItem>((_, item) => updates.Add((item.Received, item.Total)))
+            .Returns(Task.CompletedTask);
+
+        // Act
+        var result = await TestHandlerExecuteAsync<List<LibraryMediaItemDTO>>(
+            new GetAllMediaByTypeFromPlexApiCommand(library, PlexMediaType.Episode, 2)
+        );
+
+        // Assert
+        starts.ToArray().ShouldBe([0, 2, 4, 6]);
+        if (finalTotal == 4)
+        {
+            result.IsSuccess.ShouldBeTrue(result.ToString());
+            result.Errors.ShouldBeEmpty();
+            result.Value.Select(x => x.RatingKey).ShouldBe([1, 2, 4]);
+            updates.Last().ShouldBe((3, 4));
+        }
+        else
+        {
+            result.IsFailed.ShouldBeTrue(result.ToString());
+            result.Errors.Count.ShouldBe(1);
+        }
+        Mock.Mock<IPlexApiClientFactory>().Verify();
+    }
+
+    [Test]
     [Arguments(false)]
     [Arguments(true)]
     public async Task ShouldDrainOutstandingEpisodeRequests_WhenCallerCancelsOrLaterPageFails(bool cancel)

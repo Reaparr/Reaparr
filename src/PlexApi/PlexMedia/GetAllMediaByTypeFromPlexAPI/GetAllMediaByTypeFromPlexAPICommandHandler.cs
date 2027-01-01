@@ -136,6 +136,7 @@ internal sealed class LibraryPaging
         var cleanPages = 0;
         var queuedThrough = 0;
         var recoverAfter = 0;
+        var shrink = (Total: 0, FreshFrom: 0, UniqueCount: 0);
 
         async Task<Result<LibrarySectionListingResponse>> FetchAsync(int start, int size)
         {
@@ -221,6 +222,21 @@ internal sealed class LibraryPaging
 
             if (page.Metadata is not { Count: > 0 } items)
             {
+                // Only a request started after the smaller total was observed can confirm a buffered tail is stale.
+                if (
+                    shrink.Total > 0
+                    && offset >= shrink.FreshFrom
+                    && offset >= shrink.Total
+                    && page.TotalSize == shrink.Total
+                    && page.Size is null or 0
+                )
+                {
+                    totalSize = shrink.Total;
+                    mediaList.RemoveRange(shrink.UniqueCount, mediaList.Count - shrink.UniqueCount);
+                    await SendProgress(plexLibrary.Id, mediaType, startTime, mediaList.Count, totalSize);
+                    break;
+                }
+
                 // Plex counts raw rows, including duplicates, when confirming a shortened inventory.
                 if (offset > 0 && page.TotalSize == offset)
                 {
@@ -250,15 +266,19 @@ internal sealed class LibraryPaging
                 batchLimit = previousPageSize;
 
             // Plex offsets count returned rows, including duplicates when the library changes.
-            offset += items.Count;
-            if (_pending.TryPeek(out var following) && following.Offset < offset)
+            var endOffset = offset + items.Count;
+            if (_pending.TryPeek(out var following) && following.Offset < endOffset)
                 return Result.Fail<List<T>>("Plex returned overlapping episode page offsets").LogError();
+            if (offset >= shrink.FreshFrom)
+                shrink = default;
             if (page.TotalSize is { } updatedTotal)
             {
-                if (updatedTotal < offset)
+                if (updatedTotal < endOffset)
                     return Result.Fail<List<T>>("Plex reported an inconsistent library media total").LogIfFailed();
 
                 // A buffered page can predate growth reported by an earlier offset.
+                if (prefetched && updatedTotal < totalSize && shrink.Total == 0)
+                    shrink = (updatedTotal, queuedThrough, 0);
                 totalSize = prefetched ? Math.Max(totalSize, updatedTotal) : updatedTotal;
             }
 
@@ -273,6 +293,8 @@ internal sealed class LibraryPaging
 
                 if (ratingKeys.Add(item.RatingKey))
                     mediaList.Add(project(item));
+                if (++offset == shrink.Total)
+                    shrink.UniqueCount = mediaList.Count;
             }
 
             if (mediaList.Count == previousCount)
