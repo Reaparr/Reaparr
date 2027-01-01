@@ -21,7 +21,7 @@ import { type IMetaDataMediaFilter, type ISelection, type ISetupResult, type ISo
 import { plexLibraryApi, plexMediaApi } from '@api';
 
 import { catchError, concatMap, defaultIfEmpty, every, filter, last, map, shareReplay, switchMap, takeUntil, tap } from 'rxjs/operators';
-import { BehaviorSubject, defer, finalize, forkJoin, from, type Observable, of, range, Subject, type Subscription } from 'rxjs';
+import { defer, finalize, forkJoin, from, type Observable, of, range, ReplaySubject, Subject, type Subscription } from 'rxjs';
 import { useBackgroundJobsStore, useLibraryStore, useSettingsStore } from '@store';
 import {
 	createDefaultMediaOverviewSort,
@@ -75,7 +75,7 @@ interface IMediaOverviewStoreState {
 	// Meant to update to signify a reactive change in the mediaPages
 	mediaPagesVersion: number;
 	currentScrollIndex: number;
-	scrollCommand: BehaviorSubject<{ index: number; highlight: boolean }>;
+	scrollCommand: ReplaySubject<{ index: number; highlight: boolean }>;
 }
 
 const VIDEO_MEDIA_TYPES: readonly PlexMediaType[] = [
@@ -146,7 +146,7 @@ export const useMediaOverviewStore = defineStore(StoreNames.MediaOverviewStore, 
 		languageEquivalents: {},
 		mediaPagesVersion: 0,
 		currentScrollIndex: 0,
-		scrollCommand: new BehaviorSubject<{ index: number; highlight: boolean }>({ index: 0, highlight: false }),
+		scrollCommand: new ReplaySubject<{ index: number; highlight: boolean }>(1),
 	};
 
 	const state = reactive<IMediaOverviewStoreState>(cloneDeep(defaultState));
