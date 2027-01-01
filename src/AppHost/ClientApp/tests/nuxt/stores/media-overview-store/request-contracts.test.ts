@@ -558,7 +558,7 @@ describe('MediaOverviewStore - Request Contracts', () => {
 		await result.onComplete();
 
 		// Assert
-		expect(commands).toEqual([{ index: 0, highlight: false }]);
+		expect(commands).toEqual([]);
 		expect(mock.history.get.filter((x) => x.url === '/api/PlexMedia')).toHaveLength(0);
 		subscription.unsubscribe();
 	});
@@ -576,16 +576,17 @@ describe('MediaOverviewStore - Request Contracts', () => {
 
 		// Act
 		const result = subscribeSpyTo(store.scrollToIndex(1776));
-		expect(commands).toEqual([{ index: 0, highlight: false }]);
+		expect(commands).toEqual([]);
 		await result.onComplete();
 
 		// Assert
 		expect(mock.history.get.filter((x) => x.url === '/api/PlexMedia').map((x) => x.params.page)).toEqual([18, 19]);
-		expect(commands).toEqual([
-			{ index: 0, highlight: false },
-			{ index: 1776, highlight: true },
-		]);
+		expect(commands).toEqual([{ index: 1776, highlight: true }]);
 		subscription.unsubscribe();
+
+		const replay = subscribeSpyTo(store.getScrollCommand());
+		expect(replay.getValues()).toEqual([{ index: 1776, highlight: true }]);
+		replay.unsubscribe();
 	});
 
 	test('Should reset metadata filters without clearing loaded media pages', () => {
