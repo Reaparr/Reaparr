@@ -110,8 +110,8 @@ export const useLogsStore = defineStore(StoreNames.LogsStore, () => {
 			const filteredLogs = !query && defaultState.selectedLevels.every((level) => levels.has(level))
 				? logs.value.slice()
 				: logs.value.filter((entry) => levels.has(entry.level) && (
-					!query || entry.message.toLowerCase().includes(query) || entry.exception?.toLowerCase().includes(query)
-				));
+						!query || entry.message.toLowerCase().includes(query) || entry.exception?.toLowerCase().includes(query)
+					));
 			return state.sortDirection === SortDirection.Desc ? filteredLogs.reverse() : filteredLogs;
 		}),
 		levelCount: (value: LogSeverity): number => levelCounts.value.get(value) ?? 0,
