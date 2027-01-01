@@ -204,6 +204,7 @@ import Log from 'consola';
 import type { DownloadOrigin } from '@composables/telemetry/ITelemetry';
 
 type ConfirmationSelection = { downloadMedias: DownloadMediaDTO[]; origin: DownloadOrigin };
+
 let downloadOrigin: DownloadOrigin = 'unknown';
 
 const previewRequests = new Subject<DownloadPreviewRequest | null>();
