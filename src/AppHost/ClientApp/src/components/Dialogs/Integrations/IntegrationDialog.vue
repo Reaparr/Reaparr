@@ -168,7 +168,8 @@
 						map-options
 						:dense="false"
 						data-cy="integration-download-folder"
-						:rules="requiredRules">
+						:rules="requiredRules"
+						@virtual-scroll="positionFolderMenu">
 						<template #option="scope">
 							<QItem v-bind="scope.itemProps">
 								<QItemSection>
@@ -247,6 +248,7 @@
 <script setup lang="ts">
 import { get, set } from '@vueuse/core';
 import { useSubscription } from '@vueuse/rxjs';
+import type { QSelectProps } from 'quasar';
 import { finalize, Subject, takeUntil } from 'rxjs';
 import { FolderType, IntegrationType, TestConnectionStatus, type IntegrationSummary, type AppriseIntegrationDTO, type WebhookIntegrationDTO } from '@dto';
 import { DialogType } from '@enums';
@@ -294,6 +296,11 @@ const dialogStore = useDialogStore();
 const folderPathStore = useFolderPathStore();
 const notificationStore = useNotificationIntegrationsStore();
 const downloadFolders = computed(() => folderPathStore.folderPaths.filter((folderPath) => folderPath.folderType === FolderType.DownloadFolder));
+const positionFolderMenu: QSelectProps['onVirtualScroll'] = ({ index, ref: select }) => {
+	if (index === 0 || get(downloadFolders)[index]?.id === store.draft.downloadFolderId) {
+		select.updateMenuPosition();
+	}
+};
 const integrationLogo = computed(() => integrationChoices.find(({ type }) => type === (get(notificationTransport) ?? store.draft.type))?.icon ?? '');
 const setupLabel = computed(() => store.shouldSaveBeforeSetup ? $t('help.settings.integrations.save-and-setup') : 'Setup');
 const deleteText = computed(() => get(notificationTransport)
