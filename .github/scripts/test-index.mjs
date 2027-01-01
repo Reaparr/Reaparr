@@ -65,7 +65,8 @@ function priorRuns(run, current) {
       const archive = join(env.RUNNER_TEMP, `index-${item.id}.zip`);
       writeFileSync(archive, api(`artifacts/${item.id}/zip`), { flag: 'wx' });
       const data = JSON.parse(execFileSync('unzip', ['-p', archive, 'ci-evidence.json'], { maxBuffer: 4 * 1024 * 1024, timeout: 5000 }));
-      return data.runId === prior.id && data.attempt === 1 && data.schemaVersion === 1 ? data : null;
+      if (data.runId !== prior.id || data.attempt !== 1 || data.schemaVersion !== 1) return null;
+      return { jobs: data.jobs.map(({ name, conclusion, report }) => ({ name, conclusion, report: { fixtures: report?.fixtures } })) };
     });
     history.push({ id: prior.id, elapsedSeconds: (Date.parse(prior.updated_at) - Date.parse(prior.created_at)) / 1000, timing: timings(prior, rows), index });
     if (history.length === 5) break;
@@ -73,16 +74,30 @@ function priorRuns(run, current) {
   return history;
 }
 
+export function historyForRun(data, run, timing, headSha, checkoutSha) {
+  if (run.run_attempt !== 1 || data?.runId !== run.id || data.attempt !== run.run_attempt
+    || data.headSha !== headSha || data.checkoutSha !== checkoutSha || data.workload !== timing.workload) return null;
+  return Array.isArray(data.history) ? data.history : null;
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const run = JSON.parse(api(`runs/${env.GITHUB_RUN_ID}/attempts/${env.GITHUB_RUN_ATTEMPT}`));
   const rows = list(`runs/${run.id}/attempts/${run.run_attempt}/jobs`, 'jobs');
+  if (process.argv[2] === '--collect-history') {
+    const current = { workload: workload(rows) };
+    writeFileSync('history.json', JSON.stringify({ runId: run.id, attempt: run.run_attempt, headSha: env.TEST_HEAD_SHA,
+      checkoutSha: env.GITHUB_SHA, workload: current.workload, history: optional(() => priorRuns(run, current)) }));
+    process.exit(0);
+  }
   const reports = new Map();
   const inventory = {};
+  let prefetched;
   if (existsSync('evidence')) for (const name of readdirSync('evidence', { recursive: true })) {
     if (!name.endsWith('.json')) continue;
     const data = optional(() => JSON.parse(readFileSync(join('evidence', name), 'utf8')));
     if (!data || String(data.runId) !== String(run.id) || data.attempt !== run.run_attempt || data.checkoutSha !== env.GITHUB_SHA || data.headSha !== env.TEST_HEAD_SHA) continue;
-    if (data.suite) inventory[data.suite] = { total: data.total, shards: data.shards };
+    if (name === `evidence-${run.run_attempt}-history/history.json`) prefetched = data;
+    else if (data.suite) inventory[data.suite] = { total: data.total, shards: data.shards };
     else if (data.artifact) reports.set(data.artifact, data);
   }
   const jobs = rows.map(job => summarize(job, reports, job.conclusion === 'failure' ? optional(() => api(`jobs/${job.id}/logs`).toString()) : null, run.run_attempt));
@@ -91,7 +106,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (timing) timing.measuredSetups = { samples: setups.length,
     restoreSeconds: setups.reduce((total, item) => total + item.restore, 0), buildSeconds: setups.reduce((total, item) => total + item.build, 0),
     nugetHitRate: setups.length ? setups.filter(item => item.cacheHit).length / setups.length : null };
-  const history = timing && run.run_attempt === 1 ? optional(() => priorRuns(run, timing)) : null;
+  let history = null;
+  if (timing && run.run_attempt === 1) {
+    history = env.HISTORY_PREFETCHED === 'true'
+      ? historyForRun(prefetched, run, timing, env.TEST_HEAD_SHA, env.GITHUB_SHA)
+      : optional(() => priorRuns(run, timing));
+  }
   const indices = history?.map(row => row.index).filter(Boolean) ?? [];
   const recommendations = Object.fromEntries(['browser', 'vitest', 'integration'].map(family =>
     [family, optional(() => recommend({ jobs, inventory }, indices, family))]));

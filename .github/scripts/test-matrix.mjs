@@ -26,32 +26,35 @@ for (let i = 0; i < Math.min(3, small.length); i++) {
 }
 if (!backend.length || !integration.length) throw new Error('Incomplete backend test project discovery');
 
+function classPartitions(groups) {
+  return [
+    ...groups.map(initials => ({ label: initials.toLowerCase(), predicate: [...initials].map(letter => `(${letter}*)`).join('|') })),
+    { label: 'other', predicate: [...groups.join('')].map(letter => `(!${letter}*)`).join('&') },
+  ];
+}
+
 for (const project of integration) {
   const name = basename(project, '.csproj');
   const suite = { kind: 'Integration', projects: [project] };
   if (name === 'IntegrationTests') {
-    backend.push(
-      { ...suite, label: `${name}-download`, filter: '/*/*/(*Download*)/*' },
-      { ...suite, label: `${name}-plex-torrent`, filter: '/*/*/(!*Download*)&((*Plex*)|(Torr*)|(Torznab*))/*' },
-      { ...suite, label: `${name}-other`, filter: '/*/*/(!*Download*)&(!*Plex*)&(!Torr*)&(!Torznab*)/*' },
-    );
+    for (const { label, predicate } of classPartitions(['C', 'PT', 'DGMU'])) {
+      backend.push({ ...suite, label: `${name}-${label}`, filter: `/*/*/${predicate}/*` });
+    }
   } else {
     backend.push({ ...suite, label: name });
   }
 }
 
-const groups = ['ADR', 'MS'];
 const browser = [
   { shard: 'full-stack', filter: '/*/*/*/*[Category=FullStack]' },
-  ...groups.map(initials => ({
-    shard: `browser-${initials.toLowerCase()}`,
-    filter: `/*/*/${[...initials].map(letter => `(${letter}*)`).join('|')}/*[Category!=FullStack]`,
+  ...classPartitions(['ADR', 'MS']).map(({ label, predicate }) => ({
+    shard: `browser-${label}`, filter: `/*/*/${predicate}/*[Category!=FullStack]`,
   })),
-  { shard: 'browser-other', filter: `/*/*/${[...groups.join('')].map(letter => `(!${letter}*)`).join('&')}/*[Category!=FullStack]` },
 ];
 
 const shared = backend.filter(job => job.filter);
 if (!shared.length) throw new Error('Missing shared IntegrationTests project');
+shared[0].discover = true;
 console.log(`independent_matrix=${JSON.stringify(backend.filter(job => !job.filter))}`);
 console.log(`integration_matrix=${JSON.stringify(shared)}`);
 console.log(`backend_matrix=${JSON.stringify(backend)}`);

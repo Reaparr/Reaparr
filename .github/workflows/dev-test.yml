@@ -52,6 +52,7 @@ jobs:
                                 job.name !== 'Pipeline deadline'
                                 && job.name !== 'Code-Coverage-Report'
                                 && job.name !== 'CI-Evidence'
+                                && job.name !== 'CI-History'
                                 && !job.name.startsWith('InspectCode ('));
                             if (testJobs.length > 0 && testJobs.every(job => job.status === 'completed')) {
                                 core.info('All test/check jobs finished; inspections and coverage may continue.');
@@ -608,7 +609,7 @@ jobs:
                     TARGET_FRAMEWORK: ${{ needs.Check-Changes.outputs.target_framework }}
                     TEST_FILTER: ${{ matrix.filter }}
                     TUNIT_GITHUB_REPORTER_STYLE: collapsible
-                    DISCOVER: ${{ matrix.label == 'IntegrationTests-download' }}
+                    DISCOVER: ${{ matrix.discover == true }}
                 run: |
                     filter=()
                     if [[ -n "$TEST_FILTER" ]]; then
@@ -732,8 +733,31 @@ jobs:
                     path: inventory-integration.json
                     retention-days: 7
 
+    CI-History:
+        needs: [ Check-Changes, Back-End-Tests, Integration-Tests ]
+        if: ${{ !cancelled() && github.run_attempt == 1 && needs.Check-Changes.outputs.backend == 'true' }}
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        permissions:
+            contents: read
+            actions: read
+        steps:
+            -   uses: actions/checkout@v7
+                with:
+                    persist-credentials: false
+            -   name: Collect comparable runs alongside coverage
+                env:
+                    GH_TOKEN: ${{ github.token }}
+                run: node .github/scripts/test-index.mjs --collect-history
+            -   uses: actions/upload-artifact@v7
+                with:
+                    name: evidence-${{ github.run_attempt }}-history
+                    path: history.json
+                    retention-days: 1
+                    if-no-files-found: error
+
     CI-Evidence:
-        needs: [ Check-Changes, Actionlint, InspectCode, API-Contract-Check, Front-End-Type-Check, Front-End-Eslint-Check, Front-End-Inventory, Back-End-Build, Code-Coverage-Report ]
+        needs: [ Check-Changes, Actionlint, InspectCode, API-Contract-Check, Front-End-Type-Check, Front-End-Eslint-Check, Front-End-Inventory, Back-End-Build, Code-Coverage-Report, CI-History ]
         if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || !github.event.pull_request.draft) }}
         runs-on: ubuntu-latest
         timeout-minutes: 5
@@ -752,6 +776,7 @@ jobs:
                 if: ${{ !cancelled() }}
                 env:
                     GH_TOKEN: ${{ github.token }}
+                    HISTORY_PREFETCHED: ${{ needs.CI-History.result != 'skipped' }}
                 run: node .github/scripts/test-index.mjs
             -   uses: actions/upload-artifact@v7
                 if: ${{ !cancelled() }}
