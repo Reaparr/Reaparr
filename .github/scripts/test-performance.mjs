@@ -19,7 +19,7 @@ const families = {
 };
 
 export function timings(run, jobs) {
-  const measured = jobs.filter(j => j.completed_at && j.started_at && j.conclusion !== 'skipped' && j.name !== 'CI-Evidence'
+  const measured = jobs.filter(j => j.completed_at && j.started_at && j.conclusion !== 'skipped' && j.name !== 'CI-Evidence' && j.name !== 'CI-History'
     && (j.run_attempt ?? 1) === (run.run_attempt ?? 1));
   const gates = measured.filter(j => j.name !== 'Pipeline deadline');
   if (!gates.length) return null;

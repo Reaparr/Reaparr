@@ -35,7 +35,8 @@ test('a new integration project runs unfiltered and small matrices have no empty
   const extra = 'tests/IntegrationTests/More/More.csproj';
   const { backend_matrix: jobs, independent_matrix, integration_matrix } = matrix([unit('Only'), integration, extra]);
   assert.deepEqual(independent_matrix.flatMap(job => job.projects), [unit('Only'), extra]);
-  assert.deepEqual(integration_matrix.flatMap(job => job.projects), [integration, integration, integration]);
+  assert.deepEqual(integration_matrix.flatMap(job => job.projects), [integration, integration, integration, integration]);
+  assert.deepEqual(jobs.filter(job => job.discover), [integration_matrix[0]]);
   assert.deepEqual([...independent_matrix, ...integration_matrix].map(job => job.label).sort(), jobs.map(job => job.label).sort());
   assert.deepEqual(jobs.filter(job => job.projects.includes(extra)), [{ kind: 'Integration', label: 'More', projects: [extra] }]);
   assert.deepEqual(jobs.filter(job => job.kind === 'Unit').map(job => job.projects), [[unit('Only')]]);
@@ -61,9 +62,10 @@ test('missing unit or integration projects stop discovery', () => {
 test('the class predicates are complementary and FullStack is excluded from all browser partitions', () => {
   const { backend_matrix: jobs, browser_matrix: browser } = matrix([integration, unit('Only')]);
   assert.deepEqual(jobs.filter(job => job.projects.includes(integration)).map(job => job.filter), [
-    '/*/*/(*Download*)/*',
-    '/*/*/(!*Download*)&((*Plex*)|(Torr*)|(Torznab*))/*',
-    '/*/*/(!*Download*)&(!*Plex*)&(!Torr*)&(!Torznab*)/*',
+    '/*/*/(C*)/*',
+    '/*/*/(P*)|(T*)/*',
+    '/*/*/(D*)|(G*)|(M*)|(U*)/*',
+    '/*/*/(!C*)&(!P*)&(!T*)&(!D*)&(!G*)&(!M*)&(!U*)/*',
   ]);
   assert.deepEqual(browser.map(job => job.filter), [
     '/*/*/*/*[Category=FullStack]',

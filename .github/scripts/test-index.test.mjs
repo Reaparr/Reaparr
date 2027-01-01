@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { diagnostics, summarize } from './test-index.mjs';
+import { diagnostics, historyForRun, summarize } from './test-index.mjs';
 import { comparison, recommend, timings } from './test-performance.mjs';
 
 const at = seconds => new Date(seconds * 1000).toISOString();
@@ -9,7 +9,7 @@ const job = (name, start, end) => ({ name, conclusion: 'success', started_at: at
 test('critical path includes slower preparation, scheduling gaps and downstream inventory, not reporting', () => {
   const values = timings({ created_at: at(0) }, [job('Check-Changes', 2, 4), job('Prepare-Playwright-Host', 4, 20),
     job('Prepare-Playwright-Client', 5, 15), job('Front-End-Integration-Tests (browser-other)', 22, 32),
-    job('Front-End-Inventory', 33, 35), job('CI-Evidence', 36, 39)]);
+    job('Front-End-Inventory', 33, 35), job('CI-History', 15, 36), job('CI-Evidence', 36, 39)]);
   assert.deepEqual(values.criticalPath, ['Check-Changes', 'Prepare-Playwright-Host', 'Front-End-Integration-Tests (browser-other)', 'Front-End-Inventory']);
   assert.deepEqual(values.paths.browser, { elapsed: 28, runner: 36 });
   assert.equal(values.queue, 2);
@@ -17,6 +17,20 @@ test('critical path includes slower preparation, scheduling gaps and downstream 
   const baseline = comparison(values, [values, { ...values, gatesElapsed: 25 }, { workload: 'infra', gatesElapsed: 90 }]);
   assert.deepEqual(baseline.gatesElapsed, { current: 35, baseline: { n: 2, median: 30, p90: 35 }, delta: 5 });
   assert.equal(comparison(values, []).queue.baseline, null);
+});
+
+test('prefetched history belongs to one run, attempt, checkout, head and workload', () => {
+  const run = { id: 42, run_attempt: 1 };
+  const timing = { workload: 'backend' };
+  const data = { runId: 42, attempt: 1, checkoutSha: 'merge', headSha: 'head', workload: 'backend',
+    history: [{ id: 40, timing: { workload: 'backend', gatesElapsed: 120 } }] };
+  const read = receipt => historyForRun(receipt, run, timing, 'head', 'merge');
+  assert.equal(read(undefined), null);
+  assert.deepEqual(comparison({ ...timing, gatesElapsed: 90 }, read(data).map(row => row.timing)).gatesElapsed,
+    { current: 90, baseline: { n: 1, median: 120, p90: 120 }, delta: -30 });
+  for (const change of [{ runId: 41 }, { attempt: 2 }, { headSha: 'other' }, { checkoutSha: 'old' },
+    { workload: 'frontend' }, { history: null }]) assert.equal(read({ ...data, ...change }), null);
+  assert.equal(historyForRun({ ...data, attempt: 2 }, { ...run, run_attempt: 2 }, timing, 'head', 'merge'), null);
 });
 
 test('rerun queue, runner time and dependencies exclude retained successes', () => {
