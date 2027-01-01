@@ -104,12 +104,16 @@ describe('MediaOverviewRefresh queued presentation', () => {
 		return mountSuspended(MediaOverviewRefresh, {
 			props: { libraryId, mode, variant },
 			global: {
-				plugins: [pinia, createI18n({ legacy: false, locale: 'en-US', messages: { 'en-US': messages } })],
+				plugins: [pinia, createI18n({
+					legacy: false,
+					locale: 'en-US',
+					messages: { 'en-US': messages },
+					numberFormats: { 'en-US': { percent: { style: 'percent' } } },
+				})],
 				stubs: {
 					QAlert: passthrough,
 					QCol: passthrough,
 					QIcon: passthrough,
-					QProgressBar: passthrough,
 					QRow: passthrough,
 					QTooltip: { template: '<span class="q-tooltip"><slot /></span>' },
 					BaseButton: buttonStub,
@@ -151,9 +155,31 @@ describe('MediaOverviewRefresh queued presentation', () => {
 		const wrapper = await render(processingLibrary.id, 'banner', 'processing');
 
 		expect(wrapper.find('[data-cy="media-overview-library-sync-processing-banner"]').exists()).toBe(true);
-		expect(wrapper.find('[data-cy="media-overview-library-sync-processing-progress"]').exists()).toBe(true);
+		expect(wrapper.get('[data-cy="media-overview-library-sync-processing-progress"]').attributes('aria-valuenow')).toBe('0');
 		expect(wrapper.find('[data-cy="cancel-library-sync-button"]').exists()).toBe(true);
 		expect(wrapper.find('[data-cy="media-overview-library-sync-processing-banner"]').attributes('aria-live')).toBe('polite');
+	});
+	test('keeps progress at zero until Plex reports the episode total, then shows measured progress', async () => {
+		const { libraryStore, processingLibrary } = setupQueuedLibrary(null);
+		const libraryId = processingLibrary.id;
+		const wrapper = await render(libraryId, 'panel', 'processing');
+		const row = '[data-cy="library-media-sync-progress-row-Episode-progress-bar"]';
+		const count = '[data-cy="library-media-sync-progress-row-Episode-count"]';
+		expect(wrapper.get('[role="progressbar"]').attributes('aria-valuenow')).toBe('0');
+
+		for (const [received, total] of [[0, -1], [1, 4]] as const) {
+			libraryStore.updateLibraryProgress(generateLibrarySyncProgress({
+				libraryId, type: PlexMediaType.TvShow, received, total,
+				items: [generateLibrarySyncProgressItem(PlexMediaType.Episode, { received, total })],
+			}));
+			await nextTick();
+			expect(wrapper.get('[role="progressbar"]').attributes('aria-valuenow')).toBe(total < 0 ? '0' : '25');
+			expect(wrapper.get(row).attributes('aria-valuenow')).toBe(total < 0 ? '0' : '0.25');
+			expect(wrapper.get(row).text()).toBe(total < 0 ? '0%' : '25%');
+			if (total < 0) expect(wrapper.find(count).exists()).toBe(false);
+			else expect(wrapper.get(count).text()).toBe('1/4');
+		}
+		wrapper.unmount();
 	});
 	test('shows translated media type tooltips for library progress rows', async () => {
 		const { processingLibrary } = setupQueuedLibrary(new Date().toISOString());
