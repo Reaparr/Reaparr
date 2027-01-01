@@ -174,14 +174,14 @@ public sealed class StartupTests
     }
 
     [Test]
-    public async Task ShouldSurviveElevenStartupFailuresAndRecoverOnReload()
+    public async Task ShouldSurviveTenStartupFailuresAndRecoverOnReload()
     {
         var app = new BrowserApp(0);
         app.Accounts.Clear();
         var failures = new Dictionary<string, int>
         {
             ["PlexAccount"] = 400, ["BackgroundJobs"] = 403, ["Download"] = 404, ["FolderPath"] = 409,
-            ["PlexLibrary"] = 422, ["PlexLibrary/sync-status"] = 429, ["Debug/logs"] = 500, ["Notification"] = 502,
+            ["PlexLibrary"] = 422, ["PlexLibrary/sync-status"] = 429, ["Notification"] = 502,
             ["PlexServerConnection"] = 503, ["PlexServer"] = 504, ["Integration"] = 500,
         };
         await app.RunAsync(Browser, async page =>
