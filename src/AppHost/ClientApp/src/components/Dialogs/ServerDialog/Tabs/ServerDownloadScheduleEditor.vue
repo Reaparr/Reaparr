@@ -165,6 +165,7 @@ const dialogStore = useDialogStore();
 const settingsStore = useSettingsStore();
 const serverStore = useServerStore();
 const { t } = useI18n();
+const telemetry = useTelemetry();
 
 function isKnownTimeZone(value: string | null | undefined): value is string {
 	if (!value) return false;
@@ -238,6 +239,7 @@ function persistSchedule(schedule: ServerDownloadSchedule, reset = false): void 
 	set(saving, true);
 	set(saved, false);
 	set(failedSave, undefined);
+	const previous = get(confirmed) ?? emptySchedule;
 	useSubscription(settingsStore.saveServerDownloadSchedule(props.plexServer.machineIdentifier, schedule).pipe(
 		finalize(() => set(saving, false)),
 	).subscribe((success) => {
@@ -245,6 +247,8 @@ function persistSchedule(schedule: ServerDownloadSchedule, reset = false): void 
 			set(failedSave, { schedule, reset });
 			return;
 		}
+		const action = reset ? 'reset' : previous.enabled !== schedule.enabled ? 'toggle' : previous.useReaparrTime !== schedule.useReaparrTime ? 'clock' : 'apply';
+		telemetry.downloadScheduleSaved('server', props.dialogOnly ? 'downloads' : 'server_dialog', schedule, action);
 		set(confirmed, schedule);
 		set(saved, true);
 		if (reset) set(editorKey, get(editorKey) + 1);

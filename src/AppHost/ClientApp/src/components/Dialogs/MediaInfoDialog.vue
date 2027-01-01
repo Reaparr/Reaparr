@@ -21,6 +21,7 @@
 					<q-tabs
 						v-if="versions.length > 1"
 						v-model="selectedMediaId"
+						@update:model-value="telemetry.mediaVersionSelected(item)"
 						vertical
 						no-caps
 						class="media-info-dialog__versions"
@@ -232,6 +233,7 @@ const props = defineProps<{ item: PlexMediaDTO; fileId?: number }>();
 const emit = defineEmits<{ (e: 'close'): void }>();
 const mediaStore = useMediaStore();
 const dialogStore = useDialogStore();
+const telemetry = useTelemetry();
 const { t } = useI18n();
 const loading = shallowRef(true);
 const failed = shallowRef(false);
@@ -288,6 +290,16 @@ const parts = computed(() => props.item.mediaData.filter((file) => file.plexApiM
 		})),
 	};
 }).sort((a, b) => (a.partIndex ?? Infinity) - (b.partIndex ?? Infinity) || a.id - b.id));
+function reportStreams(outcome: 'live' | 'empty' | 'failed'): void {
+	const streams = new Set<StreamType>();
+	for (const part of get(parts)) {
+		if (part.videoStreams.length) streams.add(StreamType.Video);
+		for (const section of part.sections) {
+			if (section.streams.length) streams.add(section.type);
+		}
+	}
+	telemetry.mediaStreamsLoaded(props.item, outcome, streams, get(versions).length > 1);
+}
 function yesNo(value: boolean): string {
 	return value ? t('components.media-info.yes') : t('components.media-info.no');
 }
@@ -328,6 +340,7 @@ function videoFacts(part: PlexMediaDataDTO & Partial<Omit<PlexMediaFileInfoDTO, 
 onMounted(() => dialogStore.openDialog(DialogType.MediaInfoDialog));
 
 watch([() => props.item.id, () => props.item.type], ([id, type], _previous, onCleanup) => {
+	telemetry.mediaDetailOpened(props.item, 'files');
 	set(liveFiles, []);
 	set(loading, true);
 	set(failed, false);
@@ -335,9 +348,11 @@ watch([() => props.item.id, () => props.item.type], ([id, type], _previous, onCl
 		next: (files) => {
 			set(liveFiles, files);
 			set(loading, false);
+			reportStreams(files.length ? 'live' : 'empty');
 		},
 		error: () => {
 			set(failed, true);
+			reportStreams('failed');
 			set(loading, false);
 		},
 	});

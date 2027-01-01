@@ -12,6 +12,7 @@ import type {
 	IntegrationSummary,
 } from '@dto';
 import { cloneDeep } from 'lodash-es';
+import type { DownloadOrigin } from '@composables/telemetry/ITelemetry';
 
 export type ConnectionCheckScope = (CheckAllConnectionStatusUpdateDTO & { pendingJobIds?: string[]; failed?: boolean }) | { accountId: number };
 
@@ -60,8 +61,8 @@ export const useDialogStore = defineStore(StoreNames.DialogStore, () => {
 		openDownloadTaskDetailsDialog(downloadTaskId: string): void {
 			state.dialogUpdate.next({ name: DialogType.DownloadDetailsDialog, state: true, data: downloadTaskId });
 		},
-		openMediaConfirmationDownloadDialog(data: DownloadMediaDTO[]): void {
-			state.dialogUpdate.next({ name: DialogType.MediaDownloadConfirmationDialog, state: true, data });
+		openMediaConfirmationDownloadDialog(downloadMedias: DownloadMediaDTO[], origin: DownloadOrigin): void {
+			state.dialogUpdate.next({ name: DialogType.MediaDownloadConfirmationDialog, state: true, data: { downloadMedias, origin } });
 		},
 		openMediaComparisonDetailsDialog(data: PlexMediaSlimDTO): void {
 			state.dialogUpdate.next({ name: DialogType.MediaComparisonDetailsDialog, state: true, data });

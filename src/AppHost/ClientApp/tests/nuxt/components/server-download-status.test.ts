@@ -122,7 +122,9 @@ describe('ServerDownloadStatus', () => {
 		expect(chip.getAttribute('aria-description')).toContain('Configured limit: 2,048 kB/s');
 		expect(chip.getAttribute('aria-description')).toContain('Next change:');
 		expect(container.textContent).not.toContain('Until');
+		const discovered = vi.spyOn(useNuxtApp().$telemetry, 'downloadScheduleChipDiscovered');
 		fireEvent.click(chip);
+		expect(discovered).toHaveBeenCalledExactlyOnceWith(isCustom ? 'server' : 'global');
 		expect(onEditSchedule).toHaveBeenCalledExactlyOnceWith(isCustom);
 		expect(onHeaderClick).not.toHaveBeenCalled();
 		await update(1536, false, '2026-12-29T23:00:00Z');

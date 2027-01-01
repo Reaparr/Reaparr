@@ -424,7 +424,7 @@ function downloadRows(rows: IComparisonDetailsRow[]) {
 	if (downloadCommands.length === 0)
 		return;
 
-	dialogStore.openMediaConfirmationDownloadDialog(downloadCommands);
+	dialogStore.openMediaConfirmationDownloadDialog(downloadCommands, 'library_comparison');
 }
 function toDownloadMediaCommand(row: IComparisonDetailsRow): DownloadMediaDTO {
 	return {

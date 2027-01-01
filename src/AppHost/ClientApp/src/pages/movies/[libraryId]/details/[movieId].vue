@@ -17,7 +17,7 @@
 		</template>
 
 		<!-- Download confirmation dialog	-->
-		<DownloadConfirmation @download="downloadStore.downloadMedia($event)" />
+		<DownloadConfirmation @download="downloadStore.downloadMedia" />
 
 		<QLoadingOverlay :loading="loading" />
 	</QPage>
@@ -65,13 +65,13 @@ listenMediaOverviewDownloadCommand((command) => {
 	}
 	const type: PlexMediaType = first.type;
 	if (settingsStore.isConfirmationEnabled(type)) {
-		dialogStore.openMediaConfirmationDownloadDialog(command);
+		dialogStore.openMediaConfirmationDownloadDialog(command, 'details');
 	} else {
 		downloadStore.downloadMedia({
 			downloadMedias: command,
 			customDestinationFolderPath: '',
 			destinationFolderPathId: null,
-		});
+		}, 'details');
 	}
 });
 

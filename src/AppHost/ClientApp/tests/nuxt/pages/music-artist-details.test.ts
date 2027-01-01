@@ -253,7 +253,7 @@ describe('Music artist details page', () => {
 		mounted.push(settings);
 		const command = [{ type, mediaIds: [12], plexServerId: 2, plexLibraryId: 4, qualities: [], selectionKind: toDownloadSelectionKind(type), keepCompletedInDownloadFolder: false }];
 		sendMediaOverviewDownloadCommand(command);
-		expect(open).toHaveBeenCalledExactlyOnceWith(command);
+		expect(open).toHaveBeenCalledExactlyOnceWith(command, 'details');
 		open.mockClear();
 
 		// Act
@@ -262,7 +262,7 @@ describe('Music artist details page', () => {
 
 		// Assert
 		expect(open).not.toHaveBeenCalled();
-		expect(download).toHaveBeenCalledExactlyOnceWith({ downloadMedias: command, customDestinationFolderPath: '', destinationFolderPathId: null });
+		expect(download).toHaveBeenCalledExactlyOnceWith({ downloadMedias: command, customDestinationFolderPath: '', destinationFolderPathId: null }, 'details');
 		expect(useSettingsStore().confirmationSettings.askDownloadMovieConfirmation).toBe(true);
 		expect(useSettingsStore().confirmationSettings.askDownloadTvShowConfirmation).toBe(true);
 	});
@@ -294,11 +294,11 @@ describe('Music artist details page', () => {
 
 		// Assert
 		if (confirm) {
-			expect(open).toHaveBeenCalledExactlyOnceWith(command);
+			expect(open).toHaveBeenCalledExactlyOnceWith(command, 'details');
 			expect(download).not.toHaveBeenCalled();
 		} else {
 			expect(open).not.toHaveBeenCalled();
-			expect(download).toHaveBeenCalledExactlyOnceWith({ downloadMedias: command, customDestinationFolderPath: '', destinationFolderPathId: null });
+			expect(download).toHaveBeenCalledExactlyOnceWith({ downloadMedias: command, customDestinationFolderPath: '', destinationFolderPathId: null }, 'details');
 		}
 	});
 });

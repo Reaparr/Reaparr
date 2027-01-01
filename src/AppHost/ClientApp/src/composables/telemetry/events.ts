@@ -1,4 +1,6 @@
 export enum FrontendTelemetryEvent {
+	FrontendFeatureExposed = 'FrontendFeatureExposed',
+	FrontendMediaInfoLoaded = 'FrontendMediaInfoLoaded',
 	FrontendMediaInteraction = 'FrontendMediaInteraction',
 	FrontendPhotoInteraction = 'FrontendPhotoInteraction',
 	FrontendDownloadInteraction = 'FrontendDownloadInteraction',
@@ -52,6 +54,7 @@ export enum FrontendTelemetryAction {
 	ClearCompleted = 'ClearCompleted',
 	ClearLogs = 'ClearLogs',
 	Refresh = 'Refresh',
+	Discover = 'Discover',
 	Inspect = 'Inspect',
 	Create = 'Create',
 	Update = 'Update',

@@ -1,7 +1,7 @@
 <template>
 	<QCardDialog
 		:name="DialogType.MediaDownloadConfirmationDialog"
-		:type="[] as DownloadMediaDTO[]"
+		:type="{} as ConfirmationSelection"
 		cy="download-confirmation-dialog"
 		full-height
 		@opened="openDialog"
@@ -201,6 +201,10 @@ import { DialogType } from '@enums';
 import { useDialogStore, useDownloadStore, useFolderPathStore, useLibraryStore } from '@store';
 import Convert from '@class/Convert';
 import Log from 'consola';
+import type { DownloadOrigin } from '@composables/telemetry/ITelemetry';
+
+type ConfirmationSelection = { downloadMedias: DownloadMediaDTO[]; origin: DownloadOrigin };
+let downloadOrigin: DownloadOrigin = 'unknown';
 
 const previewRequests = new Subject<DownloadPreviewRequest | null>();
 
@@ -317,7 +321,8 @@ watch(selectedFolderPath, () => {
 		requestPreview();
 }, { deep: true, flush: 'sync' });
 
-function openDialog(data: DownloadMediaDTO[]): void {
+function openDialog({ downloadMedias: data, origin }: ConfirmationSelection): void {
+	downloadOrigin = origin;
 	set(mediaType, data.find((item) => item.type === PlexMediaType.Movie)?.type ?? data[0]?.type ?? PlexMediaType.Unknown);
 	set(customDirectory, {
 		...get(customDirectory),
@@ -336,7 +341,7 @@ function requestPreview(reason: 'open' | 'destination' | 'retry' = 'destination'
 	set(noEligibleFiles, false);
 	set(loading, true);
 	const request = buildDownloadRequest();
-	telemetry.downloadPreviewRequested(request, get(mediaType), reason === 'retry');
+	telemetry.downloadPreviewRequested(request, get(mediaType), reason === 'retry', downloadOrigin);
 	previewRequests.next(request);
 }
 function onPreviewError(): void {
@@ -367,11 +372,11 @@ function onCustomDirectorySelected(path: FolderPathDTO): void {
 function onDownload(close: () => void): void {
 	if (!get(canDownload))
 		return;
-	emits('download', buildDownloadRequest());
+	emits('download', buildDownloadRequest(), downloadOrigin);
 	close();
 }
 function onDismiss(close: () => void): void {
-	telemetry.downloadDismissed(get(downloadMediaCommand), get(mediaType));
+	telemetry.downloadDismissed(get(downloadMediaCommand), get(mediaType), downloadOrigin);
 	close();
 }
 function reset() {
@@ -381,7 +386,7 @@ function reset() {
 }
 
 const emits = defineEmits<{
-	(e: 'download', downloadCommand: CreateDownloadTasksRequest): void;
+	(e: 'download', downloadCommand: CreateDownloadTasksRequest, origin: DownloadOrigin): void;
 }>();
 </script>
 

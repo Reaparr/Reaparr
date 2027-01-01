@@ -97,6 +97,7 @@ const props = defineProps<{
 const emit = defineEmits<{ 'edit-schedule': [custom: boolean] }>();
 const { t, locale } = useI18n();
 const serverStore = useServerStore();
+const telemetry = useTelemetry();
 const changing = ref(false);
 
 const isOutsideSchedule = computed(() => props.downloadScheduleStatus?.isAllowed === false);
@@ -165,8 +166,13 @@ const details = computed(() => {
 	return rows;
 });
 
+watch(() => !props.asToggle && !!get(schedule), (visible) => {
+	if (visible) telemetry.featureExposed('schedule_chip');
+}, { immediate: true });
+
 function editSchedule(): void {
 	get(tooltip)?.hide();
+	telemetry.downloadScheduleChipDiscovered(props.downloadScheduleStatus?.isCustom ? 'server' : 'global');
 	emit('edit-schedule', !!props.downloadScheduleStatus?.isCustom);
 }
 

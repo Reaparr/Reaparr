@@ -6,7 +6,7 @@ import { PlexMediaType, type CreateDownloadTasksRequest, type DownloadTaskCreati
 import { generateResultDTO } from '@mock';
 import { translateDownloadNotification } from '@composables';
 import { DownloadPaths } from '@api-urls';
-import { useDownloadStore } from '@store';
+import { useDownloadStore, useSettingsStore } from '@store';
 import { FrontendTelemetryAction, FrontendTelemetryEvent } from '@composables/telemetry/events';
 
 const { capture } = vi.hoisted(() => ({ capture: vi.fn() }));
@@ -176,18 +176,22 @@ describe('DownloadStore.downloadMedia telemetry', () => {
 		notifyCreate.mockClear();
 	});
 
-	test('Should capture only structured selection context for an actual download', () => {
+	test.each([true, false])('Should send the initiating surface only with confirmed consent: %s', async (enabled) => {
 		const mock = getAxiosMock();
 		const report = familyReport({ movies: 1, total: 1 });
 		mock.onPost(DownloadPaths.createDownloadTasksEndpoint()).reply(200, generateResultDTO(report));
 		mock.onGet(DownloadPaths.getAllDownloadTasksEndpoint()).reply(200, generateResultDTO({ downloads: [], patchSequenceByServer: {} }));
 		const store = useDownloadStore();
 
-		store.downloadMedia(request(PlexMediaType.Movie));
+		vi.spyOn(useSettingsStore(), 'isTelemetryEnabled', 'get').mockReturnValue(enabled);
+		store.downloadMedia(request(PlexMediaType.Movie), 'details');
+		await vi.waitFor(() => expect(mock.history.post).toHaveLength(1));
+		expect(mock.history.post[0]!.headers?.['X-Reaparr-Download-Origin']).toBe(enabled ? 'details' : undefined);
 
 		expect(capture).toHaveBeenCalledTimes(1);
 		expect(capture).toHaveBeenCalledWith(FrontendTelemetryEvent.FrontendDownloadInteraction, {
 			action: FrontendTelemetryAction.Download,
+			download_origin: 'details',
 			selection_count: 1,
 			selection_group_count: 1,
 			media_ids: [1],

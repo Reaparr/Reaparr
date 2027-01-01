@@ -80,7 +80,7 @@
 						@click="dialogStore.closeDialog(DialogType.GlobalDownloadScheduleDialog)" />
 				</div>
 			</template>
-			<DownloadScheduleSection ref="globalEditor" />
+			<DownloadScheduleSection ref="globalEditor" entry-point="downloads" />
 		</QCardDialog>
 		<ConfirmationDialog
 			:name="DialogType.DeleteSelectedDownloadsConfirmationDialog"

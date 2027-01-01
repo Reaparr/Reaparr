@@ -43,6 +43,9 @@ describe('Playable detail rows', () => {
 		// Arrange
 		useServerStore().servers = [generatePlexServer({ id: 2, partialData: { name: 'Server A' } })];
 		useLibraryStore().libraries = [generatePlexLibrary({ seed: new Seed(803), plexServerId: 2, type: PlexMediaType.Movie, partialData: { id: 4, title: 'Library B' } })];
+		const opened = vi.spyOn(useNuxtApp().$telemetry, 'mediaDetailOpened');
+		const loaded = vi.spyOn(useNuxtApp().$telemetry, 'mediaStreamsLoaded');
+		const changed = vi.spyOn(useNuxtApp().$telemetry, 'mediaVersionSelected');
 		const inspect = vi.spyOn(useMediaStore(), 'getMediaFileInfo').mockReturnValue(of([
 			{ plexApiMediaId: 50, plexApiPartId: 25, partIndex: 0, streams: [{ streamType: StreamType.Audio, language: 'Dutch' }] },
 			{ plexApiMediaId: 50, plexApiPartId: 26, partIndex: 0, streams: [{ streamType: StreamType.Audio, language: 'German' }] },
@@ -95,6 +98,10 @@ describe('Playable detail rows', () => {
 		expect(panel.textContent).toContain('Dutch');
 		expect(panel.textContent).not.toMatch(/German|English|Commentary|Optimized version|Encoding level/);
 		expect(inspect).toHaveBeenCalledTimes(1);
+		const item = expect.objectContaining({ id: 8, type: PlexMediaType.Movie });
+		expect(opened).toHaveBeenCalledExactlyOnceWith(item, 'files');
+		expect(loaded).toHaveBeenCalledExactlyOnceWith(item, 'live', new Set([StreamType.Video, StreamType.Audio, StreamType.Subtitle]), true);
+		expect(changed).toHaveBeenCalledExactlyOnceWith(item);
 	});
 
 	test('Should render each technical fact once and keep file and stream bitrates distinct', async () => {
@@ -144,6 +151,7 @@ describe('Playable detail rows', () => {
 	test('Should retain the synced file when episode inspection fails', async () => {
 		// Arrange
 		const inspect = vi.spyOn(useMediaStore(), 'getMediaFileInfo').mockReturnValue(throwError(() => new Error('unavailable')));
+		const loaded = vi.spyOn(useNuxtApp().$telemetry, 'mediaStreamsLoaded');
 		const episode = playable(PlexMediaType.Episode);
 		const season = { ...episode, type: PlexMediaType.Season, title: 'Season', mediaData: [], children: [episode], childCount: 1 };
 		const show = { ...season, type: PlexMediaType.TvShow, title: 'Show', children: [season] };
@@ -162,6 +170,7 @@ describe('Playable detail rows', () => {
 
 		// Assert
 		expect(inspect).toHaveBeenCalledExactlyOnceWith(8, PlexMediaType.Episode);
+		expect(loaded).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 8, type: PlexMediaType.Episode }), 'failed', new Set([StreamType.Audio]), true);
 		const dialog = document.querySelector('.media-info-dialog')!;
 		expect(document.querySelector('.media-info-dialog__title')?.textContent).toBe('Media information for original.mkv');
 		expect(dialog.textContent).toContain('Dutch');

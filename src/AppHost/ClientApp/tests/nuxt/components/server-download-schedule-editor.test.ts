@@ -120,6 +120,7 @@ describe('ServerDownloadScheduleEditor', () => {
 		const pending = new Subject<boolean>();
 		const save = vi.spyOn(store, 'saveServerDownloadSchedule').mockReturnValue(pending.asObservable());
 		const nextDays = { Monday: { '09:00': DOWNLOAD_SCHEDULE_PAUSE, '09:30': null } };
+		const savedSchedule = vi.spyOn(useNuxtApp().$telemetry, 'downloadScheduleSaved');
 		expect(getByRole(dialog, 'radio', { name: 'Paused' }).getAttribute('aria-checked')).toBe('true');
 		fireEvent.click(bodyControl('[data-cy="schedule-cell-0-18"]'));
 		await nextTick();
@@ -137,9 +138,11 @@ describe('ServerDownloadScheduleEditor', () => {
 		await nextTick();
 		expect(save).toHaveBeenCalledTimes(1);
 
+		expect(savedSchedule).not.toHaveBeenCalled();
 		pending.next(true);
 		pending.complete();
 		await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+		expect(savedSchedule).toHaveBeenCalledExactlyOnceWith('server', 'server_dialog', { enabled: false, useReaparrTime: false, days: nextDays }, 'apply');
 		expect(getControl('[data-cy="server-download-schedule-enabled"]').getAttribute('aria-checked')).toBe('false');
 		expect(bodyControl('[data-cy="server-download-schedule-dialog-enabled"]').getAttribute('aria-checked')).toBe('false');
 		expect(saveStatus()).toBe('Saved');

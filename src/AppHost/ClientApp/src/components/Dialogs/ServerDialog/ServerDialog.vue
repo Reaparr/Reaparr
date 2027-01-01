@@ -196,7 +196,7 @@ const selectedTab = computed({
 	get: () => get(tabIndex),
 	set: (value: string) => {
 		if (value === get(tabIndex)) return;
-		telemetry.serverTabChanged(get(plexServerId), tabPositions[value] ?? -1);
+		if (Object.hasOwn(tabPositions, value)) telemetry.serverTabChanged(get(plexServerId), tabPositions[value]!, value.slice('server-'.length));
 		set(tabIndex, value);
 	},
 });

@@ -57,17 +57,17 @@ describe('TV detail download confirmation', () => {
 
 		// Assert
 		if (confirm) {
-			expect(open).toHaveBeenCalledExactlyOnceWith(commands);
+			expect(open).toHaveBeenCalledExactlyOnceWith(commands, 'details');
 			expect(download).not.toHaveBeenCalled();
 		} else {
 			expect(open).not.toHaveBeenCalled();
-			expect(download).toHaveBeenCalledExactlyOnceWith({ downloadMedias: commands, customDestinationFolderPath: '', destinationFolderPathId: null });
+			expect(download).toHaveBeenCalledExactlyOnceWith({ downloadMedias: commands, customDestinationFolderPath: '', destinationFolderPathId: null }, 'details');
 		}
 		open.mockClear();
 		download.mockClear();
 		const wholeShow = [{ ...commands[0]!, type: PlexMediaType.TvShow, mediaIds: [show.id] }];
 		sendMediaOverviewDownloadCommand(wholeShow);
 		expect(open).not.toHaveBeenCalled();
-		expect(download).toHaveBeenCalledExactlyOnceWith({ downloadMedias: wholeShow, customDestinationFolderPath: '', destinationFolderPathId: null });
+		expect(download).toHaveBeenCalledExactlyOnceWith({ downloadMedias: wholeShow, customDestinationFolderPath: '', destinationFolderPathId: null }, 'details');
 	});
 });

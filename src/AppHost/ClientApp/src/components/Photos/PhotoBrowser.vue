@@ -141,7 +141,7 @@
 				@retry="retry" />
 			<QLoadingOverlay :loading="photoStore.loading && !photoStore.hasAnyData" />
 			<PhotoAssetDialog @download="downloadOverviewItem" />
-			<DownloadConfirmation @download="downloadStore.downloadMedia($event)" />
+			<DownloadConfirmation @download="downloadStore.downloadMedia" />
 			<RefreshModeDialog
 				v-if="props.libraryId > 0"
 				:library-name="libraryStore.getLibraryName(props.libraryId)"
@@ -438,10 +438,10 @@ function downloadSelection(): void {
 function confirmDownload(command: DownloadMediaDTO[]): void {
 	if (command.length === 0) return;
 	if (command.some((item) => settingsStore.isConfirmationEnabled(item.type))) {
-		dialogStore.openMediaConfirmationDownloadDialog(command);
+		dialogStore.openMediaConfirmationDownloadDialog(command, 'photos');
 		return;
 	}
-	downloadStore.downloadMedia({ downloadMedias: command, customDestinationFolderPath: '', destinationFolderPathId: null });
+	downloadStore.downloadMedia({ downloadMedias: command, customDestinationFolderPath: '', destinationFolderPathId: null }, 'photos');
 }
 function selectAll(selected: boolean): void {
 	telemetry.photosSelectAllRequested(selected, photoStore.overviewCount, props.libraryId);

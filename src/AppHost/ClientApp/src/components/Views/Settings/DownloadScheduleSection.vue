@@ -59,6 +59,7 @@ import type { DownloadScheduleDays } from '@composables/download-schedule';
 
 type ScheduleSave = { policy: DownloadScheduleDTO; action: 'toggle' | 'apply' | 'reset' };
 
+const props = defineProps<{ entryPoint?: 'settings' | 'downloads' }>();
 const saveRequests = new Subject<ScheduleSave>();
 const failedSave = shallowRef<ScheduleSave>();
 const saveState = ref<'idle' | ScheduleSave['action'] | 'saved'>('idle');
@@ -79,6 +80,7 @@ useSubscription(saveRequests.pipe(
 					set(failedSave, request);
 					return;
 				}
+				telemetry.downloadScheduleSaved('global', props.entryPoint ?? 'settings', request.policy, request.action);
 				if (request.action === 'reset') set(editorKey, get(editorKey) + 1);
 				if (serverStore.servers.length) useSubscription(serverStore.refreshPlexServers().subscribe());
 			}),
@@ -101,11 +103,9 @@ const helpText = computed(() => [
 defineExpose({ isSaving });
 
 function onScheduleEnabledChanged(enabled: boolean): void {
-	telemetry.downloadManagerSettingsChanged();
 	saveRequests.next({ policy: { ...get(policy), enabled }, action: 'toggle' });
 }
 function applySelection(days: DownloadScheduleDays) {
-	telemetry.downloadScheduleSaved();
 	saveRequests.next({
 		policy: { ...get(policy), days },
 		action: 'apply',
@@ -113,7 +113,6 @@ function applySelection(days: DownloadScheduleDays) {
 }
 function resetSchedule() {
 	if (get(isSaving)) return;
-	telemetry.downloadScheduleResetRequested();
 	saveRequests.next({ policy: { ...get(policy), days: {} }, action: 'reset' });
 }
 </script>

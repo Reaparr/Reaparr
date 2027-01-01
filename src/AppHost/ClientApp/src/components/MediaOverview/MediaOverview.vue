@@ -185,7 +185,7 @@
 			<!-- Loading overlay -->
 			<QLoadingOverlay :loading="!libraryStore.getIsLibrarySyncing(libraryId) && mediaOverviewStore.loading" />
 			<!-- Download confirmation dialog	-->
-			<DownloadConfirmation @download="downloadStore.downloadMedia($event)" />
+			<DownloadConfirmation @download="downloadStore.downloadMedia" />
 			<!-- Library refresh mode dialog -->
 			<RefreshModeDialog
 				:library-name="libraryStore.getLibraryName(libraryId)"
@@ -200,7 +200,7 @@ import { useSubscription } from '@vueuse/rxjs';
 import { get, set } from '@vueuse/core';
 import { filter, finalize, switchMap, take } from 'rxjs';
 import { DialogType } from '@enums';
-import { LibrarySyncJobStatus, type DownloadMediaDTO, ViewMode } from '@dto';
+import { LibrarySyncJobStatus, type DownloadMediaDTO, PlexMediaType, ViewMode } from '@dto';
 import { toDownloadSelectionKind } from '@composables/conversion';
 import type { IMediaOverviewBarActions } from '@interfaces';
 import { useBackgroundJobsStore, useGlobalStore } from '@store';
@@ -323,14 +323,15 @@ listenMediaOverviewDownloadCommand((command) => {
 	Log.info('MediaOverview => Received download command', command);
 	// Only show if there is more than 1 selection
 	if (command.length > 0 && command.some((x) => x.mediaIds.length > 0)) {
+		const origin = mediaOverviewStore.filterQuery.trim() ? 'search' : mediaOverviewStore.getMediaType === PlexMediaType.MusicArtist ? 'music' : 'overview';
 		if (settingsStore.isConfirmationEnabled(mediaOverviewStore.getMediaType)) {
-			dialogStore.openMediaConfirmationDownloadDialog(command);
+			dialogStore.openMediaConfirmationDownloadDialog(command, origin);
 		} else {
 			downloadStore.downloadMedia({
 				customDestinationFolderPath: '',
 				destinationFolderPathId: null,
 				downloadMedias: command,
-			});
+			}, origin);
 		}
 	}
 });

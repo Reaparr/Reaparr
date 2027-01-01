@@ -69,8 +69,8 @@ export const useLibraryStore = defineStore(StoreNames.LibraryStore, () => {
 					.pipe(switchMap(() => actions.refreshLibrarySyncStatus())),
 			).subscribe();
 
-			return forkJoin([actions.refreshLibraries(), actions.refreshLibrarySyncStatus()]).pipe(switchMap(() => of({
-				name: StoreNames.LibraryStore, isSuccess: true,
+			return forkJoin([fetchLibraries(), actions.refreshLibrarySyncStatus()]).pipe(map(([result]) => ({
+				name: StoreNames.LibraryStore, isSuccess: result.isSuccess,
 			})));
 		},
 		updateSyncQueue(queue: LibrarySyncJobQueueDTO): void {
@@ -95,17 +95,7 @@ export const useLibraryStore = defineStore(StoreNames.LibraryStore, () => {
 			}
 		},
 		refreshLibraries(): Observable<PlexLibraryDTO[]> {
-			return plexLibraryApi.getAllPlexLibrariesEndpoint().pipe(tap(({ isSuccess, value }) => {
-				if (isSuccess) {
-					const previousCount = deletedLibraries.size;
-					state.libraries = (value ?? []).filter((library) => {
-						if (!serverStore.isDeleted(library.plexServerId)) return true;
-						deletedLibraries.set(library.id, library.plexServerId);
-						return false;
-					});
-					if (deletedLibraries.size !== previousCount) useAccountStore().removeDeletedAccess();
-				}
-			}), map(() => get(getters.getLibraries())));
+			return fetchLibraries().pipe(map(() => get(getters.getLibraries())));
 		},
 		refreshLibrary(libraryId: number) {
 			return plexLibraryApi.getPlexLibraryByIdEndpoint(libraryId).pipe(map(({ isSuccess, value }) => {
@@ -286,6 +276,19 @@ export const useLibraryStore = defineStore(StoreNames.LibraryStore, () => {
 		}
 
 		return false;
+	}
+
+	function fetchLibraries() {
+		return plexLibraryApi.getAllPlexLibrariesEndpoint().pipe(tap(({ isSuccess, value }) => {
+			if (!isSuccess) return;
+			const previousCount = deletedLibraries.size;
+			state.libraries = (value ?? []).filter((library) => {
+				if (!serverStore.isDeleted(library.plexServerId)) return true;
+				deletedLibraries.set(library.id, library.plexServerId);
+				return false;
+			});
+			if (deletedLibraries.size !== previousCount) useAccountStore().removeDeletedAccess();
+		}));
 	}
 
 	const getters = {
