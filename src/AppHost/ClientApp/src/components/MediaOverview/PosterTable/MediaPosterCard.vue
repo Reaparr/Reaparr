@@ -366,30 +366,26 @@ const emit = defineEmits<{
   }
 }
 
-.media-poster-card:not(.media-poster-card--without-overlay):hover {
-  .media-poster--fallback {
-    opacity: 0;
-  }
+@media (min-width: $breakpoint-md-min) {
+  .media-poster-card:not(.media-poster-card--without-overlay) .media-poster-image-surface:hover {
+    .media-poster--fallback {
+      opacity: 0;
+    }
 
-  .media-poster--overlay {
-    opacity: 0.8;
-    pointer-events: auto;
+    .media-poster--overlay {
+      opacity: 0.8;
+      pointer-events: auto;
 
-    .q-btn {
-      opacity: 1;
+      .q-btn {
+        opacity: 1;
+      }
     }
   }
 }
 
 @media (max-width: $breakpoint-sm-max) {
-  .media-poster-card .media-poster--overlay,
-  .media-poster-card:hover .media-poster--overlay {
+  .media-poster-card .media-poster--overlay {
     display: none;
-  }
-
-  .media-poster-card .media-poster--fallback,
-  .media-poster-card:hover .media-poster--fallback {
-    opacity: 1;
   }
 }
 
