@@ -250,7 +250,10 @@ watch(() => logsStore.logs[0]?.sequence, (oldest) => {
 	}
 });
 
-watch(() => logsStore.getLogs, scrollToLatest, { flush: 'post' });
+watch(() => logsStore.getLogs, async () => {
+	await nextTick();
+	scrollToLatest();
+});
 
 function onSearchInput(value: string | number | null): void {
 	const text = value?.toString() ?? '';
