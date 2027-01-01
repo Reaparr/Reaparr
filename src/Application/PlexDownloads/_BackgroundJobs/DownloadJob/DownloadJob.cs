@@ -123,11 +123,13 @@ public class DownloadJob : IJob
                             ? failure.HasError<DownloadDirectoryInvalidPathError>()
                                 ? DownloadStatus.Paused
                                 : DownloadStatus.StorageError
-                        : downloadTask.DirectoryMeta.RestartCleanupRequired ? DownloadStatus.StorageError
-                        : DownloadDirectoryAccessDeniedError.IsAccessDenied(failure) ? DownloadStatus.Paused
-                        : failure.HasError<DownloadDirectoryStorageError>() || failure.HasStorageError()
-                            ? DownloadStatus.StorageError
-                        : DownloadStatus.Paused;
+                            : downloadTask.DirectoryMeta.RestartCleanupRequired
+                                ? DownloadStatus.StorageError
+                                : DownloadDirectoryAccessDeniedError.IsAccessDenied(failure)
+                                    ? DownloadStatus.Paused
+                                    : failure.HasError<DownloadDirectoryStorageError>() || failure.HasStorageError()
+                                        ? DownloadStatus.StorageError
+                                        : DownloadStatus.Paused;
                     await FinishClientAsync(initialStatus, initialRevision, failure, status);
                 }
 
