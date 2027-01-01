@@ -26,7 +26,7 @@ public class AppBuildInfoExtensionsUnitTests
     [Arguments(OperatingSystemPlatform.Windows, "windows")]
     [Arguments(OperatingSystemPlatform.Osx, "macos")]
     [Arguments(OperatingSystemPlatform.Linux, "linux")]
-    public void ShouldPreferDesktopOSOverContainerHint(OperatingSystemPlatform os, string platform)
+    public void ShouldPreferDesktopOsOverContainerHint(OperatingSystemPlatform os, string platform)
     {
         var runtime = new MockAppRuntimeInfo { IsUnraidHost = true };
         var build = new MockAppBuildInfo { RuntimeMode = "desktop", CurrentOS = os };
