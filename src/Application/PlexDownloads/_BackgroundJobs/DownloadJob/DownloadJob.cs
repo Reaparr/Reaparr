@@ -110,7 +110,7 @@ public class DownloadJob : IJob
 
             var initialStatus = downloadTask.DownloadStatus;
             var initialRevision = _downloadTaskUpdateDispatcher.GetLifecycleRevision(downloadTaskKey.Id);
-            var result = await Result.Try<DownloadTaskFileBase>(() =>
+            var result = await Result.Try(() =>
                 SetDownloadAndDestination(downloadTask, initialRevision, cancellationToken)
             );
             if (result.IsCancelledOrFailed)
