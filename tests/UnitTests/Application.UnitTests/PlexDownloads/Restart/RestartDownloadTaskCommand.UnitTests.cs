@@ -433,7 +433,12 @@ public class RestartDownloadTaskCommandUnitTests : BaseCommandUnitTest<RestartDo
                 )
                 .Verifiable(Times.Once());
         Mock.Mock<IEventPublisher>()
-            .Setup(x => x.PublishAsync(new CheckDownloadQueueEvent(key.PlexServerId), CancellationToken.None))
+            .Setup(x =>
+                x.PublishAsync(
+                    It.Is<CheckDownloadQueueEvent>(e => e.PlexServerIds.SequenceEqual(new[] { key.PlexServerId })),
+                    CancellationToken.None
+                )
+            )
             .Returns(Task.CompletedTask)
             .Verifiable(Times.Once());
 
