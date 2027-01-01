@@ -56,7 +56,7 @@ public sealed partial class Telemetry
         };
         var properties = new Dictionary<string, object>
         {
-            [TelemetryProperty.Downloads.Origin] = surface,
+            [TelemetryProperty.Downloads.DownloadOrigin] = surface,
             [TelemetryProperty.Outcome] = Outcome(result, result.IsSuccess && result.Value.Total == 0),
             [TelemetryProperty.Downloads.SelectedCount] = request.DownloadMedias.Sum(x => x.MediaIds.Count),
             [TelemetryProperty.Downloads.SelectionCount] = request.DownloadMedias.Count,
@@ -100,7 +100,7 @@ public sealed partial class Telemetry
                     new Dictionary<string, object>
                     {
                         [TelemetryProperty.TaskId] = rootId,
-                        [TelemetryProperty.Downloads.Origin] = surface,
+                        [TelemetryProperty.Downloads.DownloadOrigin] = surface,
                     }
                 );
         }
