@@ -290,9 +290,16 @@ public class StopDownloadTaskCommandHandler : ICommandHandler<StopDownloadTaskCo
                     if (current.RestartFile is { } original && !deleteFilesResult.IsCancelled)
                     {
                         // Check the original name and saved ranges before a restart can replace either one.
+                        // Retained and same-root downloads intentionally keep a plain file in the download directory.
+                        var checkPlain =
+                            !original.DirectoryMeta.KeepCompletedInDownloadFolder
+                            && !DownloadOutputPaths.SameRoot(
+                                original.DirectoryMeta.DownloadRootPath,
+                                original.DirectoryMeta.DestinationRootPath
+                            );
                         var clean = deleteFilesResult.IsFailed
                             ? deleteFilesResult
-                            : Result.Try(() => _outputs.CheckForArtifacts(original));
+                            : Result.Try(() => _outputs.CheckForArtifacts(original, includePlain: checkPlain));
                         if (clean.IsFailed)
                         {
                             // A concurrent Stop can also produce Stopped. Only follow our own reset's revision.

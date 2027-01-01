@@ -348,6 +348,107 @@ public class RestartDownloadTaskCommandUnitTests : BaseCommandUnitTest<RestartDo
     }
 
     [Test]
+    [Arguments(true, DownloadStatus.Completed)]
+    [Arguments(true, DownloadStatus.Paused)]
+    [Arguments(false, DownloadStatus.Paused)]
+    public async Task ShouldRestartWithoutWedging_WhenRetainedOrSameRootDownloadHasPlainFile(
+        bool keepInDownloads,
+        DownloadStatus initialStatus
+    )
+    {
+        // Arrange
+        await SetupDatabase(72172, config =>
+        {
+            config.PlexMovieLibraryCount = 1;
+            config.MovieCount = 1;
+            config.MovieDownloadTasksCount = 1;
+        });
+        var db = IDbContext;
+        var movie = await db
+            .PlexMovies.Include(x => x.MediaDataList)
+            .SingleAsync(CancellationToken);
+        var source = movie.MediaDataList.First();
+        var file = await db.DownloadTaskMovieFile.AsTracking().SingleAsync(CancellationToken);
+        var before = file.DirectoryMeta with
+        {
+            DownloadRootPath = "/downloads",
+            DestinationRootPath = keepInDownloads ? "/movies" : "/downloads",
+            DestinationSource = DownloadDestinationSource.Library,
+            KeepCompletedInDownloadFolder = keepInDownloads,
+        };
+        db.Entry(file).CurrentValues.SetValues(new { DirectoryMeta = before });
+        file.PlexServerId = movie.PlexServerId;
+        file.PlexLibraryId = movie.PlexLibraryId;
+        file.PlexApiRatingKey = movie.PlexApiRatingKey;
+        file.PlexApiMediaId = source.PlexApiMediaId;
+        file.PlexApiPartId = source.PlexApiPartId;
+        file.FileName = source.GetFileName;
+        file.Title = source.GetFileName;
+        file.DownloadStatus = initialStatus;
+        file.DataReceived = 0;
+        await db.SaveChangesAsync(CancellationToken);
+        var key = file.ToKey();
+        var plainPath = file.DownloadFilePath.RemoveReapTempSuffix();
+        SetupFileSystem(fs => fs.AddFile(plainPath, new MockFileData("existing")));
+        SetupDependencies(b =>
+            b.RegisterType<DownloadTaskUpdateDispatcher>().As<IDownloadTaskUpdateDispatcher>().SingleInstance()
+        );
+        var stop = Mock.Create<StopDownloadTaskCommandHandler>();
+        var cleanup = Mock.Create<DeleteDownloadTaskFilesCommandHandler>();
+        Mock.Mock<IDownloadTaskScheduler>()
+            .Setup(x => x.IsDownloading(key, CancellationToken))
+            .ReturnsAsync(false)
+            .Verifiable(Times.Once());
+        Mock.Mock<IMoveDownloadFileScheduler>()
+            .Setup(x => x.IsDownloadFileMoving(key, CancellationToken))
+            .ReturnsAsync(false)
+            .Verifiable(Times.Once());
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x => x.Send(new StopDownloadTaskCommand(key) { RequireCleanRestart = true }, CancellationToken))
+            .Returns((StopDownloadTaskCommand command, CancellationToken token) => stop.ExecuteAsync(command, token))
+            .Verifiable(Times.Once());
+        if (initialStatus != DownloadStatus.Completed)
+            executor
+                .Setup(x =>
+                    x.Send(
+                        It.Is<DeleteDownloadTaskFilesCommand>(c =>
+                            c.Keys.SequenceEqual(new[] { key })
+                            && !c.PartialsOnly
+                            && c.SkipCompletedFiles
+                            && c.PreservePlainFile
+                        ),
+                        CancellationToken
+                    )
+                )
+                .Returns(
+                    (DeleteDownloadTaskFilesCommand command, CancellationToken token) =>
+                        cleanup.ExecuteAsync(command, token)
+                )
+                .Verifiable(Times.Once());
+        Mock.Mock<IEventPublisher>()
+            .Setup(x => x.PublishAsync(new CheckDownloadQueueEvent(key.PlexServerId), CancellationToken.None))
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync(new RestartDownloadTaskCommand(key.Id));
+
+        // Assert
+        (result.IsSuccess, result.Errors.Count).ShouldBe((true, 0));
+        var after = await IDbContext.DownloadTaskMovieFile.SingleAsync(CancellationToken);
+        (after.ToKey(), after.DownloadStatus, after.DirectoryMeta.RestartCleanupRequired).ShouldBe(
+            (key, DownloadStatus.Queued, false)
+        );
+        (await Mock.Container.Resolve<IFile>().ReadAllTextAsync(plainPath, CancellationToken)).ShouldBe("existing");
+        executor.Verify();
+        Mock.Mock<IDownloadTaskScheduler>().Verify();
+        Mock.Mock<IMoveDownloadFileScheduler>().Verify();
+        Mock.Mock<IEventPublisher>().Verify();
+        Mock.Mock<INotificationHubService>().VerifyNoOtherCalls();
+    }
+
+    [Test]
     public async Task ShouldSetSourceUnavailable_WhenSourceCannotBeResolvedOnRestart()
     {
         // Arrange
