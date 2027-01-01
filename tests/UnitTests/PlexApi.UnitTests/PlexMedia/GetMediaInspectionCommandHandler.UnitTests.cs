@@ -183,7 +183,13 @@ public class GetMediaInspectionCommandHandlerUnitTests : BaseCommandUnitTest<Get
             (request, _) =>
             {
                 var uri = request.RequestUri!;
-                requests.Add((request.Method, Uri.UnescapeDataString(uri.AbsolutePath), System.Web.HttpUtility.ParseQueryString(uri.Query)["checkFiles"]));
+                requests.Add(
+                    (
+                        request.Method,
+                        Uri.UnescapeDataString(uri.AbsolutePath),
+                        System.Web.HttpUtility.ParseQueryString(uri.Query)["checkFiles"]
+                    )
+                );
                 return Task.FromResult(
                     new HttpResponseMessage(HttpStatusCode.OK)
                     {

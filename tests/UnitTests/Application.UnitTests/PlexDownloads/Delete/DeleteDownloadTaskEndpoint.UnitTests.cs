@@ -10,9 +10,7 @@ public class DeleteDownloadTaskEndpointUnitTests
     {
         services.AddSingleton(Mock.Container.Resolve<IFile>());
         services.AddSingleton(Mock.Container.Resolve<DownloadOutputPaths>());
-        services.AddSingleton<IDownloadQueue>(
-            Mock.Create<DownloadQueue>(TypedParameter.From(TimeProvider.System))
-        );
+        services.AddSingleton<IDownloadQueue>(Mock.Create<DownloadQueue>(TypedParameter.From(TimeProvider.System)));
         services.AddSingleton<IMoveDownloadFileQueue>(Mock.Create<MoveDownloadFileJobQueue>());
         services.AddSingleton(Mock.Mock<IDownloadTaskUpdateDispatcher>().Object);
     }
@@ -1008,9 +1006,7 @@ public class DeleteDownloadTaskEndpointUnitTests
             )
             .Returns(
                 (StopDownloadTaskCommand cmd, CancellationToken ct) =>
-                    Mock.Create<StopDownloadTaskCommandHandler>(
-                            TypedParameter.From<IMoveDownloadFileQueue>(moveQueue)
-                        )
+                    Mock.Create<StopDownloadTaskCommandHandler>(TypedParameter.From<IMoveDownloadFileQueue>(moveQueue))
                         .ExecuteAsync(cmd, ct)
             )
             .Verifiable(Times.Once());

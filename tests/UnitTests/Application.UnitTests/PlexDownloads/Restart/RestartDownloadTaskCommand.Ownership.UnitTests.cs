@@ -121,7 +121,15 @@ public class RestartDownloadTaskCommandOwnershipUnitTests : BaseCommandUnitTest<
         var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var real = Mock.Create<DownloadTaskUpdateDispatcher>();
-        Func<DownloadTaskKey, DownloadStatus, long, DownloadStatus, CancellationToken, Result?, Task<(bool Committed, Result Outcome)>> changeStatus = real.TryChangeStatusAsync;
+        Func<
+            DownloadTaskKey,
+            DownloadStatus,
+            long,
+            DownloadStatus,
+            CancellationToken,
+            Result?,
+            Task<(bool Committed, Result Outcome)>
+        > changeStatus = real.TryChangeStatusAsync;
         var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
         dispatcher
             .Setup(x => x.GetLifecycleRevision(key.Id))
@@ -133,7 +141,14 @@ public class RestartDownloadTaskCommandOwnershipUnitTests : BaseCommandUnitTest<
             )
             .Returns(async () =>
             {
-                var claim = await changeStatus(key, DownloadStatus.Stopped, 0L, DownloadStatus.Restarting, CancellationToken, null);
+                var claim = await changeStatus(
+                    key,
+                    DownloadStatus.Stopped,
+                    0L,
+                    DownloadStatus.Restarting,
+                    CancellationToken,
+                    null
+                );
                 if (!atSettlement)
                 {
                     reached.SetResult();
@@ -285,7 +300,15 @@ public class RestartDownloadTaskCommandOwnershipUnitTests : BaseCommandUnitTest<
             ? ResultExtensions.TaskIsCancelled("Restart transition")
             : Result.Fail("Transition failed");
         using var real = Mock.Create<DownloadTaskUpdateDispatcher>();
-        Func<DownloadTaskKey, DownloadStatus, long, DownloadStatus, CancellationToken, Result?, Task<(bool Committed, Result Outcome)>> changeStatus = real.TryChangeStatusAsync;
+        Func<
+            DownloadTaskKey,
+            DownloadStatus,
+            long,
+            DownloadStatus,
+            CancellationToken,
+            Result?,
+            Task<(bool Committed, Result Outcome)>
+        > changeStatus = real.TryChangeStatusAsync;
         var dispatcher = Mock.Mock<IDownloadTaskUpdateDispatcher>();
         dispatcher
             .Setup(x => x.GetLifecycleRevision(key.Id))
@@ -299,7 +322,14 @@ public class RestartDownloadTaskCommandOwnershipUnitTests : BaseCommandUnitTest<
             {
                 if (rejectClaim && !afterCommit)
                     return (false, failure);
-                var claim = await changeStatus(key, DownloadStatus.Stopped, 0L, DownloadStatus.Restarting, CancellationToken, null);
+                var claim = await changeStatus(
+                    key,
+                    DownloadStatus.Stopped,
+                    0L,
+                    DownloadStatus.Restarting,
+                    CancellationToken,
+                    null
+                );
                 return rejectClaim ? (claim.Committed, failure) : claim;
             })
             .Verifiable(Times.Once());
@@ -310,7 +340,14 @@ public class RestartDownloadTaskCommandOwnershipUnitTests : BaseCommandUnitTest<
                 {
                     if (!afterCommit)
                         return (false, failure);
-                    var change = await changeStatus(key, DownloadStatus.Restarting, 1L, rejected, CancellationToken, null);
+                    var change = await changeStatus(
+                        key,
+                        DownloadStatus.Restarting,
+                        1L,
+                        rejected,
+                        CancellationToken,
+                        null
+                    );
                     return (change.Committed, failure);
                 })
                 .Verifiable(Times.Once());
