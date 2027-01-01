@@ -455,7 +455,7 @@ public static partial class MockDatabase
         IAppRuntimeInfo appRuntimeInfo
     )
     {
-        if (appRuntimeInfo.IsIntegrationTestMode)
+        if (appRuntimeInfo.IsIntegrationTestMode && File.Exists(pathProvider.DatabasePath))
         {
             var migrationResult = Result.Merge(reaparrContext.Migrate(), authContext.Migrate());
             migrationResult.IsSuccess.ShouldBeTrue(migrationResult.ToString());
@@ -463,15 +463,22 @@ public static partial class MockDatabase
         }
 
         // This runs under _setupLock. Only tests that clone the schema need a template.
-        await InitializeDatabaseTemplateAsync();
+        var template = await InitializeDatabaseTemplateAsync();
+        await reaparrContext.Database.OpenConnectionAsync();
+        var destination = (SqliteConnection)reaparrContext.Database.GetDbConnection();
+        template.BackupDatabase(destination);
+        DbContextConnections.InitializeDatabase(destination);
+        if (appRuntimeInfo.IsIntegrationTestMode)
+            DbContextConnections.EnableWriteAheadLogging(destination);
 
-        await CloneDatabaseTemplateAsync(reaparrContext, pathProvider);
+        await reaparrContext.FolderPaths.ExecuteDeleteAsync();
+        ReaparrDBContextSeed.Seed(pathProvider)(reaparrContext, true);
     }
 
-    private static async Task InitializeDatabaseTemplateAsync()
+    private static async Task<SqliteConnection> InitializeDatabaseTemplateAsync()
     {
         if (_databaseTemplateConnection is not null)
-            return;
+            return _databaseTemplateConnection;
 
         var pathProvider = new MockPathProvider(_databaseTemplateName);
         var appRuntimeInfo = new MockAppRuntimeInfo { IsUnmasked = true };
@@ -498,6 +505,7 @@ public static partial class MockDatabase
             var migrationResult = Result.Merge(templateReaparrContext.Migrate(), templateAuthContext.Migrate());
             migrationResult.IsSuccess.ShouldBeTrue(migrationResult.ToString());
             _databaseTemplateConnection = templateConnection;
+            return templateConnection;
         }
         catch
         {
@@ -515,22 +523,6 @@ public static partial class MockDatabase
         }
 
         SqliteConnection.ClearAllPools();
-    }
-
-    private static async Task CloneDatabaseTemplateAsync(ReaparrDbContext reaparrContext, IPathProvider pathProvider)
-    {
-        await reaparrContext.Database.OpenConnectionAsync();
-        var destinationConnection = (SqliteConnection)reaparrContext.Database.GetDbConnection();
-        DbContextConnections.InitializeDatabase(destinationConnection);
-
-        await using var sourceConnection = new SqliteConnection(
-            DbContextConnections.GetConnectionString(_databaseTemplateName, SqliteOpenMode.Memory)
-        );
-        await sourceConnection.OpenAsync();
-        sourceConnection.BackupDatabase(destinationConnection);
-
-        await reaparrContext.FolderPaths.ExecuteDeleteAsync();
-        ReaparrDBContextSeed.Seed(pathProvider)(reaparrContext, true);
     }
 
     private static async Task<ReaparrDbContext> SeedDatabaseAsync(
