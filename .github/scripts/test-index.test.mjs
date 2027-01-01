@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { diagnostics, historyForRun, summarize } from './test-index.mjs';
-import { comparison, recommend, timings } from './test-performance.mjs';
+import { budgets, comparison, recommend, timings } from './test-performance.mjs';
 
 const at = seconds => new Date(seconds * 1000).toISOString();
 const job = (name, start, end) => ({ name, conclusion: 'success', started_at: at(start), completed_at: at(end) });
@@ -17,6 +17,22 @@ test('critical path includes slower preparation, scheduling gaps and downstream 
   const baseline = comparison(values, [values, { ...values, gatesElapsed: 25 }, { workload: 'infra', gatesElapsed: 90 }]);
   assert.deepEqual(baseline.gatesElapsed, { current: 35, baseline: { n: 2, median: 30, p90: 35 }, delta: 5 });
   assert.equal(comparison(values, []).queue.baseline, null);
+});
+
+test('budget warnings use consecutive comparable completed runs, not partial runner totals', () => {
+  const timing = timings({ created_at: at(0) }, [job('InspectCode (production)', 2, 370), job('Code-Coverage-Report', 5, 45)]);
+  const sample = elapsedSeconds => ({ timing, elapsedSeconds, runnerSeconds: 5200 });
+  const rows = [sample(430), sample(460), sample(450), sample(390)];
+  const report = budgets(timing, [{ timing: { workload: 'frontend' }, elapsedSeconds: 10 }, ...rows]);
+  assert.deepEqual(report.workflowSeconds, { target: 420, current: null, baseline: { n: 4, median: 440, p90: 460 }, sustained: true });
+  assert.equal(report.totalRunnerSeconds.current, null);
+  assert.equal(report.totalRunnerSeconds.baseline.median, 5200);
+  assert.equal(report.inspectionSeconds.current, 368);
+  assert.equal(report.coverageSeconds.sustained, false);
+  assert.equal(report.browserSeconds, undefined);
+  assert.equal(budgets(timing, rows.slice(0, 2)).workflowSeconds.sustained, false);
+  assert.equal(budgets(timing, [sample(410), ...rows]).workflowSeconds.sustained, false);
+  assert.equal(budgets(timing, [sample(null), ...rows]).workflowSeconds.sustained, false);
 });
 
 test('prefetched history belongs to one run, attempt, checkout, head and workload', () => {
