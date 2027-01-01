@@ -1051,7 +1051,15 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
         var resumePackage = MakeDownloadPackage(downloadTask.DataTotal);
         var attempt = new Activity("DirectDownloadAttempt");
         Mock.Mock<ITelemetry>()
-            .Setup(x => x.StartDirectDownloadAttempt(It.Is<DownloadTaskFileBase>(task => task.Id == downloadTask.Id), 1, 1, 1, 1000L * 1024))
+            .Setup(x =>
+                x.StartDirectDownloadAttempt(
+                    It.Is<DownloadTaskFileBase>(task => task.Id == downloadTask.Id),
+                    1,
+                    1,
+                    1,
+                    1000L * 1024
+                )
+            )
             .Returns(attempt)
             .Verifiable(Times.Once());
 
@@ -1115,7 +1123,10 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
         var savedBytes = shouldResume ? downloadTask.DataTotal / 2 : 0;
         Mock.Mock<ITelemetry>().Verify();
         Mock.Mock<ITelemetry>()
-            .Verify(x => x.CompleteDownloadAttempt(attempt, null, downloadTask.DataTotal - savedBytes, 0), Times.Once());
+            .Verify(
+                x => x.CompleteDownloadAttempt(attempt, null, downloadTask.DataTotal - savedBytes, 0),
+                Times.Once()
+            );
 
         // A snapshot without chunks cannot be resumed by Downloader because it calculates zero concurrent tasks.
         downloadServiceMock.Verify(
