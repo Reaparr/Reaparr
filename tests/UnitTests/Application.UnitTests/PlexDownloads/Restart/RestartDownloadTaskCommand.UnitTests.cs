@@ -364,9 +364,7 @@ public class RestartDownloadTaskCommandUnitTests : BaseCommandUnitTest<RestartDo
             config.MovieDownloadTasksCount = 1;
         });
         var db = IDbContext;
-        var movie = await db
-            .PlexMovies.Include(x => x.MediaDataList)
-            .SingleAsync(CancellationToken);
+        var movie = await db.PlexMovies.Include(x => x.MediaDataList).SingleAsync(CancellationToken);
         var source = movie.MediaDataList.First();
         var file = await db.DownloadTaskMovieFile.AsTracking().SingleAsync(CancellationToken);
         var before = file.DirectoryMeta with

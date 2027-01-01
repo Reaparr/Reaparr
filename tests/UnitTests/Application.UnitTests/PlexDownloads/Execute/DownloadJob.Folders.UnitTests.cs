@@ -264,8 +264,9 @@ public class DownloadJobFoldersUnitTests : BaseUnitTest<DownloadJob>
 
         // Assert
         context.Result.ShouldBeOfType<BackgroundJobResult>().Status.ShouldBe(JobStatus.Failed);
-        var expectedStatus =
-            reason is "capacity" or "failed-cleanup" ? DownloadStatus.StorageError : DownloadStatus.Paused;
+        var expectedStatus = reason is "capacity" or "failed-cleanup"
+            ? DownloadStatus.StorageError
+            : DownloadStatus.Paused;
         var after = await IDbContext.DownloadTaskMovieFile.SingleAsync(CancellationToken);
         (after.ToKey(), after.DownloadStatus, after.DirectoryMeta).ShouldBe((key, expectedStatus, before));
         (after.DataReceived, after.FileDataTransferred, after.DirectDownloadSnapshot?.FileName).ShouldBe(
