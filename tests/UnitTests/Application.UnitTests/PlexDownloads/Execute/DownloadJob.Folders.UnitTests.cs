@@ -12,6 +12,7 @@ public class DownloadJobFoldersUnitTests : BaseUnitTest<DownloadJob>
     [Arguments(IntegrationType.Radarr, DownloadDestinationSource.Library, false)]
     [Arguments(IntegrationType.Sonarr, DownloadDestinationSource.Library, false)]
     [Arguments(null, DownloadDestinationSource.Custom, false)]
+    [Arguments(null, DownloadDestinationSource.Custom, true)]
     [Arguments(null, DownloadDestinationSource.Legacy, false)]
     public async Task ShouldPersistOnlyTheSelectedLeafBeforeClientSelection_WhenResolvingFolders(
         IntegrationType? integration,
@@ -62,7 +63,7 @@ public class DownloadJobFoldersUnitTests : BaseUnitTest<DownloadJob>
         var staging = await db
             .FolderPaths.AsTracking()
             .SingleAsync(x => x.Id == FolderTypeDefaults.DefaultDownloadFolderId, CancellationToken);
-        staging.DirectoryPath = source == DownloadDestinationSource.Custom ? "/original" : "/current";
+        staging.DirectoryPath = source == DownloadDestinationSource.Custom ? "/original/." : "/current";
         if (tv)
         {
             var owner = await db.SonarrIntegrations.AsTracking().SingleAsync(CancellationToken);
@@ -88,8 +89,8 @@ public class DownloadJobFoldersUnitTests : BaseUnitTest<DownloadJob>
         {
             DestinationSource = source,
             RequiresIntegrationFolder = integration is not null,
-            DownloadRootPath = resume ? "/current" : "/original",
-            DestinationRootPath = resume ? "/family" : "/specified",
+            DownloadRootPath = resume && source != DownloadDestinationSource.Custom ? "/current" : "/original",
+            DestinationRootPath = resume && source != DownloadDestinationSource.Custom ? "/family" : "/specified",
         };
         db.Entry(file).CurrentValues.SetValues(new { DirectoryMeta = before });
         file.DataReceived = resume ? 4 : 0;
@@ -98,7 +99,8 @@ public class DownloadJobFoldersUnitTests : BaseUnitTest<DownloadJob>
         var expected = before with
         {
             DownloadRootPath =
-                pinned ? "/original"
+                source == DownloadDestinationSource.Custom && !resume ? "/original/."
+                : pinned ? "/original"
                 : integration is null ? "/current"
                 : "/assigned",
             DestinationRootPath =
