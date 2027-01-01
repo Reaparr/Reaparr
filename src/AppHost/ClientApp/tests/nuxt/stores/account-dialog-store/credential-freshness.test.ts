@@ -303,6 +303,7 @@ describe('AccountDialogStore credential freshness', () => {
 			isEnabled: true,
 			isMain: true,
 			plexId: 101,
+			subscriptionStatus: PlexSubscriptionStatus.Unknown,
 			title: 'Fresh title',
 		});
 	});
@@ -367,6 +368,7 @@ describe('AccountDialogStore credential freshness', () => {
 			isEnabled: true,
 			isMain: true,
 			plexId: 102,
+			subscriptionStatus: PlexSubscriptionStatus.Unknown,
 			title: 'Same token title',
 		});
 	});
