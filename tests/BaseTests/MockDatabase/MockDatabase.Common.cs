@@ -455,7 +455,10 @@ public static partial class MockDatabase
         IAppRuntimeInfo appRuntimeInfo
     )
     {
-        if (appRuntimeInfo.IsIntegrationTestMode && File.Exists(pathProvider.DatabasePath))
+        if (
+            appRuntimeInfo.IsIntegrationTestMode
+            && await reaparrContext.Database.SqlQuery<int>($"SELECT 1 AS Value FROM sqlite_schema").AnyAsync()
+        )
         {
             var migrationResult = Result.Merge(reaparrContext.Migrate(), authContext.Migrate());
             migrationResult.IsSuccess.ShouldBeTrue(migrationResult.ToString());
@@ -464,7 +467,6 @@ public static partial class MockDatabase
 
         // This runs under _setupLock. Only tests that clone the schema need a template.
         var template = await InitializeDatabaseTemplateAsync();
-        await reaparrContext.Database.OpenConnectionAsync();
         var destination = (SqliteConnection)reaparrContext.Database.GetDbConnection();
         template.BackupDatabase(destination);
         DbContextConnections.InitializeDatabase(destination);
