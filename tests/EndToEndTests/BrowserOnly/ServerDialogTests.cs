@@ -28,6 +28,17 @@ public sealed class ServerDialogTests
         });
         """;
     private static readonly DateTime _now = new(2026, 12, 29, 10, 0, 0, DateTimeKind.Utc);
+    // Playwright's clock replaces native timers and returns plain Date instances from TZDate's super().
+    private static Task FixCurrentTime(IPage page) => page.AddInitScriptAsync($$"""
+        (() => {
+            const now = () => {{new DateTimeOffset(_now).ToUnixTimeMilliseconds()}};
+            window.Date = new Proxy(Date, {
+                get: (target, key) => key === 'now' ? now : Reflect.get(target, key),
+                apply: (target) => new target(now()).toString(),
+                construct: (target, args, newTarget) => Reflect.construct(target, args.length ? args : [now()], newTarget),
+            });
+        })();
+        """);
     internal static BrowserApp Servers(int count = 1)
     {
         var app = new BrowserApp(count);
@@ -255,7 +266,7 @@ public sealed class ServerDialogTests
         var app = Servers();
         await app.RunAsync(Browser, async page =>
         {
-            await page.Clock.SetFixedTimeAsync(_now);
+            await FixCurrentTime(page);
             await page.GotoAsync("/empty");
             await Expect(page.GetByTestId("page-load-completed")).ToBeVisibleAsync();
             await Show(page);
@@ -290,7 +301,7 @@ public sealed class ServerDialogTests
         app.Get(LOCATION, _ => BrowserApp.Result(location));
         await app.RunAsync(Browser, async page =>
         {
-            await page.Clock.SetFixedTimeAsync(_now);
+            await FixCurrentTime(page);
             await page.GotoAsync("/empty");
             await Expect(page.GetByTestId("page-load-completed")).ToBeVisibleAsync();
             foreach (var (countryCode, city, timeZone, expected) in new[] { (null, null, null, "UTC (UTC+00:00)"), ("US", "Portland", "America/Los_Angeles", "America/Los_Angeles (UTC-08:00)"), ("IN", "Mumbai", "Asia/Kolkata", "Asia/Kolkata (UTC+05:30)") })
@@ -357,7 +368,7 @@ public sealed class ServerDialogTests
         } }));
         await app.RunAsync(Browser, async page =>
         {
-            await page.Clock.SetFixedTimeAsync(_now);
+            await FixCurrentTime(page);
             await page.GotoAsync("/empty");
             await Expect(page.GetByTestId("page-load-completed")).ToBeVisibleAsync();
             await Show(page);
