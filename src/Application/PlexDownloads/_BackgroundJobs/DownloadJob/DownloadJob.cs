@@ -654,8 +654,8 @@ public class DownloadJob : IJob
 
         static bool SameRoot(string previous, string current) =>
             PhotoDownloadSelector.DestinationPathComparer.Equals(
-                Path.TrimEndingDirectorySeparator(previous),
-                Path.TrimEndingDirectorySeparator(current)
+                PhotoDownloadSelector.NormalizeRootPath(previous),
+                PhotoDownloadSelector.NormalizeRootPath(current)
             );
     }
 
