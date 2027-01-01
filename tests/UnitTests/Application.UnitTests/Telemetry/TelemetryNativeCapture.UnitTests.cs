@@ -565,7 +565,7 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
 
         // Act
         downloadTask.DataTotal = size;
-        using var job = source.StartActivity("Download");
+        using var job = source.StartActivity();
         telemetry.SetDownloadJobContext(downloadTask, PlexDownloadClientType.Direct);
         job.ShouldNotBeNull().GetTagItem(TelemetryProperty.Downloads.FileSizeBucket).ShouldBe(bucket);
         using (var attempt = telemetry.StartDirectDownloadAttempt(downloadTask, 1, 2, 2, 0))
