@@ -28,7 +28,7 @@ test('unit projects are built once each, with stable groups and dedicated long s
   const groups = jobs.filter(job => job.kind === 'Unit').map(job => job.projects);
   assert.deepEqual(groups.flat().sort(), units.sort());
   for (const name of ['Data', 'Application']) assert.deepEqual(groups.find(group => group.includes(unit(name))), [unit(name)]);
-  assert.deepEqual(groups.map(group => group.length).sort(), [1, 1, 2, 2, 3]);
+  assert.deepEqual(groups.map(group => group.length).sort(), [1, 1, 3, 4]);
 });
 
 test('a new integration project runs unfiltered and small matrices have no empty jobs', () => {
