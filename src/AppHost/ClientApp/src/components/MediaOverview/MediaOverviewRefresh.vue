@@ -122,7 +122,6 @@
 					<QProgressBar
 						class="q-mt-xs"
 						:value="libraryProgress?.percentage ?? 0"
-						:indeterminate="progressIndeterminate"
 						cy="media-overview-library-sync-processing-progress" />
 				</div>
 				<div class="col-auto">
@@ -142,10 +141,9 @@
 		full-height>
 		<QCol text-align="center">
 			<ProgressComponent
-				:percentage="libraryProgress?.percentage ?? -1"
+				:percentage="libraryProgress?.percentage ?? 0"
 				:text="refreshingText"
 				circular-mode
-				:indeterminate="progressIndeterminate"
 				class="q-my-lg" />
 			<div>
 				<QCountdown
@@ -169,7 +167,6 @@
 							<QCol>
 								<QProgressBar
 									:value="item.percentage"
-									:indeterminate="item.total < 0"
 									:cy="`library-media-sync-progress-row-${item.mediaType}-progress-bar`" />
 							</QCol>
 							<QCol cols="1">
@@ -230,10 +227,6 @@ const dialogStore = useDialogStore();
 
 const library = computed(() => libraryStore.getLibrary(props.libraryId));
 const libraryProgress = computed(() => libraryStore.getLibraryProgress(props.libraryId));
-const progressIndeterminate = computed(() => {
-	const progress = libraryProgress.value;
-	return !progress || progress.items.length === 0 || progress.items.some((item) => item.total < 0);
-});
 const queue = computed(() => libraryStore.getLibrarySyncQueue(props.libraryId));
 const refreshingText = computed(() => {
 	const server = libraryStore.getServerByLibraryId(props.libraryId);
