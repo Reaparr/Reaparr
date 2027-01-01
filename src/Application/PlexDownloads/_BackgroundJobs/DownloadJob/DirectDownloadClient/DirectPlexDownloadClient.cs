@@ -379,6 +379,8 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                         CloseProgress(!args.Cancelled && args.Error is null);
                         completionSource.TrySetResult(args);
                     }
+                    Result? completion = null;
+                    double transferDurationMs = 0;
                     _downloader.DownloadProgressChanged += OnProgress;
                     _downloader.DownloadFileCompleted += OnDownloadCompleted;
 
@@ -407,15 +409,8 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                         CloseProgress(discardPending: false);
                         // Drain the last writer event before a retry or status transition can discard it.
                         FlushProgress();
-                        if (attemptActivity is not null)
-                            _telemetry.CompleteDownloadAttempt(
-                                attemptActivity,
-                                firstProgressMs,
-                                attemptBytesReceived,
-                                firstProgressMs is null
-                                    ? 0
-                                    : Stopwatch.GetElapsedTime(started).TotalMilliseconds - firstProgressMs.Value
-                            );
+                        if (firstProgressMs is { } firstProgress)
+                            transferDurationMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds - firstProgress;
 
                         if (downloadResult.IsCancelledOrFailed)
                             return await HandleTransferFailureAsync(
@@ -439,7 +434,7 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                             var completionArgs = await completionSource.Task;
                             if (completionArgs.Cancelled && token.IsCancellationRequested)
                                 return ResultExtensions.TaskIsCancelled(nameof(Start));
-                            var completion = await ProcessDownloadCompletedAsync(
+                            completion = await ProcessDownloadCompletedAsync(
                                 completionArgs,
                                 downloadTaskKey,
                                 downloadFilePath,
@@ -454,17 +449,30 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                                 )
                                 : completion;
                         }
-                        return await ReconcileMissingCompletionCallbackAsync(
+                        completion = await ReconcileMissingCompletionCallbackAsync(
                             downloadTaskKey,
                             downloadFilePath,
                             downloadTask.DataTotal,
                             legacyPath
                         );
+                        return completion;
                     }
                     finally
                     {
                         _downloader.DownloadProgressChanged -= OnProgress;
                         _downloader.DownloadFileCompleted -= OnDownloadCompleted;
+                        if (attemptActivity is not null)
+                        {
+                            // Completion can precede the last progress callback. Exclude bytes saved by earlier attempts.
+                            if (completion?.Reasons is [VerifiedDownload verified])
+                                attemptBytesReceived = Math.Max(attemptBytesReceived, verified.SizeBytes - resumedBytes);
+                            _telemetry.CompleteDownloadAttempt(
+                                attemptActivity,
+                                firstProgressMs,
+                                attemptBytesReceived,
+                                transferDurationMs
+                            );
+                        }
                     }
                 },
                 cancellationToken
