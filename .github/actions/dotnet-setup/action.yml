@@ -31,7 +31,7 @@ runs:
         -   name: Cache NuGet packages
             id: nuget
             if: inputs.restore == 'true'
-            uses: actions/cache@v6
+            uses: actions/cache/restore@v6
             with:
                 path: ~/.nuget/packages
                 key: ${{ runner.os }}-nuget-${{ inputs.runtime != '' && format('{0}-', inputs.runtime) || '' }}${{ hashFiles('Directory.Build.props', '**/*.csproj', '**/packages.lock.json') }}
@@ -58,6 +58,13 @@ runs:
                 "${restore_args[@]}"
                 echo "CI_RESTORE_SECONDS=$((SECONDS - started))" >> "$GITHUB_ENV"
                 echo "CI_NUGET_HIT=${{ steps.nuget.outputs.cache-hit == 'true' }}" >> "$GITHUB_ENV"
+
+        -   name: Save complete NuGet package cache
+            if: inputs.restore == 'true' && steps.nuget.outputs.cache-hit != 'true' && (inputs.project-path == 'Reaparr.sln' || inputs.runtime != '')
+            uses: actions/cache/save@v6
+            with:
+                path: ~/.nuget/packages
+                key: ${{ steps.nuget.outputs.cache-primary-key }}
 
         -   name: Build
             if: inputs.build == 'true'
