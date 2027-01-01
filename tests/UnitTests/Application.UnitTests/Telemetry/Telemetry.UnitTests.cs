@@ -1298,11 +1298,15 @@ public class TelemetryUnitTests : BaseUnitTest
             .GetInt32()
             .ShouldBe(456);
         firstProfile[TelemetryProfileProperty.Name].ShouldBe(IDENTITY_NAME);
+        firstProfile[TelemetryProperty.HostPlatform].ShouldBe("unknown");
+        firstProfile[TelemetryProperty.HostPlatformSource].ShouldBe("unknown");
         firstProfile
             .Keys.Where(key =>
                 key
                     is not (
                         TelemetryProfileProperty.Name
+                        or TelemetryProperty.HostPlatform
+                        or TelemetryProperty.HostPlatformSource
                         or TelemetryProperty.ReleaseVersion
                         or TelemetryProperty.BuildDate
                     )

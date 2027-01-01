@@ -122,6 +122,7 @@ public class LogConfig : SlimLogConfig
                                     | IncludedData.TraceIdField
                                     | IncludedData.SpanIdField
                                     | IncludedData.SpecRequiredResourceAttributes;
+                                var host = _appBuildInfo.GetHostPlatform(_appRuntimeInfo);
                                 options.ResourceAttributes = new Dictionary<string, object>
                                 {
                                     ["service.name"] = "reaparr",
@@ -129,6 +130,8 @@ public class LogConfig : SlimLogConfig
                                     ["release_channel"] = _appBuildInfo.GetReleaseChannel(),
                                     ["operating_system"] = _appBuildInfo.CurrentOS.ToString(),
                                     ["runtime_platform"] = _appBuildInfo.RuntimeMode,
+                                    ["host_platform"] = host.Platform,
+                                    ["host_platform_source"] = host.Source,
                                     ["runtime_environment"] = _appRuntimeInfo.DotnetEnvironment,
                                     ["runtime_identifier"] = _appBuildInfo.RuntimeIdentifier,
                                     ["application_id"] = _appRuntimeInfo.AppRunId,

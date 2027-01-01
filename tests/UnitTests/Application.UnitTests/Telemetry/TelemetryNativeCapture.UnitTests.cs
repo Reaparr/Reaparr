@@ -20,6 +20,11 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
             build.InformationalVersion = "0.41.0-dev.9";
             build.BuildDate = new DateTimeOffset(2026, 11, 30, 11, 11, 52, TimeSpan.Zero);
         });
+        SetAppRuntimeInfo(runtime =>
+        {
+            runtime.ConfiguredHostPlatform = "private-host-value";
+            runtime.IsUnraidHost = true;
+        });
         const string identity = "d6d3fd61-601c-4f83-999d-2e9ec6e41113";
         Mock.Mock<IUserService>().Setup(x => x.GetTelemetryId()).ReturnsAsync(identity).Verifiable(Times.Once());
         var bodies = new ConcurrentQueue<string>();
@@ -166,6 +171,9 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
         profileProperties.GetProperty(TelemetryProtocol.ApplicationId).GetString().ShouldBe(runId);
         profile.GetProperty(TelemetryProtocol.ApplicationId).GetString().ShouldBe(runId);
         profile.GetProperty("telemetry_enabled").GetBoolean().ShouldBeTrue();
+        profile.GetProperty("host_platform").GetString().ShouldBe("unraid");
+        profile.GetProperty("host_platform_source").GetString().ShouldBe("detected");
+        bodies.ShouldAllBe(body => !body.Contains("private-host-value"));
         profile
             .GetProperty("settings.downloadManagerSettings.keepCompletedInDownloadFolder")
             .GetBoolean()
@@ -226,6 +234,8 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
                     is TelemetryProfileProperty.Runtime
                         or TelemetryProfileProperty.BuildTime
                         or TelemetryProfileProperty.TelemetryEnabled
+                        or TelemetryProperty.HostPlatform
+                        or TelemetryProperty.HostPlatformSource
                         or TelemetryProtocol.ApplicationId
             )
             .ShouldBeTrue();

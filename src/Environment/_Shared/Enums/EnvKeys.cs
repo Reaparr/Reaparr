@@ -21,6 +21,9 @@ public static class EnvKeys
     /// </summary>
     public const string DisableTelemetry = "REAPARR_DISABLE_TELEMETRY";
 
+    public const string HostPlatform = "REAPARR_HOST_PLATFORM";
+    public const string HostOS = "HOST_OS";
+
     /// <summary>
     /// Dumps all process environment variables at startup so deployment diagnostics can inspect configuration; it may expose secrets.
     /// </summary>

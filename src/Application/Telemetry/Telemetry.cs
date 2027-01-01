@@ -17,6 +17,7 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
     private readonly IPostHogClient _client;
     private readonly IAppBuildInfo _appBuildInfo;
     private readonly IAppRuntimeInfo _appRuntimeInfo;
+    private readonly (string Platform, string Source) _host;
     private readonly IUserService _userService;
     private readonly ActivitySource _activitySource;
     private readonly IUserSettings _settings;
@@ -64,6 +65,7 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
         _client = client;
         _appBuildInfo = appBuildInfo;
         _appRuntimeInfo = appRuntimeInfo;
+        _host = appBuildInfo.GetHostPlatform(appRuntimeInfo);
         _userService = userService;
         _activitySource = activitySource;
         _settings = settings;
@@ -402,6 +404,13 @@ public sealed partial class Telemetry : ITelemetry, IDisposable
             properties[TelemetryProperty.BuildDate] = _appBuildInfo.BuildDate;
             properties[TelemetryProperty.RuntimeMode] = _appBuildInfo.RuntimeMode;
             properties[TelemetryProperty.Platform] = _appBuildInfo.CurrentOS.ToString();
+            properties[TelemetryProperty.HostPlatform] = _host.Platform;
+            properties[TelemetryProperty.HostPlatformSource] = _host.Source;
+            if (personProperties is not null)
+            {
+                personProperties[TelemetryProperty.HostPlatform] = _host.Platform;
+                personProperties[TelemetryProperty.HostPlatformSource] = _host.Source;
+            }
             properties[TelemetryProperty.RuntimeIdentifier] = _appBuildInfo.RuntimeIdentifier;
             properties[TelemetryProtocol.GeoIpDisable] = false;
             if (Activity.Current is { IdFormat: ActivityIdFormat.W3C } activity)

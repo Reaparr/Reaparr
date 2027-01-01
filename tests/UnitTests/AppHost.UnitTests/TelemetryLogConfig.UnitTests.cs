@@ -397,6 +397,7 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
         {
             runtime.IsUnmasked = unmasked;
             runtime.SEQ_Url = string.Empty;
+            runtime.ConfiguredHostPlatform = "UmbrelOS";
         });
         var runtime = Mock.Container.Resolve<IAppRuntimeInfo>();
         var directory = Directory.CreateTempSubdirectory(nameof(TelemetryLogConfigUnitTests));
@@ -563,6 +564,9 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
                     .GetString()
                     .ShouldBe(runtime.AppRunId);
                 startup.GetProperty(TelemetryProtocol.ReleaseChannel).GetString().ShouldBe("local");
+                var profile = startup.GetProperty(TelemetryProtocol.PersonProperties);
+                profile.GetProperty("host_platform").GetString().ShouldBe("umbrelos");
+                profile.GetProperty("host_platform_source").GetString().ShouldBe("configured");
                 applicationTelemetry.GetBrowserBootstrap().ShouldNotBeNull().ReleaseChannel.ShouldBe("local");
                 var properties = sdkEvents
                     .Single(item =>
@@ -574,6 +578,8 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
                 properties.GetProperty(TelemetryProtocol.SessionId).GetString().ShouldBe(SESSION);
                 properties.GetProperty(TelemetryProtocol.DistinctId).GetString().ShouldBe(IDENTITY);
                 properties.GetProperty(TelemetryProperty.DeletedCount).GetInt32().ShouldBe(17);
+                properties.GetProperty("host_platform").GetString().ShouldBe("umbrelos");
+                properties.GetProperty("host_platform_source").GetString().ShouldBe("configured");
                 properties
                     .GetProperty(TelemetryProperty.Outcome)
                     .GetString()
@@ -599,6 +605,8 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
                 nativeError.GetProperty(TelemetryProperty.HttpRoute).GetString().ShouldBe(FAILURE_PATH);
                 nativeError.GetRawText().ShouldContain(typeof(InvalidOperationException).FullName!);
                 nativeError.GetRawText().ShouldNotContain(EXCEPTION_SECRET);
+                nativeError.GetProperty("host_platform").GetString().ShouldBe("umbrelos");
+                nativeError.GetProperty("host_platform_source").GetString().ShouldBe("configured");
                 foreach (var traceExport in received.Where(item => item.Path == TelemetryProtocol.TracesPath))
                 {
                     var trace = Encoding.UTF8.GetString(traceExport.Body);
@@ -636,6 +644,10 @@ public class TelemetryLogConfigUnitTests : BaseUnitTest
                     attributes.ShouldContain(TelemetryProtocol.ReleaseChannel);
                     attributes.ShouldContain("local");
                     attributes.ShouldContain(runtime.AppRunId);
+                    attributes.ShouldContain("host_platform");
+                    attributes.ShouldContain("umbrelos");
+                    attributes.ShouldContain("host_platform_source");
+                    attributes.ShouldContain("configured");
                     if (endpoint == TelemetryProtocol.LogsPath)
                     {
                         attributes.ShouldContain("telemetry.sdk.name");

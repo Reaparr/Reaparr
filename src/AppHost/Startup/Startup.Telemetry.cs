@@ -37,6 +37,7 @@ public static partial class Startup
 
         var ingestionHost = new Uri(appBuildInfo.TelemetryHost, UriKind.Absolute);
         var assetOrigin = TelemetryProxy.GetAssetOrigin(ingestionHost);
+        var host = appBuildInfo.GetHostPlatform(appRuntimeInfo);
         services
             .AddOpenTelemetry()
             .ConfigureResource(resource =>
@@ -52,6 +53,8 @@ public static partial class Startup
                             [TelemetryProtocol.ReleaseChannel] = appBuildInfo.GetReleaseChannel(),
                             [TelemetryProtocol.OperatingSystem] = appBuildInfo.CurrentOS.ToString(),
                             [TelemetryProtocol.RuntimePlatform] = appBuildInfo.RuntimeMode,
+                            [TelemetryProperty.HostPlatform] = host.Platform,
+                            [TelemetryProperty.HostPlatformSource] = host.Source,
                             [TelemetryProtocol.RuntimeEnvironment] = appRuntimeInfo.DotnetEnvironment,
                             [TelemetryProtocol.RuntimeIdentifier] = appBuildInfo.RuntimeIdentifier,
                             [TelemetryProtocol.ApplicationId] = appRuntimeInfo.AppRunId,

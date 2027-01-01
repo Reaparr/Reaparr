@@ -6,6 +6,9 @@ public class MockAppRuntimeInfo : IAppRuntimeInfo
 {
     private bool _isDevEnvironment = true;
 
+    public string? ConfiguredHostPlatform { get; set; }
+    public bool IsUnraidHost { get; set; }
+
     public int PUID { get; set; }
     public int PGID { get; set; }
     public string? GitHubToken { get; set; }
