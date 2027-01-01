@@ -213,6 +213,7 @@
 <script setup lang="ts">
 import Log from 'consola';
 import type { QVirtualScroll } from 'quasar';
+import type { Subscription } from 'rxjs';
 import { get, set, useClipboard, useDebounceFn } from '@vueuse/core';
 import { format } from 'date-fns';
 import { useLogsStore } from '@store';
@@ -227,6 +228,8 @@ type HighlightSegment = {
 const virtualScroll = ref<QVirtualScroll | null>(null);
 const pauseScroll = ref(false);
 const selectedEntries = ref<Set<number>>(new Set());
+let setupSubscription: Subscription | undefined;
+let refreshSubscription: Subscription | undefined;
 
 const telemetry = useTelemetry();
 const logsStore = useLogsStore();
@@ -396,7 +399,8 @@ function onClearLogs(): void {
 }
 function onRefreshLogs(): void {
 	telemetry.logsRefreshRequested();
-	useSubscription(logsStore.refreshLogs().subscribe());
+	refreshSubscription?.unsubscribe();
+	refreshSubscription = logsStore.refreshLogs().subscribe();
 }
 function onViewportResize({ height }: { height: number }): void {
 	// The startup overlay can hide the list while Quasar measures its first rows.
@@ -411,8 +415,16 @@ function scrollToLatest(): void {
 	list.scrollTo(ascending ? logsStore.getLogs.length - 1 : 0, ascending ? 'end-force' : 'start-force');
 }
 
-onMounted(() => useSubscription(logsStore.setup().subscribe()));
-onUnmounted(() => logsStore.$reset());
+onMounted(() => {
+	setupSubscription = logsStore.setup().subscribe();
+});
+onUnmounted(() => {
+	setupSubscription?.unsubscribe();
+	setupSubscription = undefined;
+	refreshSubscription?.unsubscribe();
+	refreshSubscription = undefined;
+	logsStore.$reset();
+});
 </script>
 
 <style lang="scss">

@@ -55,6 +55,34 @@ describe('LogsStore.refreshLogs()', () => {
 		live.next(latest);
 		expect(store.logs).toEqual([]);
 	});
+	test('Should ignore initial history response when LiveLogViewer unmounts before it resolves', async () => {
+		// Arrange
+		let resolveLogs: ((value: [number, ReturnType<typeof generateResultDTO<LiveLogEventDTO[]>>]) => void) | undefined;
+		const delayedEntry: LiveLogEventDTO = {
+			sequence: 1,
+			timestamp: '2026-10-18T12:00:00Z',
+			level: LogSeverity.Information,
+			message: 'Delayed log entry',
+		};
+		mock.onGet(DebugPaths.getAllLogsEndpoint()).reply(() => new Promise((resolve) => {
+			resolveLogs = resolve;
+		}));
+		const store = useLogsStore();
+		const wrapper = await mountSuspended(LiveLogViewer, {
+			global: {
+				plugins: [getActivePinia()!, createI18n({ legacy: false, locale: 'en-US', messages: { 'en-US': messages } })],
+			},
+		});
+		await vi.waitFor(() => expect(resolveLogs).toBeDefined());
+
+		// Act
+		wrapper.unmount();
+		resolveLogs!([200, generateResultDTO([delayedEntry])]);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+
+		// Assert
+		expect(store.logs).toEqual([]);
+	});
 	test('Should merge shared event IDs once and retain separate same-text events across repeated snapshots', async () => {
 		// Arrange
 		const cached: LiveLogEventDTO = {
