@@ -88,6 +88,10 @@ public record DownloadTaskGeneric : IDownloadTaskProgress, IDownloadFileTransfer
 
     public required Guid ParentId { get; init; }
 
+    public Guid? SonarrIntegrationId { get; init; }
+
+    public Guid? RadarrIntegrationId { get; init; }
+
     public required PlexServer? PlexServer { get; init; }
 
     public required int PlexServerId { get; init; }

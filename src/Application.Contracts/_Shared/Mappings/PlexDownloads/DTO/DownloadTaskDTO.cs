@@ -1,5 +1,7 @@
 ﻿namespace Reaparr.Application.Contracts;
 
+public record DownloadTaskOriginDTO(IntegrationType? IntegrationType, string? DisplayName);
+
 public record DownloadTaskDTO : IDownloadTaskProgress
 {
     public required Guid Id { get; set; }
@@ -27,6 +29,8 @@ public record DownloadTaskDTO : IDownloadTaskProgress
     public required DownloadTaskType DownloadTaskType { get; set; }
 
     public required DownloadStatus Status { get; set; }
+
+    public required DownloadTaskOriginDTO Origin { get; init; }
 
     /// <summary>
     /// The selected music encoding quality. Non-music tasks use <see cref="AudioQuality.None"/>.

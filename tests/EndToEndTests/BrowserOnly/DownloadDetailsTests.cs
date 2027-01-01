@@ -68,6 +68,32 @@ public sealed class DownloadDetailsTests
     }
 
     [Test]
+    public async Task ShouldShowTheCurrentOriginWhenReopeningDownloadDetails()
+    {
+        var detail = _first;
+        _app.Get($"/api/Download/detail/{_first.Id}", _ => BrowserApp.Result(detail));
+        _app.Get(Logs, _ => BrowserApp.Result(Array.Empty<object>()));
+        await _app.RunAsync(Browser, async page =>
+        {
+            await Visit(page);
+            foreach (var (origin, expected) in new[]
+            {
+                (new DownloadTaskOriginDTO(null, null), "Manual"),
+                (new DownloadTaskOriginDTO(IntegrationType.Radarr, "Local Dev Radarr"), "Radarr — Local Dev Radarr"),
+                (new DownloadTaskOriginDTO(IntegrationType.Sonarr, "TV Automation"), "Sonarr — TV Automation"),
+                (new DownloadTaskOriginDTO(IntegrationType.Sonarr, null), "Sonarr — Integration unavailable"),
+            })
+            {
+                detail = _first with { Origin = origin };
+                await Open(page, _first);
+                await Expect(page.GetByTestId("download-details-dialog-origin")).ToHaveTextAsync(expected);
+                await page.GetByTestId("dialog-close-button").ClickAsync();
+                await Expect(page.Locator(".q-dialog")).ToHaveCountAsync(0);
+            }
+        });
+    }
+
+    [Test]
     [Arguments(false)]
     [Arguments(true)]
     public async Task ShouldIgnorePreviousOpeningWhenItsResponseArrivesLast(bool delayLogs)
@@ -397,7 +423,7 @@ public sealed class DownloadDetailsTests
         FileName = title + ".mkv", TimeRemaining = 10, DownloadDirectory = "/downloads", DestinationDirectory = "/media/Movie",
         FileLocationUrl = "/library/parts/1/file.mkv", DownloadSpeed = 1024, FileTransferSpeed = 0,
         DownloadUrl = "http://plex.invalid/file.mkv", PlexServerId = server, PlexLibraryId = server,
-        ParentId = Guid.Empty, Children = [],
+        ParentId = Guid.Empty, Children = [], Origin = new DownloadTaskOriginDTO(null, null),
     };
 
     private static object Log(int id, string message) => new

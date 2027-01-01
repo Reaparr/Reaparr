@@ -317,6 +317,9 @@
         },
         "download-details-dialog": {
             "overview": {
+                "origin": "Origine :",
+                "manual": "Manuel",
+                "integration-unavailable": "Intégration indisponible",
                 "pass-required": "Plex exige un Remote Watch Pass ou un Plex Pass pour ce téléchargement. Vérifiez l’abonnement du compte, puis réessayez.",
                 "destination-path": "Dossier de destination:",
                 "download-path": "Dossier de téléchargement:",

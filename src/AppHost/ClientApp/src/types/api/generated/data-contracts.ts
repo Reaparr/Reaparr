@@ -625,6 +625,7 @@ export interface DownloadTaskDTO {
   /** @format uuid */
   id: string;
   mediaType: PlexMediaType;
+  origin: DownloadTaskOriginDTO;
   /** @format uuid */
   parentId: string;
   /** @format double */
@@ -660,6 +661,11 @@ export interface DownloadTaskLogDTO {
   logLevel: NotificationLevel;
   message: string;
   status: DownloadStatus;
+}
+
+export interface DownloadTaskOriginDTO {
+  displayName?: null | string;
+  integrationType?: null | IntegrationType;
 }
 
 export enum DownloadTaskType {

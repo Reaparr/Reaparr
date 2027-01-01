@@ -16,6 +16,17 @@
 					</template>
 				</td>
 			</tr>
+			<tr v-if="downloadTask.origin">
+				<td>{{ t('components.download-details-dialog.overview.origin') }}</td>
+				<td data-cy="download-details-dialog-origin" class="text-wrap">
+					<template v-if="downloadTask.origin.integrationType">
+						{{ downloadTask.origin.integrationType }} — {{ downloadTask.origin.displayName ?? t('components.download-details-dialog.overview.integration-unavailable') }}
+					</template>
+					<template v-else>
+						{{ t('components.download-details-dialog.overview.manual') }}
+					</template>
+				</td>
+			</tr>
 			<tr v-if="downloadTask.fileName">
 				<td>{{ t('components.download-details-dialog.overview.file-name') }}</td>
 				<td data-cy="download-details-dialog-file-name">
