@@ -23,6 +23,8 @@ public static partial class TelemetryProperty
     public const string ReleaseVersion = "$app_version";
     public const string RuntimeMode = "runtime_mode";
     public const string Platform = "platform";
+    public const string HostPlatform = "host_platform";
+    public const string HostPlatformSource = "host_platform_source";
     public const string RuntimeIdentifier = "runtime_identifier";
     public const string TelemetryName = "telemetry_name";
     public const string Provider = "provider";

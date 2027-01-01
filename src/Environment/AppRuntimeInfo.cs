@@ -11,6 +11,11 @@ public class AppRuntimeInfo : IAppRuntimeInfo
     /// <inheritdoc/>
     public string AppRunId => _processRunId;
 
+    public string? ConfiguredHostPlatform { get; } = GetEnvironmentVariable(EnvKeys.HostPlatform);
+
+    public bool IsUnraidHost { get; } =
+        string.Equals(GetEnvironmentVariable(EnvKeys.HostOS), "Unraid", StringComparison.OrdinalIgnoreCase);
+
     public string DotnetEnvironment => GetEnvironmentVariable(EnvKeys.DotNetEnvironment) ?? string.Empty;
 
     /// <inheritdoc/>

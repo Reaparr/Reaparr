@@ -10,6 +10,9 @@ namespace Reaparr.Environment;
 /// </summary>
 public interface IAppRuntimeInfo
 {
+    string? ConfiguredHostPlatform { get; }
+    bool IsUnraidHost { get; }
+
     /// <summary>
     /// Gets the process user ID (PUID) from the environment. Returns -1 when not set or invalid.
     /// </summary>
