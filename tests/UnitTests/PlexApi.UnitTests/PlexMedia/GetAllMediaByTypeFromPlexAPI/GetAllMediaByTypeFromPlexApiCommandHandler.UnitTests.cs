@@ -522,6 +522,50 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
     }
 
     [Test]
+    public async Task ShouldRetrieveNewEpisodes_WhenBufferedPageReportsAnOlderTotal()
+    {
+        // Arrange
+        var library = FakeData.GetPlexLibrary(new Seed(628205), PlexMediaType.TvShow).Generate();
+        var buffered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var transport = PlexApiHttpClientFixture.CreateStrictHandler(
+            async (request, ct) =>
+            {
+                var start = int.Parse(request.ParseQueryToDictionary()["X-Plex-Container-Start"]);
+                if (start == 2)
+                    await buffered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+                var total = start is 0 or 4 ? 6 : 8;
+                var response = CreateResponse(total, start, CreateItem(start + 1, "episode"), CreateItem(start + 2, "episode"))
+                    .MediaContainerWithMetadata.ToJsonHttpResponse(request, HttpStatusCode.OK);
+                if (start == 4)
+                    buffered.SetResult();
+                return response;
+            }
+        );
+        SetupFactory(library, transport.Object, timeout: 120);
+        var progress = Mock.Mock<ILibrarySyncProgressStore>();
+        var updates = new List<(int Received, int Total)>();
+        progress
+            .Setup(x => x.UpdateItemAsync(library.Id, It.Is<LibraryProgressItem>(p => p.MediaType == PlexMediaType.Episode)))
+            .Callback<int, LibraryProgressItem>((_, item) => updates.Add((item.Received, item.Total)))
+            .Returns(Task.CompletedTask)
+            .Verifiable(Times.Exactly(4));
+
+        // Act
+        var result = await TestHandlerExecuteAsync<List<LibraryMediaItemDTO>>(
+            new GetAllMediaByTypeFromPlexApiCommand(library, PlexMediaType.Episode, 2)
+        );
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue(result.ToString());
+        result.Errors.Count.ShouldBe(0);
+        result.Value.Select(x => x.RatingKey).ShouldBe(Enumerable.Range(1, 8));
+        updates.ShouldBe([(2, 6), (4, 8), (6, 8), (8, 8)]);
+        Mock.Mock<IPlexApiClientFactory>().Verify();
+        progress.Verify();
+    }
+
+    [Test]
     [Arguments(false)]
     [Arguments(true)]
     public async Task ShouldDrainOutstandingEpisodeRequests_WhenCallerCancelsOrLaterPageFails(bool cancel)

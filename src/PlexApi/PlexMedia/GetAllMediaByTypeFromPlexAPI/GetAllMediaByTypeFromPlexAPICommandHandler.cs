@@ -258,7 +258,8 @@ internal sealed class LibraryPaging
                 if (updatedTotal < offset)
                     return Result.Fail<List<T>>("Plex reported an inconsistent library media total").LogIfFailed();
 
-                totalSize = updatedTotal;
+                // A buffered page can predate growth reported by an earlier offset.
+                totalSize = prefetched ? Math.Max(totalSize, updatedTotal) : updatedTotal;
             }
 
             var previousCount = mediaList.Count;
