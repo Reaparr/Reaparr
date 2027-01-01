@@ -20,8 +20,8 @@ permissions:
     contents: read
 
 concurrency:
-    group: dev-test-${{ github.event.pull_request.number || github.ref }}
-    cancel-in-progress: true
+    group: dev-test-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
     TEST_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -29,7 +29,7 @@ env:
 jobs:
     Pipeline-Deadline:
         name: Pipeline deadline
-        if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
+        if: github.event_name == 'workflow_dispatch' || (!github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository)
         runs-on: ubuntu-latest
         timeout-minutes: 16
         permissions:
@@ -79,7 +79,7 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                group: [production, Application.UnitTests, other-tests]
+                group: [production, Application.UnitTests, application-downloads, other-tests]
         needs: [ Check-PR-Status, Check-Changes ]
         if: >-
             !cancelled() &&
@@ -92,6 +92,7 @@ jobs:
         env:
             DOTNET_CLI_TELEMETRY_OPTOUT: '1'
             MSBuildMaxNodeCount: '1'
+            APPLICATION_PATHS: '**/PlexDownloads/**;**/MigratedBackgroundJobs/**;**/PlexLibraries/**'
             MSBUILDDISABLENODEREUSE: '1'
             DOTNET_CLI_USE_MSBUILD_SERVER: '0'
         steps:
@@ -120,7 +121,7 @@ jobs:
                 id: inspection
                 shell: bash
                 env:
-                    GROUP: ${{ matrix.group }}
+                    GROUP: ${{ matrix.group == 'application-downloads' && 'Application.UnitTests' || matrix.group }}
                 run: |
                     # InspectCode expands solution folders recursively, including folders named after a project.
                     projects=$(awk -F '"' -v group="$GROUP" '
@@ -150,6 +151,8 @@ jobs:
                 with:
                     solution: Reaparr.sln
                     project: ${{ steps.inspection.outputs.projects }}
+                    include: ${{ matrix.group == 'application-downloads' && env.APPLICATION_PATHS || '' }}
+                    exclude: ${{ matrix.group == 'Application.UnitTests' && env.APPLICATION_PATHS || '' }}
                     output: inspectcode.sarif
                     format: Sarif
                     sEverity: WARNING
@@ -712,12 +715,14 @@ jobs:
                     reports: 'coverage-reports/*/*/coverage.cobertura.xml'
                     targetdir: 'coveragereport'
                     reporttypes: 'HtmlInline;Cobertura;Badges'
+                    customSettings: 'settings:numberOfReportsParsedInParallel=4;settings:numberOfReportsMergedInParallel=2'
 
             -   name: Upload Coverage Report
                 uses: actions/upload-artifact@v7
                 with:
                     name: code-coverage-report
                     path: coveragereport
+                    compression-level: 1
                     if-no-files-found: error
                     retention-days: 7
 
