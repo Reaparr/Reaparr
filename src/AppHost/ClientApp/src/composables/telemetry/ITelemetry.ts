@@ -1,4 +1,4 @@
-import type { CreateDownloadTasksRequest, DownloadPreviewRequest, DownloadActions, DownloadTaskDTO, FolderPathDTO, IntegrationType, NotificationLevel, PhotoItemKind, PlexMediaComparisonState, PlexMediaSlimDTO, PlexMediaType, PlexServerConnectionDTO, SortDirection, StreamType } from '@dto';
+import type { CreateDownloadTasksRequest, DownloadPreviewRequest, DownloadActions, DownloadTaskDTO, FolderPathDTO, IntegrationType, NotificationLevel, PhotoItemKind, PlexMediaComparisonState, PlexMediaSlimDTO, PlexMediaType, PlexServerCapabilitiesDTO, PlexServerConnectionDTO, PlexServerDTO, SortDirection, StreamType } from '@dto';
 import type { ISelection } from '@interfaces';
 import type { IMediaOverviewSort } from '@composables/event-bus';
 import type { DownloadScheduleDays } from '@composables/download-schedule';
@@ -10,8 +10,10 @@ export type PhotoIdentity = { id: number; plexLibraryId: number; plexServerId: n
 export type IntegrationIdentity = { id: string; type: IntegrationType };
 export type AccountContext = { id: number; isNewAccount: boolean; isAuthTokenMode: boolean };
 
-/** User intents only. Native analytics names, payloads, identity and recording stay behind this boundary. */
+/** Browser intents and observations. Native analytics, identity and recording stay behind this boundary. */
 export interface ITelemetry {
+	performanceMeasured(operation: 'authenticated_setup' | 'download_reconnect' | 'reconnect_snapshot' | 'missing_node_snapshot', outcome: 'Succeeded' | 'Partial' | 'Failed', durationMs: number, bufferedPatches?: number): void;
+	serverCompatibilityObserved(server: PlexServerDTO, route: PlexServerConnectionDTO | undefined, connectionCount: number, reachableCount: number, fallback: boolean, ownerPass: boolean | null | undefined, capabilities: PlexServerCapabilitiesDTO | null | undefined, durationMs?: number): void;
 	featureExposed(feature: FeatureExposure): void;
 	downloadRequested(request: CreateDownloadTasksRequest, origin: DownloadOrigin): void;
 	downloadCommandRequested(action: DownloadActions, serverId: number | undefined, taskIds: string[]): void;

@@ -116,12 +116,15 @@ describe('PostHog browser plugin', () => {
 		mock.restore();
 	});
 
-	test('Should allow only known boolean eligibility in native person updates', () => {
-		const flags = { has_music_libraries: true, has_plex_servers: false, has_private: true, has_libraries: 'private' };
+	test('Should allow only known flags and field-specific inventory buckets in native person updates', () => {
+		const flags = {
+			has_music_libraries: true, has_plex_servers: false, has_private: true, has_libraries: 'private',
+			plex_server_count_bucket: '2-5', plex_library_count_bucket: '11+', media_item_count_bucket: 'private',
+		};
 		const result = sanitizeCapture({
 			uuid: bootstrap.distinctId, event: '$set', properties: { $set: flags }, $set: flags, $set_once: flags,
 		}, privacyRouter);
-		expect(result?.$set).toEqual({ has_music_libraries: true, has_plex_servers: false });
+		expect(result?.$set).toEqual({ has_music_libraries: true, has_plex_servers: false, plex_server_count_bucket: '2-5' });
 		expect(result?.properties.$set).toEqual(result?.$set);
 		expect(result?.$set_once).toEqual({});
 	});
@@ -138,7 +141,7 @@ describe('PostHog browser plugin', () => {
 		useServerStore().servers = [1, 2].map((id) => generatePlexServer({ id, partialData: { owned: id === 1, isEnabled: true } }));
 		const libraries = useLibraryStore();
 		libraries.libraries = [PlexMediaType.MusicArtist, PlexMediaType.Movie, PlexMediaType.MusicArtist].map((type, i) =>
-			generatePlexLibrary({ seed: new Seed(40 + i), plexServerId: i + 1, type, partialData: { isEnabled: true } }));
+			generatePlexLibrary({ seed: new Seed(40 + i), plexServerId: i + 1, type, partialData: { isEnabled: true, count: 499 } }));
 		const integrations = useIntegrationStore();
 		integrations.items = [IntegrationType.Apprise, IntegrationType.Sonarr, IntegrationType.Radarr].map((type) => ({
 			id: type, type, name: 'private', baseUrl: 'https://private.test', enabled: type !== IntegrationType.Sonarr, configured: type !== IntegrationType.Radarr,
@@ -152,16 +155,22 @@ describe('PostHog browser plugin', () => {
 			has_apprise_integration: true, has_webhook_integration: false, has_custom_download_paths: false,
 			has_multiple_plex_accounts: false, has_multiple_plex_servers: true, has_music_libraries: true,
 			has_photo_libraries: false, has_libraries: true, has_plex_servers: true, has_comparable_libraries: false,
+			has_owned_servers: true, has_shared_servers: true, plex_server_count_bucket: '2-5',
+			plex_library_count_bucket: '1-5', media_item_count_bucket: '1-999',
 		});
 		integrations.items = [...integrations.items];
+		libraries.libraries[0]!.count = 500;
 		await flushPromises();
 		expect(updates).toHaveBeenCalledOnce();
 		libraries.libraries[1]!.type = PlexMediaType.MusicArtist;
 		await flushPromises();
 		expect(updates).toHaveBeenLastCalledWith(expect.objectContaining({ has_comparable_libraries: true }));
+		libraries.libraries[0]!.count = 501;
+		await flushPromises();
+		expect(updates).toHaveBeenLastCalledWith(expect.objectContaining({ media_item_count_bucket: '1k-9k' }));
 		await global.resetSession();
 		await flushPromises();
-		expect(updates).toHaveBeenCalledTimes(2);
+		expect(updates).toHaveBeenCalledTimes(3);
 	});
 
 	test.each(['$pageview', '$pageleave', 'navigation'])('Should use registered routes and retain GeoIP and correlation for %s', (event) => {

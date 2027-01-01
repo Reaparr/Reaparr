@@ -82,13 +82,19 @@ export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 		/**
          * Fetch the download list from the API.
          */
-		fetchDownloadList() {
+		fetchDownloadList(recovery?: 'reconnect_snapshot' | 'missing_node_snapshot') {
 			return defer(() => {
+				const started = recovery ? performance.now() : 0;
 				const snapshot: PendingDownloadSnapshot = { patches: pendingSnapshot?.patches ?? [] };
 				pendingSnapshot = snapshot;
 				if (state.initialSnapshot === 'failed') state.initialSnapshot = 'loading';
 				return downloadApi.getAllDownloadTasksEndpoint({ handleErrorsLocally: state.initialSnapshot === 'loading' }).pipe(
-					tap((result) => finishSnapshot(snapshot, result.isSuccess ? result.value ?? null : null)),
+					tap((result) => {
+						if (pendingSnapshot !== snapshot) return;
+						const downloads = result.isSuccess ? result.value ?? null : null;
+						const missingNodes = finishSnapshot(snapshot, downloads);
+						if (recovery) telemetry.performanceMeasured(recovery, !downloads ? 'Failed' : missingNodes ? 'Partial' : 'Succeeded', performance.now() - started, snapshot.patches.length);
+					}),
 					finalize(() => finishSnapshot(snapshot, null)),
 				);
 			});
@@ -98,7 +104,7 @@ export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 				// Sequence numbers belong to the server process that produced this connection.
 				pendingSnapshot = null;
 				state.latestPatchSequenceByServer = {};
-				return actions.fetchDownloadList();
+				return actions.fetchDownloadList('reconnect_snapshot');
 			});
 		},
 		executeDownloadCommand(action: DownloadActions, downloadTaskIds: string[], plexServerId?: number): Observable<BaseResultDTO> {
@@ -179,7 +185,7 @@ export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 			state.latestPatchSequenceByServer[patch.serverId] = patch.sequence;
 			const wasApplied = applyDownloadPatch(patch);
 			pendingSnapshot?.patches.push({ patch, wasApplied });
-			if (!wasApplied && !pendingSnapshot) actions.fetchDownloadList().subscribe();
+			if (!wasApplied && !pendingSnapshot) actions.fetchDownloadList('missing_node_snapshot').subscribe();
 		},
 		previewDownload(request: DownloadPreviewRequest): Observable<DownloadPreviewContainerDTO | null> {
 			return downloadApi.getDownloadPreviewEndpoint(request).pipe(map((response) => {
@@ -301,7 +307,7 @@ export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 		return missingNodes;
 	}
 
-	function finishSnapshot(snapshot: PendingDownloadSnapshot, downloads: DownloadSnapshotDTO | null): void {
+	function finishSnapshot(snapshot: PendingDownloadSnapshot, downloads: DownloadSnapshotDTO | null) {
 		if (pendingSnapshot !== snapshot) return;
 		pendingSnapshot = null;
 		if (state.initialSnapshot !== 'ready') state.initialSnapshot = downloads ? 'ready' : 'failed';
@@ -325,7 +331,8 @@ export const useDownloadStore = defineStore(StoreNames.DownloadStore, () => {
 		}
 		const missingNodes = replaySnapshotPatches(snapshot.patches, downloads?.patchSequenceByServer);
 		// Preserve the existing unknown-node refresh, but never retry a failed/cancelled snapshot.
-		if (missingNodes && downloads !== null) actions.fetchDownloadList().subscribe();
+		if (missingNodes && downloads !== null) actions.fetchDownloadList('missing_node_snapshot').subscribe();
+		return missingNodes;
 	}
 
 	// File moves report disk speed and their own percentage, not work remaining on Plex.

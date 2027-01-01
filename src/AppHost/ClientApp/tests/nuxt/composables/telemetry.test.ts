@@ -1,11 +1,37 @@
 import { describe, expect, test, vi } from 'vitest';
 import { createTelemetry } from '@composables/telemetry/createTelemetry';
 import { FrontendTelemetryAction as Action, FrontendTelemetryEvent as Event, FrontendTelemetrySettingsModule as Module } from '@composables/telemetry/events';
-import { DownloadActions, IntegrationType, PlexMediaType, StreamType } from '@dto';
+import { DownloadActions, IntegrationType, PlexConnectionTypes, PlexMediaType, StreamType } from '@dto';
 import type { CreateDownloadTasksRequest } from '@dto';
 import { MediaMetaDataTypes } from '@enums';
+import { generatePlexServer } from '@mock';
 
 describe('Business telemetry facade', () => {
+	test('Should report only bounded server compatibility and measured client outcomes', () => {
+		const capture = vi.fn();
+		const telemetry = createTelemetry({ capture });
+		const server = generatePlexServer({ id: 1, partialData: { platform: 'Linux', productVersion: '1.42.2.12345-abcdef123', owned: true, httpsRequired: true } });
+		const route = {
+			id: 2, plexServerId: 1, address: 'private', port: 32400, url: 'https://private', protocol: 'HTTPS', local: true,
+			relay: true, chosenConnection: true, iPv4: true, iPv6: false, isCustom: false, isPlexTvConnection: true, type: PlexConnectionTypes.Local,
+		};
+		telemetry.serverCompatibilityObserved(server, route, 3, 1, true, false, { allowSync: false, video: true, bitrates: 'private' }, 12.6);
+		expect(capture).toHaveBeenCalledExactlyOnceWith(Event.FrontendServerCompatibilityObserved, {
+			plex_platform: 'linux', plex_version: '1.42', owned: true, https_required: true, route_type: 'relay', protocol: 'https',
+			connection_count: 3, reachable_count: 1, used_fallback: true, owner_has_pass: false, allow_sync: false, has_video: true,
+			outcome: 'Succeeded', duration_ms: 13,
+		});
+		telemetry.serverCompatibilityObserved({ ...server, platform: 'private', productVersion: '1.42.private' }, { ...route, protocol: 'private' }, 1, 0, false, undefined, null);
+		expect(capture).toHaveBeenLastCalledWith(Event.FrontendServerCompatibilityObserved, expect.objectContaining({
+			plex_platform: 'other', plex_version: 'unknown', protocol: 'unknown', outcome: 'NotChecked',
+		}));
+		expect(JSON.stringify(capture.mock.calls)).not.toContain('private');
+		telemetry.performanceMeasured('reconnect_snapshot', 'Failed', 45.2, 0);
+		expect(capture).toHaveBeenLastCalledWith(Event.FrontendPerformanceMeasured, {
+			operation: 'reconnect_snapshot', outcome: 'Failed', duration_ms: 45, buffered_patches: 0,
+		});
+	});
+
 	test('Should select download identities without copying destination paths or request bodies', () => {
 		// Arrange
 		const capture = vi.fn();

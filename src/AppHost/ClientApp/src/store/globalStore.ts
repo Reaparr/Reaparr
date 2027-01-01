@@ -53,6 +53,7 @@ export const useGlobalStore = defineStore(StoreNames.GlobalStore, () => {
 	const state = reactive<IAppConfigStoreState>(cloneDeep(defaultState));
 	let resetOperation: Promise<void> | null = null;
 	let setupRevision = 0;
+	const telemetry = useTelemetry();
 
 	async function resetSessionState(): Promise<void> {
 		++setupRevision;
@@ -102,6 +103,7 @@ export const useGlobalStore = defineStore(StoreNames.GlobalStore, () => {
 			return actions.setup();
 		},
 		setup(): Observable<ISetupResult[]> {
+			const started = performance.now();
 			const revision = ++setupRevision;
 			state.featureProfileReady = false;
 			return useAuthenticationStore().setup().pipe(
@@ -116,8 +118,10 @@ export const useGlobalStore = defineStore(StoreNames.GlobalStore, () => {
 					const dependencies = actions.setupDependencies();
 					const dependenciesRevision = setupRevision;
 					return dependencies.pipe(
-						tap(() => {
-							if (dependenciesRevision === setupRevision) state.pageReadyObservable.next(true);
+						tap((results) => {
+							if (dependenciesRevision !== setupRevision) return;
+							state.pageReadyObservable.next(true);
+							telemetry.performanceMeasured('authenticated_setup', results.every((result) => result.isSuccess) ? 'Succeeded' : 'Partial', performance.now() - started);
 						}),
 						switchMap((results) => of([authResult, ...results])),
 					);

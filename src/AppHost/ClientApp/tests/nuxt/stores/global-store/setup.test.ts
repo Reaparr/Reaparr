@@ -56,6 +56,7 @@ describe('GlobalService.setup()', () => {
 	}
 
 	test('Should keep the page usable without publishing incomplete feature eligibility', async () => {
+		const measured = vi.spyOn(useNuxtApp().$telemetry, 'performanceMeasured').mockClear();
 		mockDependencyEndpoints();
 		mock.onGet(IntegrationPaths.getIntegrationsEndpoint()).reply(200, generateFailedResultDTO());
 		const globalStore = useGlobalStore();
@@ -63,11 +64,13 @@ describe('GlobalService.setup()', () => {
 		await subscribeSpyTo(globalStore.setupServices({ config: appConfig })).onComplete();
 		expect(ready.getLastValue()).toBe(true);
 		expect(globalStore.featureProfileReady).toBe(false);
+		expect(measured).toHaveBeenCalledExactlyOnceWith('authenticated_setup', 'Partial', expect.any(Number));
 		ready.unsubscribe();
 	});
 
 	test('Should keep the page ready when a stale authentication setup resolves after a session reset', async () => {
 		// Arrange
+		const measured = vi.spyOn(useNuxtApp().$telemetry, 'performanceMeasured').mockClear();
 		const authSetup = new Subject<ISetupResult>();
 		vi.spyOn(useAuthenticationStore(), 'setup').mockReturnValue(authSetup);
 		const globalStore = useGlobalStore();
@@ -85,6 +88,7 @@ describe('GlobalService.setup()', () => {
 		expect(ready.getLastValue()).toBe(true);
 		expect(globalStore.featureProfileReady).toBe(false);
 		expect(mock.history.get).toHaveLength(0);
+		expect(measured).not.toHaveBeenCalled();
 		ready.unsubscribe();
 	});
 

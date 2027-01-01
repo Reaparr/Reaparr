@@ -32,6 +32,29 @@ export function createTelemetry(client?: Pick<PostHog, 'capture'>): ITelemetry {
 
 	const exposed = new Set<FeatureExposure>();
 	return {
+		performanceMeasured(operation, outcome, durationMs, bufferedPatches) {
+			capture(Event.FrontendPerformanceMeasured, {
+				operation, outcome, duration_ms: Math.round(durationMs),
+				...(bufferedPatches !== undefined ? { buffered_patches: bufferedPatches } : {}),
+			});
+		},
+		serverCompatibilityObserved(server, route, connectionCount, reachableCount, fallback, ownerPass, capabilities, durationMs) {
+			const version = /^(\d{1,2}\.\d{1,3})(?:\.\d{1,6}){0,2}(?:-[a-f\d]{5,40})?$/i.exec(server.productVersion);
+			const platform = server.platform.toLowerCase();
+			const protocol = route?.protocol.toLowerCase();
+			capture(Event.FrontendServerCompatibilityObserved, {
+				plex_version: version?.[1] ?? 'unknown',
+				plex_platform: ['windows', 'linux', 'macos', 'freebsd'].includes(platform) ? platform : 'other',
+				owned: server.owned, https_required: server.httpsRequired,
+				route_type: !route ? 'unavailable' : route.relay ? 'relay' : route.local ? 'local' : 'remote',
+				protocol: protocol === 'https' || protocol === 'http' ? protocol : 'unknown',
+				connection_count: connectionCount, reachable_count: reachableCount, used_fallback: fallback,
+				owner_has_pass: ownerPass, allow_sync: capabilities?.allowSync, read_only_libraries: capabilities?.readOnlyLibraries,
+				has_audio: capabilities?.audio, has_video: capabilities?.video, has_subtitles: capabilities?.subtitles, offline_capable: capabilities?.offline,
+				outcome: durationMs === undefined ? 'NotChecked' : capabilities ? 'Succeeded' : 'Failed',
+				...(durationMs !== undefined ? { duration_ms: Math.round(durationMs) } : {}),
+			});
+		},
 		featureExposed(feature) {
 			if (!exposed.has(feature) && client?.capture(Event.FrontendFeatureExposed, { feature })) exposed.add(feature);
 		},
