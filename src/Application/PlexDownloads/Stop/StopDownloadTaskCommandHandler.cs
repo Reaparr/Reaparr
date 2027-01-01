@@ -296,14 +296,13 @@ public class StopDownloadTaskCommandHandler : ICommandHandler<StopDownloadTaskCo
                         if (clean.IsFailed)
                         {
                             // A concurrent Stop can also produce Stopped. Only follow our own reset's revision.
-                            if (
-                                deleteFilesResult.Successes.Any(x =>
-                                    x is ReconciledDownloadProgress reset && reset.TaskId == original.Id
-                                )
-                            )
+                            var reset = deleteFilesResult.Successes.OfType<ReconciledDownloadProgress>()
+                                .FirstOrDefault(x => x.TaskId == original.Id);
+                            if (reset is not null)
                             {
                                 original.DownloadStatus = DownloadStatus.Stopped;
-                                cleanupRevision++;
+                                if (reset.RevisionAdvanced)
+                                    cleanupRevision++;
                             }
                             original.DirectoryMeta.RestartCleanupRequired = true;
                             var marked = false;

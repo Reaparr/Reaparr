@@ -2,13 +2,15 @@ namespace Reaparr.Application;
 
 internal sealed class ReconciledDownloadProgress : Success
 {
-    public ReconciledDownloadProgress(Guid taskId)
+    public ReconciledDownloadProgress(Guid taskId, bool revisionAdvanced)
         : base("Removed backing file and reset progress")
     {
         TaskId = taskId;
+        RevisionAdvanced = revisionAdvanced;
     }
 
     public Guid TaskId { get; }
+    public bool RevisionAdvanced { get; }
 }
 
 public class DeleteDownloadTaskFilesCommandValidator : AbstractValidator<DeleteDownloadTaskFilesCommand>
@@ -188,9 +190,18 @@ public class DeleteDownloadTaskFilesCommandHandler : ICommandHandler<DeleteDownl
                 );
                 if (reset.IsCancelledOrFailed)
                     return reset.LogIfFailed();
-                await _dispatcher.OnStatusChangedAsync(key, DownloadStatus.Stopped, CancellationToken.None);
-                if (task.DirectoryMeta.DestinationSource != DownloadDestinationSource.Legacy)
-                    deleteFileResult.WithSuccess(new ReconciledDownloadProgress(task.Id));
+                if (task.DirectoryMeta.DestinationSource == DownloadDestinationSource.Legacy)
+                {
+                    await _dispatcher.OnStatusChangedAsync(key, DownloadStatus.Stopped, CancellationToken.None);
+                    continue;
+                }
+                var (committed, outcome) = await _dispatcher.TryChangeStatusAsync(
+                    key,
+                    DownloadStatus.Stopped,
+                    CancellationToken.None
+                );
+                outcome.LogIfFailed();
+                deleteFileResult.WithSuccess(new ReconciledDownloadProgress(task.Id, committed));
             }
         }
         if (deleteFileResult.IsCancelledOrFailed)
