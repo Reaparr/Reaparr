@@ -142,6 +142,16 @@ public sealed class ResponsiveLayoutTests
                 {
                     await Expect(page.GetByTestId("media-overview-filter-btn").Filter(new() { Visible = true })).ToBeVisibleAsync();
                     await Expect(page.GetByTestId("change-view-mode-btn").Filter(new() { Visible = true })).ToBeVisibleAsync();
+                    var poster = page.Locator(".media-poster-card:visible").First;
+                    var overlay = poster.Locator(".media-poster--overlay");
+                    await poster.Locator(".media-poster-quality-bar").HoverAsync();
+                    await Expect(overlay).ToHaveCSSAsync("opacity", "0");
+                    var action = overlay.GetByRole(AriaRole.Button).First;
+                    await action.FocusAsync();
+                    await Expect(action).ToBeFocusedAsync();
+                    await Expect(overlay).ToHaveCSSAsync("opacity", "0.8");
+                    await action.BlurAsync();
+                    await Expect(overlay).ToHaveCSSAsync("opacity", "0");
                 }
                 (await page.Locator(".navigation-drawer").EvaluateAsync<string>("el => getComputedStyle(el).borderRightWidth")).ShouldNotBe("0px");
             }

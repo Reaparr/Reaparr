@@ -367,7 +367,7 @@ const emit = defineEmits<{
 }
 
 @media (min-width: $breakpoint-md-min) {
-  .media-poster-card:not(.media-poster-card--without-overlay) .media-poster-image-surface:hover {
+  .media-poster-card:not(.media-poster-card--without-overlay) .media-poster-image-surface:is(:hover, :focus-within) {
     .media-poster--fallback {
       opacity: 0;
     }
