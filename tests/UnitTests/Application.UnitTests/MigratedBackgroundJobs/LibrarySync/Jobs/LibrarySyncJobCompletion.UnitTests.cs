@@ -210,7 +210,7 @@ public class LibrarySyncJobCompletionUnitTests : BaseUnitTest<LibrarySyncJob>
             .Verifiable(Times.Once());
         var key = LibrarySyncJob.GetJobKey(next.PlexServerId, next.Id, _createdAt);
         var scheduler = Mock.Mock<IScheduler>();
-        scheduler.SetupGet(x => x.Status).Returns(SchedulerStatus.Running);
+        scheduler.SetupGet(x => x.Status).Returns(SchedulerStatus.Running).Verifiable(Times.Once());
         scheduler
             .Setup(x => x.Exists(key, It.IsAny<CancellationToken>()))
             .ReturnsAsync(false)
