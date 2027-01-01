@@ -3,7 +3,7 @@ import { appendFileSync, existsSync, readFileSync, readdirSync, writeFileSync } 
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fingerprints } from './test-fingerprint.mjs';
-import { comparison, recommend, timings, workload } from './test-performance.mjs';
+import { budgets, comparison, recommend, timings, workload } from './test-performance.mjs';
 
 const env = process.env;
 const api = (path, args = []) => execFileSync('gh', ['api', `repos/${env.GITHUB_REPOSITORY}/actions/${path}`, ...args],
@@ -68,7 +68,11 @@ function priorRuns(run, current) {
       if (data.runId !== prior.id || data.attempt !== 1 || data.schemaVersion !== 1) return null;
       return { jobs: data.jobs.map(({ name, conclusion, report }) => ({ name, conclusion, report: { fixtures: report?.fixtures } })) };
     });
-    history.push({ id: prior.id, elapsedSeconds: (Date.parse(prior.updated_at) - Date.parse(prior.created_at)) / 1000, timing: timings(prior, rows), index });
+    const active = rows.filter(job => job.conclusion !== 'skipped');
+    const runnerSeconds = active.length && active.every(job => job.started_at && job.completed_at)
+      ? active.reduce((total, job) => total + (Date.parse(job.completed_at) - Date.parse(job.started_at)) / 1000, 0) : null;
+    history.push({ id: prior.id, elapsedSeconds: (Date.parse(prior.updated_at) - Date.parse(prior.created_at)) / 1000,
+      runnerSeconds, timing: timings(prior, rows), index });
     if (history.length === 5) break;
   }
   return history;
@@ -122,6 +126,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   }
   const result = { schemaVersion: 1, runId: run.id, attempt: run.run_attempt, headSha: env.TEST_HEAD_SHA, checkoutSha: env.GITHUB_SHA,
     status: run.status, jobs, inventory, timing, comparableRuns: history?.map(({ id, elapsedSeconds }) => ({ id, elapsedSeconds })) ?? null,
+    budgets: timing && history ? budgets(timing, history) : null,
     comparison: timing && history ? comparison(timing, history.map(row => row.timing)) : null, recommendations };
   writeFileSync('ci-evidence.json', JSON.stringify(result));
   const lines = ['## CI evidence (before reporting finishes)', '', `${failed.length} failed jobs; ${missing.length} missing diagnostic reports.`,
@@ -130,5 +135,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     '', `Comparable successful runs: ${history?.length ?? 'unavailable'}. Times in seconds; reporting job excluded.`, ''];
   for (const [key, metric] of Object.entries(result.comparison ?? {})) lines.push(`- ${key}: ${metric.current}; median ${metric.baseline?.median ?? 'n/a'}; delta ${metric.delta ?? 'n/a'}`);
   for (const [family, plan] of Object.entries(recommendations)) if (plan?.rebalance) lines.push(`- Review ${family} partitions: sustained imbalance across ${plan.samples} samples.`);
+  if (result.budgets) {
+    lines.push('', '### Advisory targets', `Critical path: ${timing.criticalPath.join(' → ')}`, '',
+      'Full workflow and runner totals use completed history only. Over budget = three consecutive successful runs above target.', '',
+      '| Metric | Current | Target | Samples | Median | p90 | Status |', '|---|---:|---:|---:|---:|---:|---|');
+    const fmt = n => Number.isFinite(n) ? Number(n.toFixed(2)) : '—';
+    for (const [key, { current, target, baseline, sustained }] of Object.entries(result.budgets)) {
+      lines.push(`| ${key} | ${fmt(current)} | ${target} | ${baseline?.n ?? 0} | ${fmt(baseline?.median)} | ${fmt(baseline?.p90)} | ${sustained ? 'Over budget' : '—'} |`);
+    }
+  }
   appendFileSync(env.GITHUB_STEP_SUMMARY, lines.join('\n') + '\n');
 }

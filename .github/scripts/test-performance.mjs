@@ -64,11 +64,38 @@ export function timings(run, jobs) {
     const parent = last(gates.filter(j => pattern.test(j.name) && j.completed_at <= chain[0].started_at && !chain.includes(j)));
     if (parent) chain.unshift(parent);
   }
+  const duration = job => seconds(job.started_at, job.completed_at);
+  const inspections = gates.filter(job => job.name.startsWith('InspectCode ('));
+  const coverage = gates.find(job => job.name === 'Code-Coverage-Report');
   return { workload: workload(jobs), gatesElapsed: seconds(start, tail.completed_at), criticalPath: chain.map(j => j.name),
-    queue: seconds(start, measured.map(j => j.started_at).sort()[0]), runner: sum(measured.map(j => seconds(j.started_at, j.completed_at))),
+    inspection: inspections.length ? Math.max(...inspections.map(duration)) : null, coverage: coverage ? duration(coverage) : null,
+    queue: seconds(start, measured.map(j => j.started_at).sort()[0]), runner: sum(measured.map(duration)),
     phases, paths, shards: Object.fromEntries(Object.entries(shards).map(([name, costs]) => [name, {
       costs, spread: Math.max(...costs) - Math.min(...costs), ratio: Math.min(...costs) ? Math.max(...costs) / Math.min(...costs) : null,
     }])) };
+}
+
+export function budgets(current, history) {
+  const samples = history.filter(row => row.timing?.workload === current.workload);
+  const metrics = {
+    workflowSeconds: [420, row => row.elapsedSeconds],
+    totalRunnerSeconds: [5000, row => row.runnerSeconds],
+    integrationSeconds: [320, row => row.timing.paths.integration?.elapsed],
+    browserSeconds: [330, row => row.timing.paths.browser?.elapsed],
+    inspectionSeconds: [350, row => row.timing.inspection],
+    coverageSeconds: [40, row => row.timing.coverage],
+    integrationRatio: [1.2, row => row.timing.shards.integration?.ratio],
+  };
+  const result = {};
+  for (const [name, [target, read]] of Object.entries(metrics)) {
+    const values = samples.map(read);
+    const baseline = distribution(values);
+    const value = read({ timing: current }) ?? null;
+    if (!baseline && value === null) continue;
+    const sustained = values.length >= 3 && values.slice(0, 3).every(n => Number.isFinite(n) && n > target);
+    result[name] = { target, current: value, baseline, sustained };
+  }
+  return result;
 }
 
 export function comparison(current, history) {
