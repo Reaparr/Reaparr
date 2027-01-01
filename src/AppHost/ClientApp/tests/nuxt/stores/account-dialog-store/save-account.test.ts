@@ -6,7 +6,7 @@ import { PlexAccountPaths, PlexLibraryPaths, PlexServerPaths } from '@api-urls';
 import { generateFailedResultDTO, generatePlexAccount, generateResultDTO } from '@mock';
 import { DialogType } from '@enums';
 import { useAccountDialogStore, useAccountStore, useDialogStore } from '@store';
-import type { PlexAccountDTO } from '@dto';
+import { PlexSubscriptionStatus, type PlexAccountDTO } from '@dto';
 import type { ResultDTO } from '@interfaces';
 import { FrontendTelemetryAction, FrontendTelemetryEvent } from '@composables/telemetry/events';
 
@@ -39,6 +39,7 @@ describe('AccountDialogStore.saveAccount()', () => {
 				is2Fa: false,
 				isValidated: true,
 				password: 'create-password',
+				subscriptionStatus: PlexSubscriptionStatus.RemoteWatchPass,
 				username: 'create-user',
 			},
 		});
@@ -59,6 +60,7 @@ describe('AccountDialogStore.saveAccount()', () => {
 			isValidated: true,
 			password: account.password,
 			plexId: account.plexId,
+			subscriptionStatus: account.subscriptionStatus,
 			title: account.title,
 			username: account.username,
 			uuid: account.uuid,
@@ -100,6 +102,10 @@ describe('AccountDialogStore.saveAccount()', () => {
 		expect(closeDialogSpy).toHaveBeenCalledWith(DialogType.AccountDialog);
 		expect(accountDialogStore.savingLoading).toBe(false);
 		expect(useAccountStore().getAccount(account.id)?.isEnabled).toBe(isEnabled);
+		const creates = mock.history.post.filter(request => request.url === PlexAccountPaths.createPlexAccountEndpoint());
+		expect(creates.map(request => JSON.parse(request.data).subscriptionStatus)).toEqual([
+			PlexSubscriptionStatus.RemoteWatchPass, PlexSubscriptionStatus.RemoteWatchPass,
+		]);
 		expect(inspections).toHaveBeenCalledTimes(isEnabled ? 1 : 0);
 		if (isEnabled) expect(inspections).toHaveBeenCalledWith({ accountId: account.id });
 		expect(capture.mock.calls).toEqual([
@@ -122,6 +128,42 @@ describe('AccountDialogStore.saveAccount()', () => {
 			}],
 		]);
 		expect(JSON.stringify(capture.mock.calls)).not.toContain('create-password');
+	});
+
+	test('Should submit the Plex Pass status from manual token validation without validating again', async () => {
+		// Arrange
+		const dialog = useAccountDialogStore();
+		dialog.openDialog({ accountId: 0 });
+		dialog.isAuthTokenMode = true;
+		dialog.displayName = 'Token account';
+		dialog.customAuthenticationToken = 'manual-token-1234567';
+		const account = generatePlexAccount({
+			id: 99,
+			config: { seed: 109 },
+			partialData: {
+				customAuthenticationToken: dialog.customAuthenticationToken,
+				isValidated: true,
+				subscriptionStatus: PlexSubscriptionStatus.PlexPass,
+			},
+		});
+		mock.onPost(PlexAccountPaths.validatePlexTokenEndpoint()).reply(200, generateResultDTO({ ...account, isUnAuthorized: false }));
+		mock.onPost(PlexAccountPaths.createPlexAccountEndpoint()).reply(201, generateResultDTO(account));
+		mock.onGet(PlexAccountPaths.getAllPlexAccountsEndpoint()).reply(200, generateResultDTO([account]));
+		mock.onGet(PlexServerPaths.getAllPlexServersEndpoint()).reply(200, generateResultDTO([]));
+		mock.onGet(PlexLibraryPaths.getAllPlexLibrariesEndpoint()).reply(200, generateResultDTO([]));
+
+		// Act
+		await subscribeSpyTo(dialog.validatePlexToken()).onComplete();
+		await subscribeSpyTo(dialog.saveAccount()).onComplete();
+
+		// Assert
+		expect(mock.history.post.map(request => request.url)).toEqual([
+			PlexAccountPaths.validatePlexTokenEndpoint(), PlexAccountPaths.createPlexAccountEndpoint(),
+		]);
+		expect(JSON.parse(mock.history.post[1]!.data)).toMatchObject({
+			customAuthenticationToken: 'manual-token-1234567',
+			subscriptionStatus: PlexSubscriptionStatus.PlexPass,
+		});
 	});
 
 	test.each([409, 422])('Should preserve an update draft after HTTP %i and close only after a successful retry', async (statusCode) => {

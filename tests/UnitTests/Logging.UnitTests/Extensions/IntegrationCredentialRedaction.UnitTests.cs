@@ -92,6 +92,7 @@ public class IntegrationCredentialRedactionUnitTests : BaseUnitTest
                 IsMain = true,
                 IsValidated = true,
                 ValidatedAt = new DateTime(2026, 10, 19, 0, 0, 0, DateTimeKind.Utc),
+                SubscriptionStatus = PlexSubscriptionStatus.None,
                 Uuid = "account-uuid",
                 PlexId = 41,
                 Email = "account@example.test",

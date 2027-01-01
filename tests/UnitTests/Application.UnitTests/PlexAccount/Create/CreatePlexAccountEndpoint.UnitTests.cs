@@ -18,6 +18,7 @@ public class CreatePlexAccountEndpointUnitTests
             IsMain = true,
             IsValidated = true,
             ValidatedAt = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc),
+            SubscriptionStatus = PlexSubscriptionStatus.None,
             Uuid = "external-id",
             PlexId = 123,
             Email = "user@example.test",
@@ -61,6 +62,7 @@ public class CreatePlexAccountEndpointUnitTests
             IsMain = newAccount.IsMain,
             IsValidated = newAccount.IsValidated,
             ValidatedAt = newAccount.ValidatedAt,
+            SubscriptionStatus = PlexSubscriptionStatus.RemoteWatchPass,
             Uuid = newAccount.Uuid,
             PlexId = newAccount.PlexId,
             Email = newAccount.Email,
@@ -102,7 +104,8 @@ public class CreatePlexAccountEndpointUnitTests
         createdAccount.Username.ShouldBe(newAccount.Username);
         createdAccount.IsValidated.ShouldBeTrue();
         createdAccount.ValidatedAt.ShouldBe(newAccount.ValidatedAt);
-        createdAccount.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.Unknown);
+        account.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.RemoteWatchPass);
+        createdAccount.SubscriptionStatus.ShouldBe(PlexSubscriptionStatus.RemoteWatchPass);
 
         Mock.Mock<ICommandExecutor>()
             .Verify(x => x.Send(It.IsAny<ValidatePlexTokenCommand>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -149,6 +152,7 @@ public class CreatePlexAccountEndpointUnitTests
             IsMain = newAccount.IsMain,
             IsValidated = newAccount.IsValidated,
             ValidatedAt = newAccount.ValidatedAt,
+            SubscriptionStatus = PlexSubscriptionStatus.None,
             Uuid = newAccount.Uuid,
             PlexId = newAccount.PlexId,
             Email = newAccount.Email,
