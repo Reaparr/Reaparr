@@ -185,7 +185,7 @@ public class DashPlexDownloadClientUnitTests : BaseUnitTest<DashPlexDownloadClie
                 }
             )
         );
-        using var attempt = new Activity("DashDownloadAttempt");
+        var attempt = new Activity("DashDownloadAttempt");
         Mock.Mock<ITelemetry>()
             .Setup(x => x.StartDashDownloadAttempt(It.IsAny<DownloadTaskFileBase>(), It.IsAny<long>()))
             .Callback<DownloadTaskFileBase, long>(

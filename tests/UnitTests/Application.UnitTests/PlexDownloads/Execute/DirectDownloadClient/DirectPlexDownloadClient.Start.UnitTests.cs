@@ -1138,7 +1138,7 @@ public class DirectPlexDownloadClientStartUnitTests : BaseUnitTest<DirectPlexDow
     {
         // Arrange
         SetupSuccessfulDownload();
-        using var attempt = new System.Diagnostics.Activity("DirectDownloadAttempt");
+        var attempt = new Activity("DirectDownloadAttempt");
         Mock.Mock<ITelemetry>()
             .Setup(x =>
                 x.StartDirectDownloadAttempt(

@@ -292,7 +292,8 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                     var started = Stopwatch.GetTimestamp();
                     long attemptBytesReceived = 0;
                     double? firstProgressMs = null;
-                    var resumedBytes = attemptActivity is null ? 0 : snapshot?.Chunks.Sum(chunk => chunk.Position) ?? 0;
+                    var trackAttempt = attemptActivity is not null;
+                    var resumedBytes = trackAttempt ? snapshot?.Chunks.Sum(chunk => chunk.Position) ?? 0 : 0;
                     var progressGate = new Lock();
                     var writer = (Pending: (DownloadProgressChangedEventArgs?)null, Completed: false);
                     void OnProgress(object? sender, DownloadProgressChangedEventArgs args)
@@ -302,7 +303,7 @@ public class DirectPlexDownloadClient : IPlexDownloadClient
                             if (writer.Completed)
                                 return;
                             writer.Pending = args;
-                            if (attemptActivity is null)
+                            if (!trackAttempt)
                                 return;
                             if (args.ReceivedBytesSize < resumedBytes)
                                 resumedBytes = 0;
