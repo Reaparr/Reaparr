@@ -179,6 +179,7 @@ public class DownloadJob : IJob
                     : failure.Has404NotFoundError() || DashPlexDownloadClient.IsStreamRejected(failure)
                         ? DownloadStatus.SourceUnavailable
                     : failure.IsServerUnreachable() ? DownloadStatus.ServerUnreachable
+                    : failure.HasException<JsonException>() ? DownloadStatus.Paused
                     : DownloadStatus.DownloadClientError;
                 await FinishClientAsync(initialStatus, initialRevision, failure, status);
                 return failure;
@@ -354,6 +355,8 @@ public class DownloadJob : IJob
                     )
                         ? DownloadStatus.SourceUnavailable
                     : startResult.IsServerUnreachable() ? DownloadStatus.ServerUnreachable
+                    : clientType == PlexDownloadClientType.Dash && startResult.HasException<JsonException>()
+                        ? DownloadStatus.Paused
                     : DownloadDirectoryAccessDeniedError.IsAccessDenied(startResult) ? DownloadStatus.Paused
                     : startResult.HasError<DownloadDirectoryInvalidPathError>() ? DownloadStatus.Paused
                     : startResult.HasError<DownloadDirectoryStorageError>() || startResult.HasStorageError()

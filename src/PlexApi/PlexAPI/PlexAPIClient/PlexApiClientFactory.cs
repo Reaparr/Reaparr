@@ -248,9 +248,11 @@ public class PlexApiClientFactory : IPlexApiClientFactory
 
         switch (flag.ToString())
         {
+            case "false":
             case "0":
                 metadata[property] = false;
                 return true;
+            case "true":
             case "1":
                 metadata[property] = true;
                 return true;

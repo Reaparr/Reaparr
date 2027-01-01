@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using Quartz;
+using Serilog.Events;
+using Serilog.Sinks.TestCorrelator;
 
 namespace Reaparr.Application.UnitTests;
 
@@ -143,6 +145,7 @@ public class CheckAllConnectionsStatusByPlexServerJobUnitTests : BaseUnitTest<Ch
             .Returns(Task.CompletedTask);
         var dispatchedCommands = new List<CheckAllConnectionsStatusByPlexServerCommand>();
         var offline = new PlexServerOfflineError("Plex server is unavailable");
+        using var logContext = TestCorrelator.CreateContext();
         Mock.Mock<ICommandExecutor>()
             .Setup(x => x.Send(It.IsAny<CheckAllConnectionsStatusByPlexServerCommand>(), It.IsAny<CancellationToken>()))
             .Returns<ICommand<Result<List<PlexServerStatus>>>, CancellationToken>(
@@ -187,6 +190,7 @@ public class CheckAllConnectionsStatusByPlexServerJobUnitTests : BaseUnitTest<Ch
                 Times.Exactly(plexServerIds.Count)
             );
         dispatchedCommands.Select(command => command.PlexServerId).Order().ShouldBe(plexServerIds);
+        TestCorrelator.GetLogEventsFromCurrentContext().Where(e => e.Level >= LogEventLevel.Warning).ShouldBeEmpty();
     }
 
     [Test]

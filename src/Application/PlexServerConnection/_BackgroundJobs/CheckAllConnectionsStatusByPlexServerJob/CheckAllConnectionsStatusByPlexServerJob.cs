@@ -72,7 +72,8 @@ public class CheckAllConnectionsStatusByPlexServerJob : IJob
                 var terminalResults = connectionResults.Where(x => x.IsCancelledOrFailed).ToList();
                 foreach (var terminalResult in terminalResults)
                 {
-                    terminalResult.LogIfFailed();
+                    if (terminalResult.Errors is not [PlexServerOfflineError])
+                        terminalResult.LogIfFailed();
                     _telemetry.CaptureErrors(terminalResult, TelemetryActivity.ScheduledConnectionCheck);
                 }
 

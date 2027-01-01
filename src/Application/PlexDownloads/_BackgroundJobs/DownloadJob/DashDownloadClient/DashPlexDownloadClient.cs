@@ -97,11 +97,13 @@ public class DashPlexDownloadClient : IPlexDownloadClient
 
         if (downloadUrlResult.IsFailed)
         {
+            var failure = downloadUrlResult.ToResult();
             var status =
-                downloadUrlResult.HasPlex401UnauthorizedError() ? DownloadStatus.AuthError
-                : downloadUrlResult.ToResult().IsServerUnreachable() ? DownloadStatus.ServerUnreachable
+                failure.HasPlex401UnauthorizedError() ? DownloadStatus.AuthError
+                : failure.IsServerUnreachable() ? DownloadStatus.ServerUnreachable
+                : failure.HasException<JsonException>() ? DownloadStatus.Paused
                 : DownloadStatus.SourceUnavailable;
-            return await FailAsync(status, downloadUrlResult.ToResult());
+            return await FailAsync(status, failure);
         }
 
         // Ensure the download directory exists and has enough disk space

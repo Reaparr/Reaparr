@@ -45,7 +45,14 @@ public static class PlexApiResponseExtensions
             && result.Errors[0] is ExceptionalError { Exception: JsonException exception }
         )
         {
-            Result.Try(() => LogJsonFailure(receivedResponse, exception, typeof(T))).LogIfFailed();
+            _log.Here()
+                .Error(
+                    "Plex JSON deserialization failed for {ResponseType} at line {JsonLine}, byte {JsonBytePosition}; response length {ResponseLength}",
+                    typeof(T).FullName,
+                    exception.LineNumber,
+                    exception.BytePositionInLine,
+                    receivedResponse.RawContent.Length
+                );
             return result;
         }
 
@@ -75,44 +82,6 @@ public static class PlexApiResponseExtensions
         return ClassifyException(result);
     }
 
-    private static void LogJsonFailure(IApiResponse response, JsonException exception, Type responseType)
-    {
-        var json = response.RawContent;
-        var lineStart = 0;
-        for (long line = 0; line < exception.LineNumber.GetValueOrDefault(); line++)
-        {
-            var newline = json.IndexOf('\n', lineStart);
-            if (newline < 0)
-                break;
-            lineStart = newline + 1;
-        }
-
-        var bytePosition = exception.BytePositionInLine.GetValueOrDefault();
-        var position = lineStart;
-        foreach (var rune in json.AsSpan(lineStart).EnumerateRunes())
-        {
-            bytePosition -= rune.Utf8SequenceLength;
-            if (bytePosition < 0 || rune.Value == '\n')
-                break;
-            position += rune.Utf16SequenceLength;
-        }
-        var start = Math.Max(0, position - 256);
-        var excerpt = json.Substring(start, Math.Min(512, json.Length - start));
-        _log.Here()
-            .Error(
-                exception,
-                "Plex JSON deserialization failed for {ResponseType} at {OperationPath}: JSON path {JsonPath}, line {JsonLine}, byte {JsonBytePosition}. Response length {ResponseLength}; excerpt starts at character {ExcerptStart}: {JsonExcerpt}",
-                responseType.FullName,
-                response.RequestUri?.AbsolutePath ?? response.Path,
-                exception.Path,
-                exception.LineNumber,
-                exception.BytePositionInLine,
-                json.Length,
-                start,
-                excerpt
-            );
-    }
-
     private static bool IsBadGatewayOrHtmlSuccess(IApiResponse response) =>
         string.Equals(
             response.ContentHeaders.ContentType?.MediaType,
@@ -129,24 +98,25 @@ public static class PlexApiResponseExtensions
         {
             // A timed-out request has no authoritative response and is not an unexpected exception.
             Polly.Timeout.TimeoutRejectedException or TaskCanceledException { InnerException: TimeoutException } =>
-                ResultExtensions.Create408RequestTimeoutError("Plex request timed out").ToResult<T>().LogWarning(),
+                LogTransport(ResultExtensions.Create408RequestTimeoutError("Plex request timed out").ToResult<T>()),
             OperationCanceledException oce when oce.CancellationToken.IsCancellationRequested => ResultExtensions
                 .TaskIsCancelled(nameof(ToResponse))
                 .ToResult<T>()
                 .LogWarning(),
-            OperationCanceledException => ResultExtensions
-                .Create408RequestTimeoutError("Plex request timed out")
-                .ToResult<T>()
-                .LogWarning(),
+            OperationCanceledException => LogTransport(
+                ResultExtensions.Create408RequestTimeoutError("Plex request timed out").ToResult<T>()
+            ),
             HttpRequestException httpException
-                when TryGetExpectedTransportErrorMessage(httpException, out var transportMessage) => Result
-                .Fail<T>(transportMessage)
-                .Add502BadGatewayError()
-                .LogWarning(),
+                when TryGetExpectedTransportErrorMessage(httpException, out var transportMessage) => LogTransport(
+                Result.Fail<T>(transportMessage).Add502BadGatewayError()
+            ),
             HttpRequestException => result.Add502BadGatewayError().LogWarning(),
             // JsonException and unexpected failures stay unmapped (non-502) and are logged as errors.
             _ => result.LogError(),
         };
+
+        static Result<T> LogTransport(Result<T> failure) =>
+            typeof(T) == typeof(OpenPlexApi.Model.IdentityResponse) ? failure.LogDebug() : failure.LogWarning();
     }
 
     private static Result ClassifyException(Result result)
