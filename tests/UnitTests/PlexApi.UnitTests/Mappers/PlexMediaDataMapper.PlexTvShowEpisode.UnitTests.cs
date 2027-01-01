@@ -24,6 +24,30 @@ public class PlexMediaDataMapperPlexTvShowEpisodeUnitTests : BaseUnitTest
     }
 
     [Test]
+    public void ShouldPreservePartOrderAndTotalSize_WhenAnEpisodeHasMultipleVersions()
+    {
+        // Arrange
+        var source = FakeData.GetLibraryMediaItemDTO(new Seed(628104), mediaType: PlexMediaType.Episode).Generate();
+        var media = source.Media.ShouldHaveSingleItem();
+        var part = media.Parts.ShouldHaveSingleItem();
+        source.Media[0] = media with
+        {
+            Id = 10,
+            Parts = [part with { Id = 11, Size = 100 }, part with { Id = 12, Size = 200 }],
+        };
+        source.Media.Add(media with { Id = 20, Parts = [part with { Id = 21, Size = 400 }] });
+
+        // Act
+        var episode = source.ToPlexTvShowEpisode();
+
+        // Assert
+        episode.MediaSize.ShouldBe(700L);
+        episode
+            .MediaDataList.Select(x => (x.PlexApiMediaId, x.PlexApiPartId, x.Size))
+            .ShouldBe([(10L, 11L, 100L), (10L, 12L, 200L), (20L, 21L, 400L)]);
+    }
+
+    [Test]
     public void ShouldConsumeFromTailIncrementallyAndPreserveExistingTargetOrder_WhenConsumingIntoTarget()
     {
         // Arrange

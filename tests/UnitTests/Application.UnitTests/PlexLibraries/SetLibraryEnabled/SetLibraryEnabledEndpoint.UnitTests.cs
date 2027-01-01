@@ -59,6 +59,62 @@ public class SetLibraryEnabledEndpointUnitTests
     }
 
     [Test]
+    [Arguments(false, 503)]
+    [Arguments(true, 409)]
+    public async Task ShouldKeepLibraryAndMedia_WhenCancellationFailsOrAnotherSyncStarts(bool cancelled, int statusCode)
+    {
+        // Arrange
+        await SetupDatabase(73321, config =>
+        {
+            config.PlexMovieLibraryCount = 1;
+            config.MovieCount = 1;
+        });
+        var db = IDbContext;
+        var library = await db.PlexLibraries.SingleAsync(CancellationToken);
+        var movieId = await db.PlexMovies.Select(x => x.Id).SingleAsync(CancellationToken);
+        db.LibrarySyncJobQueues.Add(
+            new LibrarySyncJobQueue
+            {
+                PlexServerId = library.PlexServerId,
+                PlexLibraryId = library.Id,
+                Priority = 1,
+                CreatedAt = DateTime.UnixEpoch,
+                Status = LibrarySyncJobStatus.Processing,
+            }
+        );
+        await db.SaveChangesAsync(CancellationToken);
+        Mock.SetupCommand(() => new CancelLibrarySyncJobCommand(library.Id, false))
+            .ReturnsAsync(
+                cancelled ? Result.Ok() : ResultExtensions.Create503ServiceUnavailableResult("Sync still running")
+            )
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestEndpointHandleAsync(
+            new SetLibraryEnabledRequest { PlexLibraryId = library.Id, IsEnabled = false }
+        );
+
+        // Assert
+        result.StatusCode.ShouldBe(statusCode);
+        var response = result.Response.ShouldNotBeNull();
+        response.IsSuccess.ShouldBeFalse();
+        response.Errors.Count.ShouldBe(1);
+        (await db.PlexLibraries.Select(x => x.Id).SingleAsync(CancellationToken)).ShouldBe(library.Id);
+        (await db.PlexMovies.Select(x => x.Id).SingleAsync(CancellationToken)).ShouldBe(movieId);
+        var active = await db.LibrarySyncJobQueues.SingleAsync(CancellationToken);
+        (active.PlexLibraryId, active.CreatedAt, active.Status).ShouldBe(
+            (library.Id, DateTime.UnixEpoch, LibrarySyncJobStatus.Processing)
+        );
+        Mock.Mock<ICommandExecutor>().Verify();
+        Mock.Mock<ICommandExecutor>()
+            .Verify(
+                x => x.Send(It.IsAny<QueueMediaOverviewRebuildCommand>(), It.IsAny<CancellationToken>()),
+                Times.Never()
+            );
+        Mock.Mock<INotificationHubService>().VerifyNoOtherCalls();
+    }
+
+    [Test]
     public async Task ShouldDisablePhotoLibraryByClearingCatalogAndDescendantsWhileRetainingRoots()
     {
         // Arrange

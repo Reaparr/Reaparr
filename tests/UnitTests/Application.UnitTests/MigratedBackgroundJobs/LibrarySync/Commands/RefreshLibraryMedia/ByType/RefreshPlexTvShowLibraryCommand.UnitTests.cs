@@ -527,6 +527,7 @@ public class RefreshPlexTvShowLibraryCommandUnitTests : BaseUnitTest<RefreshPlex
         season.ParentGuid = testLibrary.TvShows.First().Guid;
         season.ParentKey = testLibrary.TvShows.First().PlexApiRatingKey;
         season.Episodes.Clear();
+        season.Year = 0;
 
         const long episodeSize = 100_000_000L;
         const int episodeDuration = 3600;
@@ -536,12 +537,14 @@ public class RefreshPlexTvShowLibraryCommandUnitTests : BaseUnitTest<RefreshPlex
         ep1.ParentKey = season.PlexApiRatingKey;
         ep1.MediaSize = episodeSize;
         ep1.Duration = episodeDuration;
+        ep1.Year = 2024;
 
         var ep2 = FakeData.GetPlexTvShowEpisode(seed).Generate(1).First();
         ep2.ParentGuid = season.Guid;
         ep2.ParentKey = season.PlexApiRatingKey;
         ep2.MediaSize = episodeSize;
         ep2.Duration = episodeDuration;
+        ep2.Year = 2023;
 
         SetupCommandExecutorForMedia([season], [ep1, ep2]);
 
@@ -563,6 +566,7 @@ public class RefreshPlexTvShowLibraryCommandUnitTests : BaseUnitTest<RefreshPlex
         var builtSeason = tvShow.Seasons.First();
 
         builtSeason.Episodes.Count.ShouldBe(2);
+        builtSeason.Year.ShouldBe(2023);
         builtSeason.MediaSize.ShouldBe(episodeSize * 2);
         builtSeason.Duration.ShouldBe(episodeDuration * 2);
         builtSeason.ChildCount.ShouldBe(2);

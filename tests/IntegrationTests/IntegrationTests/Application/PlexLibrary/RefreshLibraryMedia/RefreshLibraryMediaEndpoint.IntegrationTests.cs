@@ -534,22 +534,136 @@ public class RefreshLibraryMediaEndpointIntegrationTests : BaseIntegrationTests
             .Skip(1)
             .Select(x => (x.Type, x.Count))
             .Order()
-            .ShouldBe([
-                ("2", false),
-                ("2", true),
-                ("2", true),
-                ("3", false),
-                ("3", true),
-                ("3", true),
-                ("4", false),
-                ("4", true),
-                ("4", true),
-            ]);
+            .ShouldBe([("2", false), ("2", true), ("3", false), ("3", true), ("4", false), ("4", true)]);
         var storedShow = catalog.TvShows.Single();
         storedShow.PlexApiRatingKey.ShouldBe(int.Parse(show.RatingKey!));
         var storedSeason = storedShow.Seasons.Single();
         storedSeason.PlexApiRatingKey.ShouldBe(int.Parse(season.RatingKey!));
         storedSeason.Episodes.Single().PlexApiRatingKey.ShouldBe(int.Parse(episode.RatingKey!));
+    }
+
+    [Test]
+    public async Task ShouldRemoveQueuedAndRunningSyncsAndFinishNextLibrary_WhenLibrariesAreDisabled()
+    {
+        // Arrange
+        var seed = new Seed(8935);
+        using var container = await CreateContainer(seed, config =>
+        {
+            config.DatabaseOptions = database =>
+            {
+                database.PlexAccountCount = 1;
+                database.PlexServerCount = 1;
+                database.PlexMovieLibraryCount = 3;
+                database.MovieCount = 0;
+            };
+            config.BaseMockHttpClientOptions = plex =>
+            {
+                plex.GenerateFromDatabase = true;
+                plex.MoviesPerLibraryCount = 2;
+            };
+            config.HttpClientOptions = (http, _) => http.SetupIdentityRequest(seed);
+        });
+        var contexts = container.Resolve<IReaparrDbContextFactory>();
+        using var db = await contexts.CreateAsync();
+        var libraries = await db.PlexLibraries.OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var running = libraries[0];
+        var queued = libraries[1];
+        var next = libraries[2];
+        libraries.ShouldAllBe(x => x.PlexServerId == running.PlexServerId && x.IsEnabled);
+        using var client = container.GetApiClient();
+        await client.SignIn();
+        var started = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var page = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var http = container.Resolve<Mock<HttpMessageHandler>>();
+        http.SetupRequest(HttpMethod.Get, request =>
+                request.RequestUri!.AbsolutePath == $"/library/sections/{running.Key}/all"
+                && request.ParseQueryToDictionary()["X-Plex-Container-Size"] != "0"
+            )
+            .Returns(
+                (HttpRequestMessage _, CancellationToken ct) =>
+                {
+                    started.TrySetResult(ct);
+                    return page.Task.WaitAsync(ct);
+                }
+            );
+        var executor = container.Resolve<ICommandExecutor>();
+        try
+        {
+            var first = await executor.Send(
+                new QueueLibrarySyncJobCommand([running.Id], ForceLibrarySync: true),
+                CancellationToken
+            );
+            first.IsSuccess.ShouldBeTrue();
+            first.Errors.Count.ShouldBe(0);
+            var requestToken = await started.Task.WaitAsync(TimeSpan.FromSeconds(10), CancellationToken);
+            var pending = await executor.Send(
+                new QueueLibrarySyncJobCommand([queued.Id, next.Id], ForceLibrarySync: true),
+                CancellationToken
+            );
+            pending.IsSuccess.ShouldBeTrue();
+            pending.Errors.Count.ShouldBe(0);
+            var jobs = await db.LibrarySyncJobQueues.OrderBy(x => x.PlexLibraryId).ToListAsync(CancellationToken);
+            jobs.Select(x => (x.PlexLibraryId, x.Status))
+                .ShouldBe([
+                    (running.Id, LibrarySyncJobStatus.Processing),
+                    (queued.Id, LibrarySyncJobStatus.Queued),
+                    (next.Id, LibrarySyncJobStatus.Queued),
+                ]);
+
+            // Act
+            foreach (var library in new[] { queued, running })
+            {
+                requestToken.IsCancellationRequested.ShouldBeFalse();
+                var disable = await client.PUTAsync<
+                    SetLibraryEnabledEndpoint,
+                    SetLibraryEnabledRequest,
+                    ResultDTO<PlexLibraryDTO>
+                >(new SetLibraryEnabledRequest { PlexLibraryId = library.Id, IsEnabled = false });
+                disable.Response.StatusCode.ShouldBe(HttpStatusCode.OK);
+                disable.Result.IsSuccess.ShouldBeTrue();
+                disable.Result.Errors.Count.ShouldBe(0);
+                var disabled = disable.Result.Value.ShouldNotBeNull();
+                (disabled.Id, disabled.IsEnabled).ShouldBe((library.Id, false));
+                using var current = await contexts.CreateAsync();
+                (
+                    await current
+                        .LibrarySyncJobQueues.Where(x => x.PlexLibraryId == library.Id)
+                        .ToListAsync(CancellationToken)
+                ).ShouldBeEmpty();
+            }
+
+            // Assert
+            requestToken.IsCancellationRequested.ShouldBeTrue();
+            var key = LibrarySyncJob.GetJobKey(running.PlexServerId, running.Id, jobs[0].CreatedAt);
+            (await container.BackgroundJobScheduler.IsJobScheduledOrExecuting(key, CancellationToken)).ShouldBeFalse();
+            await WaitForDatabaseConditionAsync(async () =>
+            {
+                using var current = await contexts.CreateAsync();
+                return await current.LibrarySyncJobQueues.AnyAsync(
+                    x => x.PlexLibraryId == next.Id && x.CompletedAt != null,
+                    CancellationToken
+                );
+            });
+            using var after = await contexts.CreateAsync();
+            var completed = await after.LibrarySyncJobQueues.SingleAsync(CancellationToken);
+            (completed.PlexLibraryId, completed.CreatedAt, completed.Status).ShouldBe(
+                (next.Id, jobs[2].CreatedAt, LibrarySyncJobStatus.Completed),
+                completed.ErrorMessage
+            );
+            (await after.PlexLibraries.Select(x => x.Id).ToListAsync(CancellationToken)).ShouldBe([next.Id]);
+            (await after.PlexMovies.Select(x => x.PlexLibraryId).ToListAsync(CancellationToken)).ShouldBe([
+                next.Id,
+                next.Id,
+            ]);
+            http.Invocations.SelectMany(call => call.Arguments)
+                .OfType<HttpRequestMessage>()
+                .Where(request => request.RequestUri!.AbsolutePath == $"/library/sections/{queued.Key}/all")
+                .ShouldBeEmpty();
+        }
+        finally
+        {
+            page.TrySetCanceled(CancellationToken);
+        }
     }
 
     [Test]
@@ -722,7 +836,7 @@ public class RefreshLibraryMediaEndpointIntegrationTests : BaseIntegrationTests
             .OfType<HttpRequestMessage>()
             .Where(request => request.RequestUri!.AbsolutePath == $"/library/sections/{library.Key}/all")
             .Select(request => (request.Method, request.ParseQueryToDictionary()["X-Plex-Container-Size"] == "0"))
-            .ShouldBe([(HttpMethod.Get, true), (HttpMethod.Get, true), (HttpMethod.Get, false)]);
+            .ShouldBe([(HttpMethod.Get, true), (HttpMethod.Get, false)]);
     }
 
     private async Task<int> GetRssTotal(HttpClient client, string url)

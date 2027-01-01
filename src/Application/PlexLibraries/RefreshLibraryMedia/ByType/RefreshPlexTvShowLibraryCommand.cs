@@ -197,7 +197,26 @@ public class RefreshPlexTvShowLibraryCommandHandler
     )
     {
         var invalidSeasonCount = rawSeasonData.Count(x => x.ParentKey <= 0 && x.ParentGuid is null);
-        var invalidEpisodeCount = rawEpisodesData.Count(x => x.ParentKey <= 0 && x.ParentGuid is null);
+        var invalidEpisodeCount = 0;
+        var episodesBySeasonKey = new Dictionary<int, List<PlexTvShowEpisode>>(rawSeasonData.Count);
+        var episodesBySeasonGuid = new Dictionary<string, List<PlexTvShowEpisode>>();
+        foreach (var episode in rawEpisodesData)
+        {
+            if (episode.ParentKey > 0)
+            {
+                if (!episodesBySeasonKey.TryGetValue(episode.ParentKey, out var group))
+                    episodesBySeasonKey.Add(episode.ParentKey, group = []);
+                group.Add(episode);
+            }
+            else if (episode.ParentGuid is { } guid)
+            {
+                if (!episodesBySeasonGuid.TryGetValue(guid, out var group))
+                    episodesBySeasonGuid.Add(guid, group = []);
+                group.Add(episode);
+            }
+            else
+                invalidEpisodeCount++;
+        }
         if (invalidSeasonCount > 0)
             _log.Here()
                 .Warning(
@@ -221,11 +240,8 @@ public class RefreshPlexTvShowLibraryCommandHandler
             .Where(x => x.ParentKey <= 0 && x.ParentGuid != null)
             .GroupBy(x => x.ParentGuid!)
             .ToDictionary(x => x.Key, x => x.ToList());
-        var episodesBySeasonKey = rawEpisodesData.Where(x => x.ParentKey > 0).ToLookup(x => x.ParentKey);
-        var episodesBySeasonGuid = rawEpisodesData
-            .Where(x => x.ParentKey <= 0 && x.ParentGuid != null)
-            .GroupBy(x => x.ParentGuid!)
-            .ToDictionary(x => x.Key, x => x.ToList());
+        var unresolvedSeasonCount = 0;
+        var unresolvedEpisodeCount = 0;
 
         foreach (var plexTvShow in rawTvShowData)
         {
@@ -245,18 +261,24 @@ public class RefreshPlexTvShowLibraryCommandHandler
                 plexTvShowSeason.TvShow = plexTvShow;
 
                 // Retrieve and assign episodes for this season.
-                var episodes = episodesBySeasonKey[plexTvShowSeason.PlexApiRatingKey].ToList();
+                var episodes = episodesBySeasonKey.GetValueOrDefault(plexTvShowSeason.PlexApiRatingKey) ?? [];
                 if (episodesBySeasonGuid.Remove(plexTvShowSeason.Guid, out var legacyEpisodes))
                     episodes.AddRange(legacyEpisodes);
 
-                // Set library ID in each episode
-                episodes.ForEach(
-                    (x) =>
-                    {
-                        x.PlexLibraryId = plexLibrary.Id;
-                        x.PlexServerId = plexLibrary.PlexServerId;
-                    }
-                );
+                long mediaSize = 0;
+                var duration = 0;
+                var earliestYear = 0;
+                foreach (var episode in episodes)
+                {
+                    episode.PlexLibraryId = plexLibrary.Id;
+                    episode.PlexServerId = plexLibrary.PlexServerId;
+                    mediaSize = checked(mediaSize + episode.MediaSize);
+                    duration = checked(duration + episode.Duration);
+                    if (episode.EpisodeNumber < 0)
+                        unresolvedEpisodeCount++;
+                    if (episode.Year > 0 && (earliestYear == 0 || episode.Year < earliestYear))
+                        earliestYear = episode.Year;
+                }
 
                 plexTvShowSeason.Episodes = episodes;
                 plexTvShowSeason.ChildCount = episodes.Count;
@@ -280,12 +302,13 @@ public class RefreshPlexTvShowLibraryCommandHandler
                             );
                 }
 
-                // Set the season's year based on the first episode's year
-                if (plexTvShowSeason.Year == 0 && episodes.Any())
-                    plexTvShowSeason.Year = episodes.First().Year;
+                if (plexTvShowSeason.SeasonNumber < 0)
+                    unresolvedSeasonCount++;
+                if (plexTvShowSeason.Year == 0)
+                    plexTvShowSeason.Year = earliestYear;
 
-                plexTvShowSeason.MediaSize = episodes.Sum(x => x.MediaSize);
-                plexTvShowSeason.Duration = episodes.Sum(x => x.Duration);
+                plexTvShowSeason.MediaSize = mediaSize;
+                plexTvShowSeason.Duration = duration;
             }
 
             plexTvShow.MediaSize = plexTvShow.Seasons.Sum(x => x.MediaSize);
@@ -293,11 +316,6 @@ public class RefreshPlexTvShowLibraryCommandHandler
             plexTvShow.GrandChildCount = plexTvShow.Seasons.Sum(x => x.ChildCount);
         }
 
-        var unresolvedSeasonCount = rawTvShowData.SelectMany(x => x.Seasons).Count(x => x.SeasonNumber < 0);
-        var unresolvedEpisodeCount = rawTvShowData
-            .SelectMany(x => x.Seasons)
-            .SelectMany(x => x.Episodes)
-            .Count(x => x.EpisodeNumber < 0);
         if (unresolvedSeasonCount > 0 || unresolvedEpisodeCount > 0)
             _log.Here()
                 .Warning(
