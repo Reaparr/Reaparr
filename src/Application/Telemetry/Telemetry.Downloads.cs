@@ -40,10 +40,23 @@ public sealed partial class Telemetry
     }
 
     /// <inheritdoc/>
-    public void DownloadCreationProcessed(CreateDownloadTasksRequest request, Result<DownloadTaskCreationReport> result)
+    public void DownloadCreationProcessed(
+        CreateDownloadTasksRequest request,
+        Result<DownloadTaskCreationReport> result,
+        string origin
+    )
     {
+        if (!IsEnabled)
+            return;
+
+        var surface = origin switch
+        {
+            "overview" or "search" or "details" or "library_comparison" or "photos" or "music" => origin,
+            _ => "unknown",
+        };
         var properties = new Dictionary<string, object>
         {
+            [TelemetryProperty.Downloads.Origin] = surface,
             [TelemetryProperty.Outcome] = Outcome(result, result.IsSuccess && result.Value.Total == 0),
             [TelemetryProperty.Downloads.SelectedCount] = request.DownloadMedias.Sum(x => x.MediaIds.Count),
             [TelemetryProperty.Downloads.SelectionCount] = request.DownloadMedias.Count,
@@ -77,6 +90,20 @@ public sealed partial class Telemetry
         }
 
         _ = Capture(TelemetryEvent.DownloadCreationProcessed, properties);
+
+        // Single-root creation already carries the join key. Bulk requests stay one creation event.
+        if (result.IsSuccess && result.Value.RootTaskIds.Length > 1 && surface != "unknown")
+        {
+            foreach (var rootId in result.Value.RootTaskIds)
+                Capture(
+                    TelemetryEvent.DownloadRootAttributed,
+                    new Dictionary<string, object>
+                    {
+                        [TelemetryProperty.TaskId] = rootId,
+                        [TelemetryProperty.Downloads.Origin] = surface,
+                    }
+                );
+        }
     }
 
     /// <inheritdoc/>
@@ -374,4 +401,16 @@ public sealed partial class Telemetry
             [TelemetryProperty.ServerId] = taskKey.PlexServerId,
             [TelemetryProperty.LibraryId] = taskKey.PlexLibraryId,
         };
+
+    /// <inheritdoc />
+    public void ScheduleEnforcementChanged(int serverId, bool isCustom, TelemetryAction action) =>
+        Capture(
+            TelemetryEvent.ScheduleEnforcementChanged,
+            new Dictionary<string, object>
+            {
+                [TelemetryProperty.ServerId] = serverId,
+                [TelemetryProperty.Downloads.ScheduleScope] = isCustom ? "server" : "global",
+                [TelemetryProperty.Action] = action.ToString(),
+            }
+        );
 }

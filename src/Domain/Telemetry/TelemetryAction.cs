@@ -22,4 +22,8 @@ public enum TelemetryAction
     Alias,
     Preferred,
     DefaultDestination,
+    Blocked,
+    Released,
+    Throttled,
+    LimitRemoved,
 }

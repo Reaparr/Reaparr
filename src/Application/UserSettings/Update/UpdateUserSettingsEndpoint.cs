@@ -99,6 +99,7 @@ public class UpdateUserSettingsEndpoint : Endpoint<UpdateUserSettingsEndpointReq
         await _updateGate.WaitAsync(ct);
         try
         {
+            var wasInSetup = _userSettings.GeneralSettings.FirstTimeSetup;
             var settings = req.SettingsModelDto!.ToModel(_userSettings);
 
             var timeZoneChanged = _userSettings.DateTimeSettings.TimeZone != settings.DateTimeSettings.TimeZone;
@@ -116,6 +117,8 @@ public class UpdateUserSettingsEndpoint : Endpoint<UpdateUserSettingsEndpointReq
                 .ShareUsageAndErrorReports;
             _userSettings.UpdateSettings(settings);
             await _telemetry.SetTelemetryEnabledAsync(requestedTelemetry);
+            if (wasInSetup && !_userSettings.GeneralSettings.FirstTimeSetup)
+                _telemetry.SetupCompleted();
 
             // Both adding a restriction and removing one must interrupt the queue's current wait.
             if ((globalChanged || timeZoneChanged) && (HasPauses(previous) || HasPauses(updated)))

@@ -39,6 +39,9 @@ public partial interface ITelemetry
     /// </summary>
     void NotificationsCleared(int deletedCount);
 
+    /// <summary>A destination delivery, with no status when transport failed before receiving headers.</summary>
+    void NotificationDeliveryFinished(NotificationTransport transport, NotificationEvent eventType, int? statusCode);
+
     /// <summary>
     /// Records completion of an application update download.
     /// </summary>

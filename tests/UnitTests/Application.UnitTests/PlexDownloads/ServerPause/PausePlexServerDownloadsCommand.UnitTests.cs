@@ -140,13 +140,18 @@ public class PausePlexServerDownloadsCommandUnitTests : BaseCommandUnitTest<Paus
             .ReturnsAsync([key])
             .Verifiable(Times.Once());
         Mock.Mock<ICommandExecutor>()
-            .Setup(x => x.Send(new PauseDownloadTaskCommand(key.Id, true) { DownloadOnly = true }, CancellationToken))
+            .Setup(x =>
+                x.Send(
+                    new PauseDownloadTaskCommand(key.Id, true) { DownloadOnly = true, IsCustomSchedule = false },
+                    CancellationToken
+                )
+            )
             .ReturnsAsync(Result.Ok())
             .Verifiable(Times.Once());
 
         // Act
         var result = await TestHandlerExecuteAsync(
-            new PausePlexServerDownloadsCommand(key.PlexServerId) { Scheduled = true }
+            new PausePlexServerDownloadsCommand(key.PlexServerId) { IsCustomSchedule = false }
         );
 
         // Assert

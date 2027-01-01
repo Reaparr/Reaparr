@@ -45,6 +45,7 @@ public class DownloadQueue : IDownloadQueue
 
     private readonly ConcurrentDictionary<Guid, DateTimeOffset> _retryCooldownUntil = new();
     private readonly Dictionary<int, DateTimeOffset> _serverChecksAt = new();
+    private readonly Dictionary<int, bool> _scheduleHolds = new();
     private readonly ConcurrentDictionary<Guid, (int ServerId, long DataReceived, TimeSpan Delay)> _retryBackoff =
         new();
 
@@ -239,17 +240,30 @@ public class DownloadQueue : IDownloadQueue
         var server = await serverQuery.SingleOrDefaultAsync(CancellationToken.None);
         _serverChecksAt.Remove(plexServerId, out var previousCheck);
         if (server is null)
+        {
+            _scheduleHolds.Remove(plexServerId);
             return Result.Ok();
+        }
 
         var plexServerName = server.Name;
         var schedule = _calendar.GetQueueState(server.MachineIdentifier, server.LocationTimeZone);
         // Arm both edges, including when a job is already running or there is nothing to download.
         if (schedule.NextChangeAt is { } transition)
             _serverChecksAt[plexServerId] = transition;
+        if (
+            _scheduleHolds.TryGetValue(plexServerId, out var custom)
+            && (!schedule.IsPaused || custom != schedule.IsCustom)
+        )
+        {
+            _scheduleHolds.Remove(plexServerId);
+            _telemetry.ScheduleEnforcementChanged(plexServerId, custom, TelemetryAction.Released);
+        }
         if (schedule.IsPaused)
         {
+            if (_scheduleHolds.TryAdd(plexServerId, schedule.IsCustom))
+                _telemetry.ScheduleEnforcementChanged(plexServerId, schedule.IsCustom, TelemetryAction.Blocked);
             var paused = await _commandExecutor.Send(
-                new PausePlexServerDownloadsCommand(plexServerId) { Scheduled = true },
+                new PausePlexServerDownloadsCommand(plexServerId) { IsCustomSchedule = schedule.IsCustom },
                 cancellationToken
             );
             if (paused.IsCancelledOrFailed && !cancellationToken.IsCancellationRequested)

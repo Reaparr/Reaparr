@@ -106,6 +106,26 @@ public sealed partial class Telemetry
     }
 
     /// <inheritdoc/>
+    public void NotificationDeliveryFinished(
+        NotificationTransport transport,
+        NotificationEvent eventType,
+        int? statusCode
+    )
+    {
+        var properties = new Dictionary<string, object>
+        {
+            [TelemetryProperty.Provider] = transport.ToString(),
+            [TelemetryProperty.NotificationEvent] = eventType.ToString(),
+            [TelemetryProperty.Outcome] = statusCode is >= 200 and < 300
+                ? nameof(TelemetryOutcome.Succeeded)
+                : nameof(TelemetryOutcome.Failed),
+        };
+        if (statusCode.HasValue)
+            properties[TelemetryProperty.HttpStatusCode] = statusCode.Value;
+        Capture(TelemetryEvent.NotificationDeliveryFinished, properties);
+    }
+
+    /// <inheritdoc/>
     public void NotificationsCleared(int deletedCount)
     {
         Capture(

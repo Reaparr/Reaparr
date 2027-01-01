@@ -26,6 +26,9 @@ public partial interface ITelemetry
     /// </summary>
     void InstallationCompleted();
 
+    /// <summary>Records the saved transition out of first-time setup.</summary>
+    void SetupCompleted();
+
     /// <summary>
     /// Updates the saved telemetry preference when permitted by the environment and reports any transition.
     /// </summary>

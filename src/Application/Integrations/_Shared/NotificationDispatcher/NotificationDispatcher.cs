@@ -23,6 +23,7 @@ public sealed partial class NotificationDispatcher : INotificationIntegration, I
     private readonly TimeProvider _clock;
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly InstanceMetadata _instance;
+    private readonly ITelemetry _telemetry;
     private int _closed;
     private int _pending;
 
@@ -32,9 +33,11 @@ public sealed partial class NotificationDispatcher : INotificationIntegration, I
         TimeProvider clock,
         IHttpClientFactory httpClientFactory,
         IAppBuildInfo appBuildInfo,
-        IAppRuntimeInfo appRuntimeInfo
+        IAppRuntimeInfo appRuntimeInfo,
+        ITelemetry telemetry
     )
     {
+        _telemetry = telemetry;
         _log = log.ForContext<NotificationDispatcher>();
         _dbContextFactory = dbContextFactory;
         _clock = clock;
@@ -323,6 +326,7 @@ public sealed partial class NotificationDispatcher : INotificationIntegration, I
                     _pending--;
                 }
 
+                var sending = false;
                 try
                 {
                     if (
@@ -339,10 +343,17 @@ public sealed partial class NotificationDispatcher : INotificationIntegration, I
 
                     using var client = _httpClientFactory.CreateClient(HttpClientModule.NotificationClientName);
                     lastOpportunity = _clock.GetTimestamp();
+                    sending = true;
                     using var response = await client.SendAsync(
                         request,
                         HttpCompletionOption.ResponseHeadersRead,
                         _stopToken
+                    );
+                    sending = false;
+                    _telemetry.NotificationDeliveryFinished(
+                        work.Destination.Transport,
+                        work.EventType,
+                        (int)response.StatusCode
                     );
                     if (!response.IsSuccessStatusCode)
                         _log.Here()
@@ -361,6 +372,8 @@ public sealed partial class NotificationDispatcher : INotificationIntegration, I
                 }
                 catch (Exception exception)
                 {
+                    if (sending)
+                        _telemetry.NotificationDeliveryFinished(work.Destination.Transport, work.EventType, null);
                     _log.Here()
                         .Verbose(
                             "Notification {EventType} delivery to {DestinationId} failed: {ErrorType}",

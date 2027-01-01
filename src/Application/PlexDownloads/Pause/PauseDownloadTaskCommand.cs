@@ -11,6 +11,7 @@ public record PauseDownloadTaskCommand(Guid DownloadTaskGuid, bool AutoPause = f
 
     // Server holds and competing starts stop Plex traffic, not local moves.
     internal bool DownloadOnly { get; init; }
+    internal bool? IsCustomSchedule { get; init; }
 }
 
 public class PauseDownloadTaskCommandValidator : AbstractValidator<PauseDownloadTaskCommand>
@@ -30,6 +31,7 @@ public class PauseDownloadTaskCommandHandler : ICommandHandler<PauseDownloadTask
     private readonly IDownloadTaskUpdateDispatcher _downloadTaskUpdateDispatcher;
     private readonly IMoveDownloadFileQueue _moveDownloadFileQueue;
     private readonly DownloadAdmission _admission;
+    private readonly ITelemetry _telemetry;
 
     public PauseDownloadTaskCommandHandler(
         ILogger log,
@@ -38,7 +40,8 @@ public class PauseDownloadTaskCommandHandler : ICommandHandler<PauseDownloadTask
         IMoveDownloadFileScheduler moveDownloadFileScheduler,
         IDownloadTaskUpdateDispatcher downloadTaskUpdateDispatcher,
         IMoveDownloadFileQueue moveDownloadFileQueue,
-        DownloadAdmission admission
+        DownloadAdmission admission,
+        ITelemetry telemetry
     )
     {
         _log = log.ForContext<PauseDownloadTaskCommandHandler>();
@@ -48,6 +51,7 @@ public class PauseDownloadTaskCommandHandler : ICommandHandler<PauseDownloadTask
         _downloadTaskUpdateDispatcher = downloadTaskUpdateDispatcher;
         _moveDownloadFileQueue = moveDownloadFileQueue;
         _admission = admission;
+        _telemetry = telemetry;
     }
 
     public async Task<Result> ExecuteAsync(PauseDownloadTaskCommand command, CancellationToken cancellationToken)
@@ -124,13 +128,19 @@ public class PauseDownloadTaskCommandHandler : ICommandHandler<PauseDownloadTask
                             }
                         }
                     }
-                    var (_, guarded) = await _downloadTaskUpdateDispatcher.TryChangeStatusAsync(
+                    var (changed, guarded) = await _downloadTaskUpdateDispatcher.TryChangeStatusAsync(
                         downloadTaskKey,
                         expected,
                         revision,
                         pause,
                         token
                     );
+                    if (changed && expected == DownloadStatus.Downloading && command.IsCustomSchedule is { } custom)
+                        _telemetry.ScheduleEnforcementChanged(
+                            downloadTaskKey.PlexServerId,
+                            custom,
+                            TelemetryAction.Pause
+                        );
                     return guarded;
                 }
 

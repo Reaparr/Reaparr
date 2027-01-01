@@ -120,6 +120,11 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
         // Act
         await telemetry.InitializeAsync();
         telemetry.NotificationsCleared(0);
+        telemetry.SetupCompleted();
+        telemetry.ScheduleEnforcementChanged(server.Id, true, TelemetryAction.Throttled);
+        telemetry.NotificationDeliveryFinished(NotificationTransport.Apprise, NotificationEvent.InstanceReady, 204);
+        telemetry.NotificationDeliveryFinished(NotificationTransport.Webhook, NotificationEvent.InstanceReady, 424);
+        telemetry.NotificationDeliveryFinished(NotificationTransport.Webhook, NotificationEvent.InstanceReady, null);
         telemetry.PlexServerChanged(TelemetryAction.Enabled, server.Id, server);
         telemetry.PlexConnectionChanged(TelemetryAction.Create, connection, null);
         telemetry.FolderPathChanged(folder, TelemetryAction.Update);
@@ -217,6 +222,8 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
             .GetProperty("informational_version")
             .GetString()
             .ShouldBe("0.41.0-dev.9");
+        profile.GetProperty(TelemetryProfileProperty.HasDownloadSchedule).GetBoolean().ShouldBeTrue();
+        profile.GetProperty(TelemetryProfileProperty.HasServerScheduleOverride).GetBoolean().ShouldBeFalse();
         profile.TryGetProperty("name", out _).ShouldBeFalse();
         profile.TryGetProperty("email", out _).ShouldBeFalse();
         profile.TryGetProperty("release_version", out _).ShouldBeFalse();
@@ -234,11 +241,42 @@ public class TelemetryNativeCaptureUnitTests : BaseUnitTest
                     is TelemetryProfileProperty.Runtime
                         or TelemetryProfileProperty.BuildTime
                         or TelemetryProfileProperty.TelemetryEnabled
+                        or TelemetryProfileProperty.HasDownloadSchedule
+                        or TelemetryProfileProperty.HasServerScheduleOverride
                         or TelemetryProperty.HostPlatform
                         or TelemetryProperty.HostPlatformSource
                         or TelemetryProtocol.ApplicationId
             )
             .ShouldBeTrue();
+        events
+            .Single(item => item.GetProperty("event").GetString() == nameof(TelemetryEvent.SetupCompleted))
+            .GetProperty("properties")
+            .GetProperty(TelemetryProtocol.DistinctId)
+            .GetString()
+            .ShouldBe(identity);
+        var enforcement = events
+            .Single(item => item.GetProperty("event").GetString() == nameof(TelemetryEvent.ScheduleEnforcementChanged))
+            .GetProperty("properties");
+        enforcement.GetProperty(TelemetryProperty.Downloads.ScheduleScope).GetString().ShouldBe("server");
+        enforcement.GetProperty(TelemetryProperty.Action).GetString().ShouldBe("Throttled");
+        enforcement.GetProperty(TelemetryProperty.ServerId).GetInt32().ShouldBe(server.Id);
+        events
+            .Where(item => item.GetProperty("event").GetString() == nameof(TelemetryEvent.NotificationDeliveryFinished))
+            .Select(item => item.GetProperty("properties"))
+            .Select(p =>
+                (
+                    p.GetProperty(TelemetryProperty.Provider).GetString(),
+                    p.GetProperty(TelemetryProperty.NotificationEvent).GetString(),
+                    p.GetProperty(TelemetryProperty.Outcome).GetString(),
+                    p.TryGetProperty(TelemetryProperty.HttpStatusCode, out var code) ? code.GetInt32() : (int?)null
+                )
+            )
+            .OrderBy(x => x.Item4)
+            .ShouldBe([
+                ("Webhook", "InstanceReady", "Failed", null),
+                ("Apprise", "InstanceReady", "Succeeded", 204),
+                ("Webhook", "InstanceReady", "Failed", 424),
+            ]);
         var business = events
             .Single(item => item.GetProperty("event").GetString() == nameof(TelemetryEvent.NotificationsCleared))
             .GetProperty("properties");

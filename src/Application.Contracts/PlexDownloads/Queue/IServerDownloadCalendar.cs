@@ -66,11 +66,13 @@ public interface IServerDownloadCalendar
     /// <param name="machineIdentifier">The Plex server machine identifier.</param>
     /// <param name="detectedTimeZone">The server's detected IANA time-zone identifier, if known.</param>
     /// <returns>
-    /// A tuple of <c>IsPaused</c> and <c>NextChangeAt</c> tracking pause and resume transitions only
-    /// (ignoring speed-limit changes). Returns <c>(true, null)</c> when an enabled schedule is invalid
-    /// or lacks a usable time zone.
+    /// The hold, its next transition (ignoring rate changes), and whether a server override owns it.
+    /// Invalid schedules block admission without a known transition.
     /// </returns>
-    (bool IsPaused, DateTimeOffset? NextChangeAt) GetQueueState(string machineIdentifier, string? detectedTimeZone);
+    (bool IsPaused, DateTimeOffset? NextChangeAt, bool IsCustom) GetQueueState(
+        string machineIdentifier,
+        string? detectedTimeZone
+    );
 
     /// <summary>
     /// Recalculates and publishes scheduled download speed-limit allocations across currently downloading servers.

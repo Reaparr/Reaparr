@@ -205,12 +205,21 @@ public class PauseDownloadTaskCommandMoveQueueUnitTests : BaseCommandUnitTest<Pa
 
         // Act
         var result = await TestHandlerExecuteAsync(
-            new PauseDownloadTaskCommand(key.Id, automatic) { DownloadOnly = true }
+            new PauseDownloadTaskCommand(key.Id, automatic)
+            {
+                DownloadOnly = true,
+                IsCustomSchedule = automatic ? true : null,
+            }
         );
 
         // Assert
         result.IsSuccess.ShouldBeTrue();
         result.Errors.Count.ShouldBe(0);
+        Mock.Mock<ITelemetry>()
+            .Verify(
+                x => x.ScheduleEnforcementChanged(key.PlexServerId, true, TelemetryAction.Pause),
+                automatic && next == DownloadStatus.Downloading ? Times.Once() : Times.Never()
+            );
         var expected =
             next != DownloadStatus.Downloading ? next
             : automatic ? DownloadStatus.AutoPaused

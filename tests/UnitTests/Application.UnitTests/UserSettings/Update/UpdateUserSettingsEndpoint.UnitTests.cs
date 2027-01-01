@@ -8,6 +8,33 @@ public class UpdateUserSettingsEndpointUnitTests
     : BaseEndpointUnitTest<UpdateUserSettingsEndpoint, UpdateUserSettingsEndpointRequest, SettingsModelDTO>
 {
     [Test]
+    public async Task ShouldReportSetupOnlyOnce_WhenCompletedSettingsAreSavedAgain()
+    {
+        // Arrange
+        var settings = new UserSettings();
+        settings.GeneralSettings.FirstTimeSetup.ShouldBeTrue();
+        var dto = settings.ToDTO();
+        dto.GeneralSettings.FirstTimeSetup = false;
+        var request = new UpdateUserSettingsEndpointRequest { SettingsModelDto = dto };
+        void Register(IServiceCollection services) => services.AddSingleton<IUserSettings>(settings);
+        var telemetry = Mock.Mock<ITelemetry>();
+        telemetry
+            .Setup(x => x.SetupCompleted())
+            .Callback(() => settings.GeneralSettings.FirstTimeSetup.ShouldBeFalse())
+            .Verifiable(Times.Once());
+
+        // Act
+        var first = await TestEndpointHandleAsync(request, Register);
+        var repeated = await TestEndpointHandleAsync(request, Register);
+
+        // Assert
+        first.StatusCode.ShouldBe(200);
+        repeated.StatusCode.ShouldBe(200);
+        settings.GeneralSettings.FirstTimeSetup.ShouldBeFalse();
+        telemetry.Verify();
+    }
+
+    [Test]
     [Arguments(true)]
     [Arguments(false)]
     public async Task ShouldDelegateTelemetryPreferenceToTelemetry_WhenUpdatingSettings(bool initiallyEnabled)
@@ -856,7 +883,8 @@ public class UpdateUserSettingsEndpointUnitTests
             Log,
             settings,
             Mock.Container.Resolve<IReaparrDbContextFactory>(),
-            TimeProvider.System
+            TimeProvider.System,
+            Mock.Mock<ITelemetry>().Object
         );
         var localTime = DateTimeOffset.Parse("2026-10-05T12:00:00Z");
         var initial = await limits.UpdateScheduledLimitsAsync(localTime, CancellationToken);

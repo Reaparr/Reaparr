@@ -17,7 +17,12 @@ public partial interface ITelemetry
     /// <summary>Records processing of download creation.</summary>
     /// <param name="request">The requested media selection.</param>
     /// <param name="result">The outcome and created-task counts.</param>
-    void DownloadCreationProcessed(CreateDownloadTasksRequest request, Result<DownloadTaskCreationReport> result);
+    /// <param name="origin">Untrusted browser surface label, allowlisted before capture.</param>
+    void DownloadCreationProcessed(
+        CreateDownloadTasksRequest request,
+        Result<DownloadTaskCreationReport> result,
+        string origin
+    );
 
     /// <summary>Records a download control action.</summary>
     /// <param name="action">The control action that was requested.</param>
@@ -143,4 +148,7 @@ public partial interface ITelemetry
     /// <param name="activity">The activity to complete, if present.</param>
     /// <param name="result">The scheduled limits operation outcome.</param>
     void CompleteScheduledDownloadLimits(Activity? activity, ResultBase result);
+
+    /// <summary>Records a queue hold or speed grant changing, not a periodic reevaluation.</summary>
+    void ScheduleEnforcementChanged(int serverId, bool isCustom, TelemetryAction action);
 }
