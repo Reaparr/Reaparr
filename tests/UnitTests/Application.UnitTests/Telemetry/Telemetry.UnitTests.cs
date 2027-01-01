@@ -72,13 +72,15 @@ public class TelemetryUnitTests : BaseUnitTest
         // Assert
         var captured = events.Single(x => x.Name == nameof(TelemetryEvent.DownloadCreationProcessed));
         captured
-            .Properties[TelemetryProperty.Downloads.Origin]
+            .Properties[TelemetryProperty.Downloads.DownloadOrigin]
             .ShouldBe(rootCount == 1 ? "unknown" : "library_comparison");
         var attributed = events.Where(x => x.Name == nameof(TelemetryEvent.DownloadRootAttributed)).ToList();
         attributed
             .Select(x => (Guid)x.Properties[TelemetryProperty.TaskId])
             .ShouldBe(rootCount == 1 ? Array.Empty<Guid>() : rootTaskIds);
-        attributed.ShouldAllBe(x => (string)x.Properties[TelemetryProperty.Downloads.Origin] == "library_comparison");
+        attributed.ShouldAllBe(x =>
+            (string)x.Properties[TelemetryProperty.Downloads.DownloadOrigin] == "library_comparison"
+        );
         captured.Name.ShouldBe(nameof(TelemetryEvent.DownloadCreationProcessed));
         captured.Properties[TelemetryProperty.Outcome].ShouldBe(nameof(TelemetryOutcome.Succeeded));
         captured.Properties[TelemetryProperty.Downloads.CreatedTotal].ShouldBe(8);

@@ -12,7 +12,7 @@ public static partial class TelemetryProperty
         public const string Client = "client";
         public const string Source = "source";
         public const string DownloadSource = "download_source";
-        public const string Origin = "download_origin";
+        public const string DownloadOrigin = "download_origin";
         public const string FailureReason = "failure_reason";
         public const string PlexSource = "plex";
         public const string ConfiguredSegments = "configured_segments";
