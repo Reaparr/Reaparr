@@ -64,8 +64,10 @@ public class GetAllMediaEpisodesCommandHandlerUnitTests : BaseCommandUnitTest<Ge
                 var start = int.Parse(query["X-Plex-Container-Start"]);
                 var size = int.Parse(query["X-Plex-Container-Size"]);
                 requests.Add((start, size));
-                if (size > 0)
-                    query["includeOptionalElements"].ShouldBe("Stream");
+                query["includeOptionalElements"].ShouldBe("Stream");
+                query["includeGuids"].ShouldBe("1");
+                query.ContainsKey("sort").ShouldBeFalse();
+                query.ContainsKey("includeMeta").ShouldBeFalse();
                 if (start == 2 && scenario == "cancelled")
                     return Task.FromCanceled<HttpResponseMessage>(new CancellationToken(true));
                 if (start == 2 && scenario == "unavailable")
@@ -74,7 +76,9 @@ public class GetAllMediaEpisodesCommandHandlerUnitTests : BaseCommandUnitTest<Ge
                     );
 
                 var page =
-                    start == 2 && scenario == "truncated" ? [] : rows.Skip(start).Take(Math.Min(size, 2)).ToArray();
+                    scenario == "empty" || (start == 2 && scenario == "truncated")
+                        ? []
+                        : rows.Skip(start).Take(Math.Min(size, 2)).ToArray();
                 if (start == 4 && scenario == "missing-total")
                     return Task.FromResult(
                         new { MediaContainer = new { offset = start, size = 0 } }.ToJsonHttpResponse(
@@ -224,9 +228,9 @@ public class GetAllMediaEpisodesCommandHandlerUnitTests : BaseCommandUnitTest<Ge
 
         (int, int)[] windows = scenario switch
         {
-            "empty" => [(0, 0)],
-            _ when tail => [(0, 0), (0, 6), (2, 4), (4, 2)],
-            _ => [(0, 0), (0, 4), (2, 2)],
+            "empty" => [(0, 1000)],
+            _ when tail => [(0, 1000), (2, 4), (4, 2)],
+            _ => [(0, 1000), (2, 2)],
         };
         requests.ShouldBe(windows);
         Mock.Mock<IPlexApiClientFactory>().Verify();

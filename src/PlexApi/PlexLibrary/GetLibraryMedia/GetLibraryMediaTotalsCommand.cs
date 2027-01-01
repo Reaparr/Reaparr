@@ -51,7 +51,6 @@ public class GetLibraryMediaTotalsCommandHandler
                     xPlexContainerStart: 0,
                     xPlexContainerSize: 0,
                     type: (MediaType)mediaType.ToPlexMetadataTypeId(),
-                    sort: "titleSort:asc",
                     cancellationToken: ct
                 )
                 .ToResponse();

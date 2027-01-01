@@ -2,8 +2,20 @@ namespace Reaparr.PlexApi;
 
 public static partial class PlexMediaDataMapper
 {
-    public static PlexTvShowEpisode ToPlexTvShowEpisode(this LibraryMediaItemDTO source) =>
-        new()
+    public static PlexTvShowEpisode ToPlexTvShowEpisode(this LibraryMediaItemDTO source)
+    {
+        var mediaData = new List<PlexTvShowEpisodeMediaData>(source.Media.Count);
+        long mediaSize = 0;
+        foreach (var media in source.Media)
+        {
+            foreach (var part in media.Parts)
+            {
+                mediaSize = checked(mediaSize + part.Size);
+                mediaData.Add(part.ToPlexTvShowEpisodeModel(media, source));
+            }
+        }
+
+        return new PlexTvShowEpisode
         {
             Id = 0,
             Title = source.Title,
@@ -23,11 +35,11 @@ public static partial class PlexMediaDataMapper
             Guid_TVDB = source.Guids.GetTvdbId(),
 
             Duration = source.Duration,
-            MediaSize = source.Media.Sum(y => y.Parts.Sum(z => z.Size)),
+            MediaSize = mediaSize,
             ChildCount = source.ChildCount,
             AddedAt = source.AddedAt,
             UpdatedAt = source.UpdatedAt,
-            MediaDataList = source.Media.ToEpisodeMediaDataList(source),
+            MediaDataList = mediaData,
             ParentKey = source.GetParentKey(),
 
             PlexApiRatingKey = source.RatingKey,
@@ -48,16 +60,7 @@ public static partial class PlexMediaDataMapper
             PlexServerId = default,
             FullBannerUrl = string.Empty,
         };
-
-    public static ICollection<PlexTvShowEpisodeMediaData> ToEpisodeMediaDataList(
-        this List<LibraryMediaItemMediaDTO> source,
-        LibraryMediaItemDTO root
-    ) => source.SelectMany(x => x.ToEpisodeMediaDataList(root)).ToList();
-
-    public static ICollection<PlexTvShowEpisodeMediaData> ToEpisodeMediaDataList(
-        this LibraryMediaItemMediaDTO source,
-        LibraryMediaItemDTO root
-    ) => source.Parts.Select(part => part.ToPlexTvShowEpisodeModel(source, root)).ToList();
+    }
 
     public static PlexTvShowEpisodeMediaData ToPlexTvShowEpisodeModel(
         this LibraryMediaItemPartDTO source,

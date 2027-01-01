@@ -85,9 +85,9 @@ public class SetLibraryEnabledEndpoint : Endpoint<SetLibraryEnabledRequest, Resu
         var operationResult = req.IsEnabled
             ? await EnableLibraryAsync(plexLibrary, ct, changed)
             : await DisableLibraryAsync(plexLibrary, ct, changed);
-        if (operationResult.IsFailed)
+        if (operationResult.IsCancelledOrFailed)
         {
-            operationResult.LogError();
+            operationResult.LogIfFailed();
             await Send.FluentResult(operationResult, ct);
             return;
         }
@@ -143,7 +143,7 @@ public class SetLibraryEnabledEndpoint : Endpoint<SetLibraryEnabledRequest, Resu
 
         // Cancel queued/processing sync job for this library
         var cancelResult = await _commandExecutor.Send(new CancelLibrarySyncJobCommand(plexLibrary.Id), ct);
-        if (cancelResult.IsFailed)
+        if (cancelResult.IsCancelledOrFailed)
             return cancelResult.LogIfFailed();
 
         if (plexLibrary.Type == PlexMediaType.MusicArtist)
@@ -152,14 +152,22 @@ public class SetLibraryEnabledEndpoint : Endpoint<SetLibraryEnabledRequest, Resu
                 new InvalidateLibraryComparisonJobsCommand([plexLibrary.Id]),
                 ct
             );
-            if (comparisonResult.IsFailed)
+            if (comparisonResult.IsCancelledOrFailed)
                 return comparisonResult.LogIfFailed();
         }
 
         // Purge synced media and reset metadata atomically.
-        var deleteResult = await _dbContext.ExecuteTransactionAsync(
+        var deleteResult = await _dbContext.ExecuteTransactionAsync<int?>(
             async (dbContext, txCt) =>
             {
+                var sync = dbContext.LibrarySyncJobQueues.Where(x =>
+                    x.PlexServerId == plexLibrary.PlexServerId && x.PlexLibraryId == plexLibrary.Id
+                );
+                // A new sync may have started after Quartz confirmed the previous job stopped.
+                if (await sync.AnyAsync(x => x.Status == LibrarySyncJobStatus.Processing, txCt))
+                    return null;
+
+                await sync.ExecuteDeleteAsync(txCt);
                 var deletedCount = plexLibrary.Type switch
                 {
                     PlexMediaType.Movie => await dbContext
@@ -208,8 +216,17 @@ public class SetLibraryEnabledEndpoint : Endpoint<SetLibraryEnabledRequest, Resu
             },
             ct
         );
-        if (deleteResult.IsFailed)
+        if (deleteResult.IsCancelledOrFailed)
             return deleteResult.ToResult().LogIfFailed();
+        if (deleteResult.Value is null)
+            return Result
+                .Fail(
+                    new Error("A new sync started. Try disabling the library again.").WithMetadata(
+                        ResultExtensions.StatusCodeName,
+                        StatusCodes.Status409Conflict
+                    )
+                )
+                .LogIfFailed();
 
         if (emitChange)
         {

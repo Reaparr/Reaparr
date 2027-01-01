@@ -72,7 +72,7 @@ public class GetLibraryMediaTotalsCommandUnitTests : BaseUnitTest<GetLibraryMedi
                     var query = request.ParseQueryToDictionary();
                     query["X-Plex-Container-Start"].ShouldBe("0");
                     query["X-Plex-Container-Size"].ShouldBe("0");
-                    query["sort"].ShouldBe("titleSort:asc");
+                    query.ContainsKey("sort").ShouldBeFalse();
                     query.ContainsKey("includeMeta").ShouldBeFalse();
                     query.ContainsKey("includeGuids").ShouldBeFalse();
                     query.ContainsKey("includeOptionalElements").ShouldBeFalse();
