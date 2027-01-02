@@ -5,6 +5,7 @@
 				class="hover-expand-chip"
 				:class="{ 'hover-expand-chip--compact': count > minCount }"
 				:color="quality === AudioQuality.Unknown ? 'blue-grey-4' : 'cyan-6'"
+				:aria-label="label"
 				:clickable="clickable"
 				size="md"
 				has-background
@@ -17,6 +18,7 @@
 					class="no-background tooltip-no-effect">
 					<QGlowChip
 						class="hover-expand-chip"
+						:aria-hidden="true"
 						:color="quality === AudioQuality.Unknown ? 'blue-grey-4' : 'cyan-6'"
 						size="md"
 						has-background

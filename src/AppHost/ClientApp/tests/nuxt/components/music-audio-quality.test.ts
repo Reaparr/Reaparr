@@ -45,13 +45,16 @@ describe('Music audio quality and explicit version selection', () => {
 		wrapper.unmount();
 	});
 
-	test('Should preserve the selected DataId when two originals share an audio classification', async () => {
+	test.each<[AudioQuality, string]>([
+		[AudioQuality.FLAC16Bit441KHz, 'FLAC 16-bit 44.1 kHz'],
+		[AudioQuality.Unknown, '"Unknown"'],
+	])('Should preserve the selected DataId when the second original is %s', async (audioQuality, label) => {
 		// Arrange
 		const first: PlexMediaQualityDTO = {
 			mediaId: 41, dataId: 401, mediaDataType: PlexMediaType.MusicTrack,
 			videoQuality: VideoQuality.None, audioQuality: AudioQuality.FLAC16Bit441KHz,
 		};
-		const second: PlexMediaQualityDTO = { ...first, dataId: 402 };
+		const second: PlexMediaQualityDTO = { ...first, dataId: 402, audioQuality };
 		const wrapper = await mountSuspended(MediaQuality, {
 			props: { qualities: [first, second], clickable: true, truncated: false },
 			global: {
@@ -64,7 +67,7 @@ describe('Music audio quality and explicit version selection', () => {
 		// Assert
 		expect(wrapper.emitted('download')).toEqual([[[second]]]);
 		expect(wrapper.findAll('button').map((button) => button.text())).toEqual([
-			'FLAC 16-bit 44.1 kHz', 'FLAC 16-bit 44.1 kHz',
+			'FLAC 16-bit 44.1 kHz', label,
 		]);
 		wrapper.unmount();
 	});
@@ -93,6 +96,60 @@ describe('Music audio quality and explicit version selection', () => {
 		expect(wrapper.findAll('button').map((button) => button.text())).toEqual([
 			'FLAC 16-bit 44.1 kHz', 'MP3 320 kbps+',
 		]);
+		wrapper.unmount();
+	});
+
+	test('Should suppress unknown music qualities when a known track quality exists', async () => {
+		// Arrange
+		const track: PlexMediaQualityDTO = {
+			mediaId: 41, dataId: 401, mediaDataType: PlexMediaType.MusicTrack,
+			videoQuality: VideoQuality.None, audioQuality: AudioQuality.FLAC16Bit441KHz,
+		};
+		const unknownTrack: PlexMediaQualityDTO = {
+			...track, mediaId: 42, dataId: 402, audioQuality: AudioQuality.Unknown,
+		};
+		const otherKnownTrack: PlexMediaQualityDTO = {
+			...track, mediaId: 43, dataId: 403, audioQuality: AudioQuality.MP3320KbpsPlus,
+		};
+
+		// Act
+		const wrapper = await mountSuspended(MediaQuality, {
+			props: { qualities: [unknownTrack, track, { ...track, mediaId: 44, dataId: 404 }, otherKnownTrack], truncated: true },
+			global: {
+				plugins: [createI18n({ legacy: false, locale: 'en-US', messages: { 'en-US': messages } })],
+				stubs: { QGlowChip: chip },
+			},
+		});
+
+		// Assert
+		const chips = wrapper.findAll('button');
+		expect(chips.map((button) => button.attributes('aria-label'))).toEqual([
+			'FLAC 16-bit 44.1 kHz', 'MP3 320 kbps+',
+		]);
+		expect(chips.every((button) => button.classes().includes('hover-expand-chip--compact') && !button.text())).toBe(true);
+		expect(wrapper.get('.media-quality-container').attributes('aria-label')).toBe('Audio quality');
+		expect(wrapper.get('.media-quality-container').attributes('role')).toBe('group');
+		wrapper.unmount();
+	});
+
+	test('Should retain unknown music quality when no known track quality exists', async () => {
+		// Arrange
+		const unknownTrack: PlexMediaQualityDTO = {
+			mediaId: 42, dataId: 402, mediaDataType: PlexMediaType.MusicTrack,
+			videoQuality: VideoQuality.None, audioQuality: AudioQuality.Unknown,
+		};
+
+		// Act
+		const wrapper = await mountSuspended(MediaQuality, {
+			props: { qualities: [unknownTrack, { ...unknownTrack, audioQuality: AudioQuality.None }] },
+			global: {
+				plugins: [createI18n({ legacy: false, locale: 'en-US', messages: { 'en-US': messages } })],
+				stubs: { QGlowChip: chip },
+			},
+		});
+
+		// Assert
+		expect(wrapper.text()).toBe('"Unknown"');
 		wrapper.unmount();
 	});
 
