@@ -1,5 +1,24 @@
 Reaparr Changelog
 
+## [1.1.1-dev.1](https://github.com/Reaparr/Reaparr/compare/v1.1.0...v1.1.1-dev.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* **WebAPI:** Discard buffered episodes after Plex confirms a tail deletion ([6506c66](https://github.com/Reaparr/Reaparr/commit/6506c668cbd802342185482d6b395585b546dae8))
+* **Web-UI:** Keep library sync progress still at zero percent ([857bf5e](https://github.com/Reaparr/Reaparr/commit/857bf5e672cd7d0396c3610123a556f2c54286d2))
+* **WebAPI:** Keep the first paging failure on the per-inventory reader ([c3d6bfe](https://github.com/Reaparr/Reaparr/commit/c3d6bfea06c1dbf5772fdb152c30d5335cf62400))
+* **Web-UI:** Limit hover overlays to poster images ([3c06bbc](https://github.com/Reaparr/Reaparr/commit/3c06bbcfa3c78c2d2bcbc8c20af33b9b6aa754d7))
+* **Web-UI:** Match Server Libraries order to the server drawer ([4b09511](https://github.com/Reaparr/Reaparr/commit/4b095113dde491bdad78c9a34a85b45d836d9acc))
+* **WebAPI:** Persist the validated Plex subscription when creating accounts ([1817a69](https://github.com/Reaparr/Reaparr/commit/1817a69e0277b4cf13b9d67c4da91541ee0e8036))
+* **WebAPI:** Preserve episode inventory growth across prefetched pages ([ef9382d](https://github.com/Reaparr/Reaparr/commit/ef9382d107b659aa51a8e42816c85a1698f806b1))
+* **Web-UI:** Reveal poster actions on keyboard focus ([200fbe5](https://github.com/Reaparr/Reaparr/commit/200fbe5140aae8d2e0dde5bbb96b03d0228b5033))
+
+
+### Performance Improvements
+
+* **WebAPI:** Adapt episode paging to Plex responses and clear disabled library syncs ([884bb8a](https://github.com/Reaparr/Reaparr/commit/884bb8a11a3a4a88cf8b1bf2e56124b652133540))
+
 # [1.1.0](https://github.com/Reaparr/Reaparr/compare/v1.0.0...v1.1.0) (2027-01-01)
 
 
