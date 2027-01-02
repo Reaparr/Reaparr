@@ -1156,6 +1156,7 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandlerUnitTests
         foreach (var episodeFile in downloadTaskEpisodeFiles)
         {
             episodeFile.DestinationFolderPathId.ShouldBe(customDestinationFolderId);
+            episodeFile.DirectoryMeta.DestinationSource.ShouldBe(DownloadDestinationSource.SavedFolder);
         }
     }
 
@@ -1208,6 +1209,7 @@ public class GenerateDownloadTaskTvShowEpisodesCommandHandlerUnitTests
         foreach (var episodeFile in downloadTaskEpisodeFiles)
         {
             episodeFile.DirectoryMeta.DestinationRootPath.ShouldBe(customPath);
+            episodeFile.DirectoryMeta.DestinationSource.ShouldBe(DownloadDestinationSource.Custom);
         }
     }
 

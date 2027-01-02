@@ -94,6 +94,7 @@ public class GenerateDownloadTaskMusicTracksCommandUnitTests
         trackTask.Children.ShouldAllBe(x =>
             x.DestinationFolderPathId == 9
             && x.DirectoryMeta.DestinationRootPath == "/music"
+            && x.DirectoryMeta.DestinationSource == DownloadDestinationSource.Custom
             && x.DirectoryMeta.KeepCompletedInDownloadFolder
         );
         var logs = await dbContext

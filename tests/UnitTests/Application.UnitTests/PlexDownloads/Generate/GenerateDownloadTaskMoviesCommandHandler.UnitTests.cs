@@ -161,6 +161,7 @@ public class GenerateDownloadTaskMoviesCommandHandlerUnitTests : BaseCommandUnit
             foreach (var child in downloadTaskMovie.Children)
             {
                 child.DestinationFolderPathId.ShouldBe(99);
+                child.DirectoryMeta.DestinationSource.ShouldBe(DownloadDestinationSource.SavedFolder);
             }
         }
     }
