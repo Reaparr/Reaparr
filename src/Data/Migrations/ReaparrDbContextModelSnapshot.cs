@@ -15,7 +15,7 @@ partial class ReaparrDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261227131215_AddPendingSyncCancellationAccount";
+    public override string LastMigrationId => "20270102140433_AddMusicAudioStreamSource";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -3182,6 +3182,9 @@ partial class ReaparrDbContextModelSnapshot : ModelSnapshot
                 b.Property<int?>("AudioBitrateKbps")
                     .HasColumnType("INTEGER");
 
+                b.Property<string>("AudioBitrateMode")
+                    .HasColumnType("TEXT");
+
                 b.Property<string>("AudioChannelLayout")
                     .HasColumnType("TEXT");
 
@@ -3193,6 +3196,9 @@ partial class ReaparrDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("TEXT")
                     .HasColumnOrder(13);
 
+                b.Property<string>("AudioFormat")
+                    .HasColumnType("TEXT");
+
                 b.Property<string>("AudioProfile")
                     .HasColumnType("TEXT");
 
@@ -3200,6 +3206,18 @@ partial class ReaparrDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("INTEGER");
 
                 b.Property<int?>("AudioSampleRateHz")
+                    .HasColumnType("INTEGER");
+
+                b.Property<bool?>("AudioStreamDefault")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int?>("AudioStreamId")
+                    .HasColumnType("INTEGER");
+
+                b.Property<int?>("AudioStreamIndex")
+                    .HasColumnType("INTEGER");
+
+                b.Property<bool?>("AudioStreamSelected")
                     .HasColumnType("INTEGER");
 
                 b.Property<string>("Container")

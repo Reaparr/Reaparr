@@ -55,6 +55,7 @@ public class GenerateDownloadTaskPhotoImagesCommandUnitTests
         file.FileName.ShouldBe(media.OriginalFilename.GetFileName());
         file.FileLocationUrl.ShouldBe(media.Key);
         file.DirectoryMeta.DestinationRootPath.ShouldBe(destination);
+        file.DirectoryMeta.DestinationSource.ShouldBe(DownloadDestinationSource.Custom);
         file.DirectoryMeta.PhotoFolder.ShouldStartWith(folder.Title);
         file.DirectoryMeta.KeepCompletedInDownloadFolder.ShouldBeTrue();
         var logs = await dbContext.DownloadTaskPhotoImageFileLogs.ToListAsync(CancellationToken);

@@ -3,7 +3,9 @@
 public class RestartDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
 {
     [Test]
-    public async Task ShouldRestartCompletedMovieDownloadTaskOnRestartCommand_WhenTaskIsDoneDownloading()
+    [Arguments(DownloadStatus.Completed)]
+    [Arguments(DownloadStatus.StorageError)]
+    public async Task ShouldRestartMovieAndPreservePublishedFiles_WhenStorageIsAvailable(DownloadStatus status)
     {
         // Arrange
         var seed = new Seed(5594564);
@@ -44,17 +46,25 @@ public class RestartDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         file.Title = "previous.mkv";
         source.GetFileName.ShouldNotBe(file.Title);
         file.FileName = "previous.mkv";
-        file.DownloadStatus = DownloadStatus.Completed;
-        file.DataReceived = file.DataTotal;
+        file.DownloadStatus = status;
+        file.DataReceived = status == DownloadStatus.Completed ? file.DataTotal : 0;
+        var downloadRoot = file.DirectoryMeta.DownloadRootPath;
+        var destinationRoot = file.DirectoryMeta.DestinationRootPath;
+        if (status == DownloadStatus.StorageError)
+        {
+            db.Entry(file).Property(nameof(DownloadTaskFileBase.DirectoryMeta)).CurrentValue = file.DirectoryMeta with
+            {
+                DestinationSource = DownloadDestinationSource.Library,
+                DownloadRootPath = Path.Combine(downloadRoot, "old"),
+                DestinationRootPath = Path.Combine(destinationRoot, "old"),
+            };
+        }
         await db.SaveChangesAsync(CancellationToken);
-        (await db.GetDownloadStatusAsync(key)).ShouldBe(DownloadStatus.Completed);
-        var destination = Path.Combine(
-            file.DirectoryMeta.DestinationRootPath,
-            movie.Title.SanitizeFolderName(),
-            source.GetFileName
-        );
+        (await db.GetDownloadStatusAsync(key)).ShouldBe(status);
+        var destination = Path.Combine(destinationRoot, movie.Title.SanitizeFolderName(), source.GetFileName);
         var fileSystem = container.Resolve<IFileSystem>();
-        var previous = file.DownloadFilePath.RemoveReapTempSuffix();
+        var previous =
+            status == DownloadStatus.Completed ? file.DownloadFilePath.RemoveReapTempSuffix() : file.DownloadFilePath;
         byte[] completedBytes = [1, 4, 7];
         fileSystem.Directory.CreateDirectory(file.DownloadDirectory);
         await fileSystem.File.WriteAllBytesAsync(previous, completedBytes, CancellationToken);
@@ -133,7 +143,13 @@ public class RestartDownloadTaskEndpointIntegrationTests : BaseIntegrationTests
         );
         saved.Percentage.ShouldBe(100);
         fileSystem.FileInfo.New(destination).Length.ShouldBe(size);
-        (await fileSystem.File.ReadAllBytesAsync(previous, CancellationToken)).ShouldBe(completedBytes);
+        (saved.DirectoryMeta.DownloadRootPath, saved.DirectoryMeta.DestinationRootPath).ShouldBe(
+            (downloadRoot, destinationRoot)
+        );
+        if (status == DownloadStatus.Completed)
+            (await fileSystem.File.ReadAllBytesAsync(previous, CancellationToken)).ShouldBe(completedBytes);
+        else
+            fileSystem.File.Exists(previous).ShouldBeFalse();
         fileSystem.File.Exists(saved.DownloadFilePath).ShouldBeFalse();
         fileSystem.File.Exists(saved.DownloadFilePath.RemoveReapTempSuffix()).ShouldBeFalse();
         var last = patches

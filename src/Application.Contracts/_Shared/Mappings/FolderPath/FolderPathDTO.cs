@@ -1,5 +1,15 @@
 ﻿namespace Reaparr.Application.Contracts;
 
+public enum FolderPathHealth
+{
+    Writable,
+    Missing,
+    Invalid,
+    NotDirectory,
+    NotWritable,
+    Unavailable,
+}
+
 public record FolderPathDTO
 {
     public required int Id { get; set; }
@@ -13,6 +23,10 @@ public record FolderPathDTO
     public required string Directory { get; set; }
 
     public required bool IsValid { get; set; }
+
+    public FolderPathHealth? Health { get; init; }
+
+    public string? HealthReason { get; init; }
 
     public required bool IsDefault { get; set; }
 

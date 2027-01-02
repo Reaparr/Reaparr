@@ -33,11 +33,14 @@ public sealed class DirectoryBrowserTests
     {
         var app = new BrowserApp(0);
         app.Accounts.Clear();
-        foreach (var folder in app.Folders)
-        {
-            folder.Directory = "/WRONG-PATH";
-            folder.IsValid = false;
-        }
+        for (var i = 0; i < app.Folders.Count; i++)
+            app.Folders[i] = app.Folders[i] with
+            {
+                Directory = "/WRONG-PATH",
+                IsValid = false,
+                Health = FolderPathHealth.Missing,
+                HealthReason = "The configured directory does not exist.",
+            };
         app.Get(LOOKUP, ctx => BrowserApp.Result(Listing(ctx.Request.Query["path"].ToString())));
         var next = 11;
         async Task<object?> Save(HttpContext ctx)
@@ -51,7 +54,7 @@ public sealed class DirectoryBrowserTests
                 return BrowserApp.Error(500, operation + " persistence unavailable");
             }
             if (operation == "rename" && holdRename != null) await holdRename.WaitAsync(ctx.RequestAborted);
-            body.IsValid = true;
+            body = body with { IsValid = true, Health = FolderPathHealth.Writable, HealthReason = "Directory exists and is writable." };
             if (operation == "create")
             {
                 id.ShouldBe(0);
@@ -116,6 +119,7 @@ public sealed class DirectoryBrowserTests
             var saves = 0;
             page.Request += (_, request) => { if (request.Method == "PUT" && request.Url == app.Url(ENDPOINT)) saves++; };
             await page.GotoAsync("/settings/paths");
+            await page.GetByTestId("close-alert-dialog").ClickAsync();
             var tab = page.GetByTestId("folder-path-tab-movie-folder");
             await tab.ClickAsync();
             await page.GetByTestId(MOVIE + "edit-button").ClickAsync();
@@ -193,6 +197,7 @@ public sealed class DirectoryBrowserTests
             app.Folders[1].FolderType.ShouldBe(FolderType.MovieFolder);
             app.Folders[1].IsDefault.ShouldBeTrue();
             await page.ReloadAsync();
+            await page.GetByTestId("close-alert-dialog").ClickAsync();
             await tab.ClickAsync();
             await Expect(page.GetByTestId(MOVIE + "input")).ToHaveValueAsync(expected);
         });
@@ -210,6 +215,7 @@ public sealed class DirectoryBrowserTests
         await app.RunAsync(Browser, async page =>
         {
             await page.GotoAsync("/settings/paths");
+            await page.GetByTestId("close-alert-dialog").ClickAsync();
             var tab = page.GetByTestId("folder-path-tab-music-folder");
             await tab.ClickAsync();
             var update = operation == "update";
@@ -269,6 +275,7 @@ public sealed class DirectoryBrowserTests
             await Choose(page, "Photos", true);
             await Expect(custom).ToHaveValueAsync("/Photos");
             await page.ReloadAsync();
+            await page.GetByTestId("close-alert-dialog").ClickAsync();
             await tab.ClickAsync();
             await Expect(custom).ToHaveValueAsync("/Photos");
             await Expect(row).ToContainTextAsync(name);

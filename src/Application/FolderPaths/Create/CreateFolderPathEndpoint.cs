@@ -89,6 +89,11 @@ public class CreateFolderPathEndpoint : Endpoint<CreateFolderPathEndpointRequest
         await _dbContext.SaveChangesAsync(ct);
 
         _telemetry.FolderPathChanged(observation.FolderPath, TelemetryAction.Create);
-        await Send.FluentResult(Result.Ok(observation.FolderPath.ToDTO(observation.DirectoryExists)), ct);
+        await Send.FluentResult(
+            Result.Ok(
+                observation.FolderPath.ToDTO(observation.DirectoryExists, observation.Health, observation.HealthReason)
+            ),
+            ct
+        );
     }
 }

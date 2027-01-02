@@ -6,8 +6,8 @@ import { baseSetup, baseVars, getAxiosMock, subscribeSpyTo } from '@services-tes
 import { FolderPathPaths } from '@api/api-paths';
 import { generateDefaultFolderPaths, generateFailedResultDTO, generateFolderPath, generateResultDTO } from '@mock';
 import type { FolderPathDTO, BaseResultDTO } from '@dto';
-import { PlexMediaType } from '@dto';
-import { useFolderPathStore } from '@store';
+import { FolderPathHealth, PlexMediaType } from '@dto';
+import { useAlertStore, useFolderPathStore } from '@store';
 import { FrontendTelemetryAction, FrontendTelemetryEvent } from '@composables/telemetry/events';
 
 const { capture } = vi.hoisted(() => ({ capture: vi.fn() }));
@@ -58,6 +58,81 @@ describe('FolderPathStore mutations', () => {
 		await subscribeSpyTo(store.setup()).onComplete();
 		return store;
 	}
+
+	test('Should consolidate problems, suppress unchanged setup alerts and reopen on explicit or newly failed checks', async () => {
+		const [downloads, movies] = createInitialFolderPaths();
+		const missing = { ...downloads!, isValid: false, health: FolderPathHealth.Missing };
+		const denied = { ...movies!, isValid: true, health: FolderPathHealth.NotWritable };
+		const alerts = useAlertStore();
+		const store = await setupStore([missing, denied]);
+		expect(store.unhealthyFolderPaths).toEqual([missing, denied]);
+		expect(alerts.alerts).toMatchObject([{ folderHealthWarning: true }]);
+		alerts.removeAlert(alerts.alerts[0]!.id);
+
+		const url = FolderPathPaths.getAllFolderPathsEndpoint();
+		mock.onGet(url).reply(200, generateResultDTO([{ ...denied, totalSize: 500 }, missing]));
+		await subscribeSpyTo(store.setup()).onComplete();
+		expect(alerts.alerts).toEqual([]);
+		await subscribeSpyTo(store.refreshFolderPaths(true)).onComplete();
+		expect(alerts.alerts).toMatchObject([{ folderHealthWarning: true }]);
+		alerts.removeAlert(alerts.alerts[0]!.id);
+
+		mock.onGet(url).reply(200, generateResultDTO([denied, { ...missing, health: FolderPathHealth.Unavailable }]));
+		await subscribeSpyTo(store.refreshFolderPaths()).onComplete();
+		expect(alerts.alerts).toMatchObject([{ folderHealthWarning: true }]);
+		mock.onGet(url).reply(200, generateResultDTO([downloads, movies]));
+		await subscribeSpyTo(store.refreshFolderPaths(true)).onComplete();
+		expect(store.unhealthyFolderPaths).toEqual([]);
+		expect(alerts.alerts).toEqual([]);
+		expect(mock.history.get).toHaveLength(5);
+	});
+
+	test('Should update the single warning on create, repair and delete without dismissing unrelated errors', async () => {
+		const [downloads, movies] = createInitialFolderPaths();
+		const store = await setupStore([downloads!]);
+		const alerts = useAlertStore();
+		alerts.showApiError({ method: 'GET', url: '/api/example', statusCode: 500, message: 'Unavailable' });
+		const file = { ...movies!, isValid: false, health: FolderPathHealth.NotDirectory };
+		const denied = { ...downloads!, health: FolderPathHealth.NotWritable };
+		mock.onPost(FolderPathPaths.createFolderPathEndpoint()).replyOnce(200, generateResultDTO(file));
+		await subscribeSpyTo(store.createFolderPath({ ...file, id: 0 })).onComplete();
+		expect(store.unhealthyFolderPaths).toEqual([file]);
+		expect(alerts.alerts).toHaveLength(2);
+		mock.onPut(FolderPathPaths.updateFolderPathEndpoint()).replyOnce(200, generateResultDTO(denied));
+		await subscribeSpyTo(store.updateFolderPath(downloads!)).onComplete();
+		expect(store.unhealthyFolderPaths).toEqual([denied, file]);
+		expect(alerts.alerts.filter((a) => a.folderHealthWarning)).toHaveLength(1);
+
+		mock.onPut(FolderPathPaths.updateFolderPathEndpoint()).replyOnce(200, generateResultDTO({ ...downloads, health: FolderPathHealth.Writable }));
+		await subscribeSpyTo(store.updateFolderPath(denied)).onComplete();
+		expect(store.unhealthyFolderPaths).toEqual([file]);
+		mock.onDelete(FolderPathPaths.deleteFolderPathEndpoint(file.id)).replyOnce(200, generateResultDTO(null));
+		await subscribeSpyTo(store.deleteFolderPath(file.id)).onComplete();
+		expect(store.unhealthyFolderPaths).toEqual([]);
+		expect(alerts.alerts).toMatchObject([{ apiErrors: [{ statusCode: 500 }] }]);
+	});
+
+	test.each(['repair', 'reset'])('Should not restore stale storage warnings after a %s', async (action) => {
+		const folder = createInitialFolderPaths()[0]!;
+		const broken = { ...folder, health: FolderPathHealth.NotWritable };
+		const store = await setupStore([broken]);
+		const gate = Promise.withResolvers<void>();
+		mock.onGet(FolderPathPaths.getAllFolderPathsEndpoint()).reply(async () => {
+			await gate.promise;
+			return [200, generateResultDTO([broken])];
+		});
+		const refresh = subscribeSpyTo(store.refreshFolderPaths(true));
+		if (action === 'reset') {
+			store.$reset();
+		} else {
+			mock.onPut(FolderPathPaths.updateFolderPathEndpoint()).replyOnce(200, generateResultDTO(folder));
+			await subscribeSpyTo(store.updateFolderPath(folder)).onComplete();
+		}
+		gate.resolve();
+		await refresh.onComplete();
+		expect(store.folderPaths).toEqual(action === 'reset' ? [] : [folder]);
+		expect(useAlertStore().alerts).toEqual([]);
+	});
 
 	test('Should preserve a failed create and add only the retried folder path', async () => {
 		// Arrange

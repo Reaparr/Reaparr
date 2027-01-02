@@ -375,6 +375,7 @@ public static class MediaContainerMappers
             HearingImpaired = source.HearingImpaired,
             Dub = source.Dub,
             Title = source.Title,
+            BitrateMode = source.BitrateMode?.ToString().ToLowerInvariant(),
         };
 
     public static LibraryMediaItemStreamDTO ToItemStreamDTO(this DetailStream source) =>
@@ -428,6 +429,7 @@ public static class MediaContainerMappers
             HearingImpaired = source.HearingImpaired,
             Dub = source.Dub,
             Title = source.Title,
+            BitrateMode = source.BitrateMode?.ToString().ToLowerInvariant(),
         };
 
     public static LibraryMediaItemStreamDTO ToItemStreamDTO(this PlexStream source) =>
@@ -481,6 +483,7 @@ public static class MediaContainerMappers
             HearingImpaired = source.HearingImpaired,
             Dub = source.Dub,
             Title = source.Title,
+            BitrateMode = source.BitrateMode?.ToString().ToLowerInvariant(),
         };
 
     private static VideoQuality ResolveVideoQuality(string? resolution, int? width, int? height, string? file)

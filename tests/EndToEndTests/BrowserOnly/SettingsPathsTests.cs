@@ -10,6 +10,52 @@ public sealed class SettingsPathsTests
     public required BrowserSession Browser { get; init; }
 
     [Test]
+    public async Task ShouldListStorageProblemsAndClearTheWarningAfterRecheckingRepairedPaths()
+    {
+        var app = new BrowserApp(0);
+        var downloads = app.Folders[0];
+        app.Folders[0] = downloads with { Health = FolderPathHealth.NotWritable, HealthReason = "No write access." };
+        var archive = app.Folders[1] with { Id = 11, IsDefault = false, DisplayName = "Archive", Directory = "/nas/movies" };
+        app.Folders.Add(archive with { IsValid = false, Health = FolderPathHealth.Missing, HealthReason = "Folder not found." });
+
+        await app.RunAsync(Browser, async page =>
+        {
+            await page.SetViewportSizeAsync(1280, 800);
+            await page.GotoAsync("/settings/advanced");
+            var problems = page.GetByTestId("folder-health-problem");
+            await Expect(page.GetByTestId("alert-dialog")).ToHaveCountAsync(1);
+            await Expect(problems).ToHaveCountAsync(2);
+            await Expect(problems.First).ToContainTextAsync(downloads.Directory);
+            await Expect(problems.First).ToContainTextAsync("Reaparr cannot write here");
+            await Expect(problems.Last).ToContainTextAsync("Archive");
+            await Expect(problems.Last).ToContainTextAsync(archive.Directory);
+            await Expect(problems.Last).ToContainTextAsync("Folder not found");
+            await page.GetByTestId("open-path-settings").ClickAsync();
+            await Expect(page).ToHaveURLAsync(app.Url("/settings/paths"));
+            await Expect(problems).ToHaveCountAsync(0);
+            await page.Locator("#navigation-drawer").GetByText("Settings", new() { Exact = true }).ClickAsync();
+            var warning = page.GetByTestId("settings-paths-warning");
+            await Expect(warning).ToBeVisibleAsync();
+            await Expect(page.GetByTestId("default-download-folder-row")).ToContainTextAsync("Reaparr cannot write here");
+            var recheck = page.GetByTestId("folder-paths-recheck");
+            await recheck.ClickAsync();
+            await Expect(problems).ToHaveCountAsync(2);
+            await page.GetByTestId("close-alert-dialog").ClickAsync();
+
+            app.Folders[0] = downloads with { Health = FolderPathHealth.Writable };
+            app.Folders[^1] = archive with { Health = FolderPathHealth.Writable };
+            var response = await page.RunAndWaitForResponseAsync(
+                () => recheck.ClickAsync(),
+                r => r.Request.Method == "GET" && r.Url == app.Url("/api/FolderPath")
+            );
+            response.Status.ShouldBe(200);
+            await Expect(warning).ToHaveCountAsync(0);
+            await Expect(page.GetByTestId("default-download-folder-valid-icon")).ToContainClassAsync("valid-icon");
+            await Expect(problems).ToHaveCountAsync(0);
+        });
+    }
+
+    [Test]
     public async Task ShouldShowAndChangeDefaultDestinationsAcrossMediaFamiliesAndReload()
     {
         var app = new BrowserApp(0);
@@ -87,6 +133,7 @@ public sealed class SettingsPathsTests
                 if (r.Method == "DELETE") deletes++;
             };
             await page.GotoAsync("/settings/paths");
+            await page.GetByTestId("close-alert-dialog").ClickAsync();
             var families = new[] { ("music-folder", "Music", PlexMediaType.MusicArtist, "Music"), ("photos-folder", "Photos", PlexMediaType.PhotoAlbum, "Photos"), ("other-videos-folder", "Other", PlexMediaType.OtherVideos, "Other Videos") };
             var confirm = page.GetByTestId("directory-browser-confirm-button");
             async Task Choose(string directory)
@@ -107,6 +154,7 @@ public sealed class SettingsPathsTests
                 stored.IsDefault.ShouldBeFalse();
             }
             await page.ReloadAsync();
+            await page.GetByTestId("close-alert-dialog").ClickAsync();
             foreach (var (type, name, _, _) in families.Reverse())
             {
                 await page.GetByTestId("folder-path-tab-" + type).ClickAsync();
@@ -131,6 +179,7 @@ public sealed class SettingsPathsTests
             await page.GetByTestId("confirmation-dialog-confirmation-button").ClickAsync();
             await Expect(row).ToHaveCountAsync(0);
             await page.ReloadAsync();
+            await page.GetByTestId("close-alert-dialog").ClickAsync();
             await page.GetByTestId("folder-path-tab-music-folder").ClickAsync();
             await Expect(page.GetByTestId("default-music-folder-input")).ToHaveValueAsync("/Music");
             await Expect(row).ToHaveCountAsync(0);

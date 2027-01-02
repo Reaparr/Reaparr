@@ -18,18 +18,21 @@ public partial class GetLibraryMediaFromPlexApiCommandHandler
     private readonly ICommandExecutor _commandExecutor;
     private readonly ILibrarySyncProgressStore _librarySyncProgressStore;
     private readonly IPlexApiClientFactory _plexApiClientFactory;
+    private readonly IReaparrDbContext _dbContext;
 
     public GetLibraryMediaFromPlexApiCommandHandler(
         ILogger log,
         ICommandExecutor commandExecutor,
         ILibrarySyncProgressStore librarySyncProgressStore,
-        IPlexApiClientFactory plexApiClientFactory
+        IPlexApiClientFactory plexApiClientFactory,
+        IReaparrDbContext dbContext
     )
     {
         _log = log.ForContext<GetLibraryMediaFromPlexApiCommandHandler>();
         _commandExecutor = commandExecutor;
         _librarySyncProgressStore = librarySyncProgressStore;
         _plexApiClientFactory = plexApiClientFactory;
+        _dbContext = dbContext;
     }
 
     public async Task<Result<LibraryMetadata>> ExecuteAsync(
@@ -118,6 +121,17 @@ public partial class GetLibraryMediaFromPlexApiCommandHandler
         if (ct.IsCancellationRequested)
             return ResultExtensions.TaskIsCancelled(nameof(GetLibraryMediaFromPlexApiCommand)).LogIfFailed();
 
+        Dictionary<(int Track, long Media, long Part), PlexMusicTrackMediaData>? cachedAudio = null;
+        if (mediaType == PlexMediaType.MusicTrack)
+        {
+            var repair = await Result.Try(() => RepairMusicStreamsAsync(library, mediaResult.Value, ct));
+            if (repair.IsCancelledOrFailed)
+                return repair.LogIfFailed().ToResult<LibraryMetadata>();
+            if (ct.IsCancellationRequested)
+                return ResultExtensions.TaskIsCancelled(nameof(GetLibraryMediaFromPlexApiCommand)).LogIfFailed();
+            cachedAudio = repair.Value;
+        }
+
         return Result
             .Try(Result<LibraryMetadata> () =>
             {
@@ -153,7 +167,7 @@ public partial class GetLibraryMediaFromPlexApiCommandHandler
                         media.ConsumeInto(library.Albums, static x => x.ToPlexMusicAlbum());
                         break;
                     case PlexMediaType.MusicTrack:
-                        media.ConsumeInto(library.Tracks, static x => x.ToPlexMusicTrack());
+                        media.ConsumeInto(library.Tracks, x => x.ToPlexMusicTrack(cachedAudio));
                         break;
                     case PlexMediaType.PhotoAlbum:
                         media.ConsumeInto(library.PhotoAlbums, static x => x.ToPlexPhotoAlbum());

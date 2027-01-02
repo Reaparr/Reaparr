@@ -25,12 +25,13 @@
 
 <script setup lang="ts">
 import type { QExpansionListProps } from '@interfaces/components/QExpansionListProps';
-import { useSettingsStore, useDownloadStore } from '@store';
+import { useSettingsStore, useDownloadStore, useFolderPathStore } from '@store';
 
 const showDrawer = defineModel<boolean>('showDrawer', { default: false });
 
 const settingsStore = useSettingsStore();
 const downloadStore = useDownloadStore();
+const folderPathStore = useFolderPathStore();
 const { t } = useI18n();
 const $q = useQuasar();
 
@@ -63,6 +64,9 @@ const getNavItems = computed((): QExpansionListProps[] => {
 					title: t('components.navigation-drawer.paths'),
 					icon: 'mdi-folder',
 					link: '/settings/paths',
+					warning: folderPathStore.unhealthyFolderPaths.length
+						? { label: t('components.folder-health.warning'), cy: 'settings-paths-warning' }
+						: undefined,
 				},
 				{
 					title: t('components.navigation-drawer.ui'),

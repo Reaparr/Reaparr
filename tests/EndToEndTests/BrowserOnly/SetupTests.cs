@@ -59,6 +59,7 @@ public sealed class SetupTests
                 }
             }
             await page.GotoAsync("/setup");
+            await page.GetByTestId("close-alert-dialog").ClickAsync();
             await Step(1, 1);
             await page.GetByTestId("setup-disclaimer-accept-button").ClickAsync();
             await Step(2, 3);

@@ -61,6 +61,22 @@ public class GetDownloadTaskByGuidEndpoint : Endpoint<GetDownloadTaskByGuidReque
             return;
         }
 
+        var integration = (downloadTask.SonarrIntegrationId, downloadTask.RadarrIntegrationId).ToIntegrationIdentity();
+        var displayName = integration?.Type switch
+        {
+            null => null,
+            IntegrationType.Radarr => await _dbContext
+                .RadarrIntegrations.Where(x => x.Id == integration.Id)
+                .Select(x => x.DisplayName)
+                .SingleOrDefaultAsync(CancellationToken.None),
+            IntegrationType.Sonarr => await _dbContext
+                .SonarrIntegrations.Where(x => x.Id == integration.Id)
+                .Select(x => x.DisplayName)
+                .SingleOrDefaultAsync(CancellationToken.None),
+            _ => throw new InvalidOperationException($"Unsupported download integration: {integration.Type}"),
+        };
+        var origin = new DownloadTaskOriginDTO(integration?.Type, displayName);
+
         // Add DownloadUrl to DownloadTaskDTO
         if (downloadTask.IsDownloadable)
         {
@@ -75,12 +91,12 @@ public class GetDownloadTaskByGuidEndpoint : Endpoint<GetDownloadTaskByGuidReque
 
             await Send.FluentResult(
                 Result.Ok(downloadTask),
-                x => x.ToDTO(downloadUrl.ValueOrDefault.DownloadUrl ?? string.Empty),
+                x => x.ToDTO(origin, downloadUrl.ValueOrDefault.DownloadUrl ?? string.Empty),
                 ct
             );
             return;
         }
 
-        await Send.FluentResult(Result.Ok(downloadTask), x => x.ToDTO(), ct);
+        await Send.FluentResult(Result.Ok(downloadTask), x => x.ToDTO(origin), ct);
     }
 }

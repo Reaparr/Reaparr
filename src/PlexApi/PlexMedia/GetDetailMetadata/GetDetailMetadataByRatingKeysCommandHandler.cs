@@ -1,3 +1,5 @@
+using OpenPlexApi.Model;
+
 namespace Reaparr.PlexApi;
 
 public class GetDetailMetadataByRatingKeysCommandHandler
@@ -20,32 +22,52 @@ public class GetDetailMetadataByRatingKeysCommandHandler
         if (command.RatingKeys.Length == 0)
             return ResultExtensions.IsEmpty(nameof(command.RatingKeys)).LogError();
 
-        var clientResult = await _plexApiClientFactory.CreateClientAsync(
-            command.PlexServerId,
-            timeout: 30,
-            retryCount: 3,
-            cancellationToken: ct
-        );
+        var clientResult = command.MusicSyncLibraryId is { } libraryId
+            ? await _plexApiClientFactory.CreateClientAsync(
+                command.PlexServerId,
+                new PlexApiClientOptions
+                {
+                    PlexLibraryId = libraryId,
+                    Timeout = 30,
+                    RetryCount = 3,
+                },
+                ct
+            )
+            : await _plexApiClientFactory.CreateClientAsync(
+                command.PlexServerId,
+                timeout: 30,
+                retryCount: 3,
+                cancellationToken: ct
+            );
         if (clientResult.IsCancelledOrFailed)
             return clientResult.ToResult();
 
         using var client = clientResult.Value;
-        var response = await client
-            .Content.GetMetadataItemAsync(
-                string.Join(",", command.RatingKeys),
-                includeMarkers: true,
-                includeGuids: true,
-                includeChapters: true,
-                includeExternalMedia: true,
-                includeExtras: true,
-                includeRelated: true,
-                includeOnDeck: true,
-                includePopularLeaves: true,
-                includeReviews: true,
-                includeStations: true,
-                cancellationToken: ct
-            )
-            .ToResponse();
+        var response = command.MusicSyncLibraryId.HasValue
+            ? await client
+                .Content.GetMetadataItemAsync(
+                    string.Join(",", command.RatingKeys),
+                    skipRefresh: BoolInt.True,
+                    excludeElements: "Role,Director,Writer,Producer,Genre,Country,Collection,Guid,Rating,Image,Sort,Filter",
+                    cancellationToken: ct
+                )
+                .ToResponse()
+            : await client
+                .Content.GetMetadataItemAsync(
+                    string.Join(",", command.RatingKeys),
+                    includeMarkers: true,
+                    includeGuids: true,
+                    includeChapters: true,
+                    includeExternalMedia: true,
+                    includeExtras: true,
+                    includeRelated: true,
+                    includeOnDeck: true,
+                    includePopularLeaves: true,
+                    includeReviews: true,
+                    includeStations: true,
+                    cancellationToken: ct
+                )
+                .ToResponse();
 
         if (response.IsCancelledOrFailed)
         {

@@ -65,7 +65,13 @@ public class CreateFolderPathEndpointUnitTests
                         folder.TotalSize = 654;
                     }
                     return Result.Ok<List<FolderPathStorageObservation>>([
-                        new(folder, directoryExists, directoryExists ? 321 : null, directoryExists ? 654 : null),
+                        new(
+                            folder,
+                            directoryExists,
+                            directoryExists ? 321 : null,
+                            directoryExists ? 654 : null,
+                            directoryExists ? FolderPathHealth.Writable : FolderPathHealth.Missing
+                        ),
                     ]);
                 }
             )
@@ -80,6 +86,8 @@ public class CreateFolderPathEndpointUnitTests
                 DisplayName = "Created folder",
                 Directory = "/tmp/created-folder",
                 IsValid = !directoryExists,
+                Health = FolderPathHealth.Unavailable,
+                HealthReason = "Untrusted client observation",
                 IsDefault = true,
                 AvailableFreeSpace = 999,
                 TotalSize = 1000,
@@ -122,6 +130,10 @@ public class CreateFolderPathEndpointUnitTests
                 false,
                 directoryExists
             )
+        );
+        value.Health.ShouldBe(directoryExists ? FolderPathHealth.Writable : FolderPathHealth.Missing);
+        value.HealthReason.ShouldBe(
+            directoryExists ? "Directory exists and is writable." : "The configured directory does not exist."
         );
         (value.AvailableFreeSpace, value.TotalSize).ShouldBe(directoryExists ? (321L, 654L) : (0L, 0L));
         (created.AvailableFreeSpace, created.TotalSize).ShouldBe((0L, 0L));

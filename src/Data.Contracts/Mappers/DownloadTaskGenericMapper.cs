@@ -27,6 +27,8 @@ public static class DownloadTaskGenericMapper
         var generic = new DownloadTaskGeneric
         {
             Id = task.Id,
+            SonarrIntegrationId = task.SonarrIntegrationId,
+            RadarrIntegrationId = task.RadarrIntegrationId,
             RatingKey = task.PlexApiRatingKey,
             Title = task.Title,
             FullTitle = task.FullTitle,
@@ -71,6 +73,8 @@ public static class DownloadTaskGenericMapper
         var downloadTaskGeneric = new DownloadTaskGeneric
         {
             Id = file.Id,
+            SonarrIntegrationId = file.SonarrIntegrationId,
+            RadarrIntegrationId = file.RadarrIntegrationId,
             RatingKey = file.PlexApiRatingKey,
             Title = file.Title,
             FullTitle = file.FullTitle,

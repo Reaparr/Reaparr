@@ -1,10 +1,12 @@
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { createApp, defineComponent, h, nextTick, Suspense, type App } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import { createI18n } from 'vue-i18n';
 import { Quasar } from 'quasar';
 import AlertDialog from '@components/Dialogs/AlertDialog.vue';
-import { useAlertStore, useGlobalStore } from '@store';
+import { useAlertStore, useFolderPathStore, useGlobalStore } from '@store';
+import { FolderPathHealth } from '@dto';
+import { generateDefaultFolderPaths } from '@mock';
 import messages from '@/lang/en-US.json';
 
 let app: App | undefined;
@@ -12,6 +14,46 @@ const container = document.createElement('div');
 
 afterEach(() => {
 	app?.unmount();
+	vi.restoreAllMocks();
+});
+
+test('Should list affected folders with escaped paths and localized reasons and open path settings', async () => {
+	const pinia = createPinia();
+	setActivePinia(pinia);
+	const folders = useFolderPathStore();
+	const alerts = useAlertStore();
+	const defaults = generateDefaultFolderPaths({ config: { seed: 662 } });
+	folders.folderPaths = [
+		{ ...defaults[0]!, displayName: 'Downloads', directory: '/nas/<archive>', health: FolderPathHealth.NotWritable },
+		{ ...defaults[1]!, displayName: 'Films', directory: '/movies', health: FolderPathHealth.Missing, isValid: false },
+		{ ...defaults[2]!, displayName: 'Shows', health: FolderPathHealth.Writable },
+	];
+	alerts.setFolderHealthWarning(true);
+	const push = vi.spyOn(useRouter(), 'push').mockResolvedValue(undefined);
+	app = createApp({ render: () => alerts.alerts.map((alert) => h(AlertDialog, { key: alert.id, alert })) });
+	app.use(pinia);
+	app.use(Quasar);
+	app.use(createI18n({ legacy: false, locale: 'en-US', messages: { 'en-US': messages } }));
+	app.mount(container);
+
+	await expect.poll(() => document.querySelectorAll('[data-cy="folder-health-problem"]').length).toBe(2);
+	const dialog = document.querySelector('[data-cy="alert-dialog"]')!;
+	const rows = dialog.querySelectorAll('[data-cy="folder-health-problem"]');
+	expect(rows[0]!.textContent).toContain('Downloads');
+	expect(rows[0]!.textContent).toContain('/nas/<archive>');
+	expect(rows[0]!.textContent).toContain('Reaparr cannot write here');
+	expect(rows[1]!.textContent).toContain('Films');
+	expect(rows[1]!.textContent).toContain('/movies');
+	expect(rows[1]!.textContent).toContain('Folder not found');
+	expect(dialog.querySelector('archive')).toBeNull();
+	expect(dialog.querySelector('[data-cy="report-api-error"]')).toBeNull();
+	folders.folderPaths[0]!.health = FolderPathHealth.Writable;
+	await nextTick();
+	expect(dialog.textContent).not.toContain('Downloads');
+	dialog.querySelector<HTMLButtonElement>('[data-cy="open-path-settings"]')!.click();
+	await nextTick();
+	expect(push).toHaveBeenCalledWith('/settings/paths');
+	expect(alerts.alerts).toEqual([]);
 });
 
 test('Should report retained startup failures and later failures together without selection', async () => {

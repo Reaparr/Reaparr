@@ -43,6 +43,7 @@ public class GetDownloadTaskByGuidEndpointIntegrationTests : BaseIntegrationTest
         var result = await response.Deserialize<DownloadTaskDTO>();
         (result.IsSuccess, result.Errors.Count).ShouldBe((true, 0));
         var detail = result.Value.ShouldNotBeNull();
+        detail.Origin.ShouldBe(new DownloadTaskOriginDTO(null, null));
         (detail.Id, detail.ParentId, detail.DownloadTaskType, detail.Status).ShouldBe(
             (file.Id, file.ParentId, DownloadTaskType.MovieData, DownloadStatus.Paused)
         );
@@ -56,6 +57,63 @@ public class GetDownloadTaskByGuidEndpointIntegrationTests : BaseIntegrationTest
             (file.Id, file.FileLocationUrl, DownloadStatus.Paused)
         );
         (await after.DownloadTaskMovieFileLogs.AnyAsync(CancellationToken)).ShouldBeFalse();
+    }
+
+    [Test]
+    public async Task ShouldResolveTheStoredIntegrationOnEachOpeningIncludingAfterRename()
+    {
+        using var container = await CreateContainer(62341, config =>
+        {
+            config.DatabaseOptions = options =>
+            {
+                options.RadarrIntegrationCount = 2;
+                options.SonarrIntegrationCount = 1;
+                options.MovieDownloadTasksCount = 2;
+                options.TvShowDownloadTasksCount = 1;
+                options.TvShowSeasonDownloadTasksCount = 1;
+                options.TvShowEpisodeDownloadTasksCount = 1;
+            };
+        });
+        using var db = container.DbContext;
+        var radarr = await db.RadarrIntegrations.AsTracking().OrderBy(x => x.Id).ToListAsync(CancellationToken);
+        var sonarr = await db.SonarrIntegrations.SingleAsync(CancellationToken);
+        var movies = await db
+            .DownloadTaskMovie.AsTracking()
+            .Include(x => x.Children)
+            .OrderBy(x => x.Id)
+            .ToListAsync(CancellationToken);
+        for (var i = 0; i < 2; i++)
+        {
+            movies[i].RadarrIntegrationId = radarr[i].Id;
+            movies[i].Children.Single().RadarrIntegrationId = radarr[i].Id;
+        }
+        var episode = await db.DownloadTaskTvShowEpisodeFile.AsTracking().SingleAsync(CancellationToken);
+        episode.SonarrIntegrationId = sonarr.Id;
+        await db.SaveChangesAsync(CancellationToken);
+        using var client = container.GetApiClient();
+        await client.SignIn();
+
+        async Task AssertOrigin(Guid id, IntegrationType type, string name)
+        {
+            using var response = await client.GetAsync(
+                $"{ApiRoutes.DownloadController}/detail/{id}",
+                CancellationToken
+            );
+            response.StatusCode.ShouldBe(HttpStatusCode.OK);
+            var result = await response.Deserialize<DownloadTaskDTO>();
+            (result.IsSuccess, result.Errors.Count).ShouldBe((true, 0));
+            var detail = result.Value.ShouldNotBeNull();
+            detail.Id.ShouldBe(id);
+            detail.Origin.ShouldBe(new DownloadTaskOriginDTO(type, name));
+        }
+
+        await AssertOrigin(movies[0].Id, IntegrationType.Radarr, radarr[0].DisplayName);
+        await AssertOrigin(movies[1].Id, IntegrationType.Radarr, radarr[1].DisplayName);
+        await AssertOrigin(episode.Id, IntegrationType.Sonarr, sonarr.DisplayName);
+        radarr[0].DisplayName = "Local Dev Radarr";
+        await db.SaveChangesAsync(CancellationToken);
+        await AssertOrigin(movies[0].Id, IntegrationType.Radarr, "Local Dev Radarr");
+        await AssertOrigin(movies[0].Children.Single().Id, IntegrationType.Radarr, "Local Dev Radarr");
     }
 
     [Test]

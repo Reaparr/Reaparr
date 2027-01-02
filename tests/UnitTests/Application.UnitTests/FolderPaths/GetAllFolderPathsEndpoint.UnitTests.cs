@@ -29,6 +29,13 @@ public class GetAllFolderPathsEndpointUnitTests
                 folder.DisplayName,
                 Directory = folder.DirectoryPath,
                 IsValid = folder.Id != missing.Id,
+                Health = folder.Id == missing.Id ? (FolderPathHealth?)FolderPathHealth.Missing
+                : folder.Id == unreadable.Id ? FolderPathHealth.NotWritable
+                : FolderPathHealth.Writable,
+                HealthReason = folder.Id == missing.Id ? "The configured directory does not exist."
+                : folder.Id == unreadable.Id
+                    ? "The Reaparr process does not have write access to the configured directory."
+                : "Directory exists and is writable.",
                 IsDefault = folder.Id <= 10,
                 AvailableFreeSpace = (long?)folder.AvailableFreeSpace,
                 TotalSize = (long?)folder.TotalSize,
@@ -36,9 +43,17 @@ public class GetAllFolderPathsEndpointUnitTests
             .ToArray();
         var observations = folders
             .Select(folder =>
-                folder.Id == missing.Id || folder.Id == unreadable.Id
-                    ? new FolderPathStorageObservation(folder, folder.Id != missing.Id, null, null)
-                    : new FolderPathStorageObservation(folder, true, folder.AvailableFreeSpace, folder.TotalSize)
+                folder.Id == missing.Id
+                    ? new FolderPathStorageObservation(folder, false, null, null, FolderPathHealth.Missing)
+                : folder.Id == unreadable.Id
+                    ? new FolderPathStorageObservation(folder, true, null, null, FolderPathHealth.NotWritable)
+                : new FolderPathStorageObservation(
+                    folder,
+                    true,
+                    folder.AvailableFreeSpace,
+                    folder.TotalSize,
+                    FolderPathHealth.Writable
+                )
             )
             .ToList();
         var executor = Mock.Mock<ICommandExecutor>();
@@ -92,6 +107,8 @@ public class GetAllFolderPathsEndpointUnitTests
                 folder.DisplayName,
                 folder.Directory,
                 folder.IsValid,
+                folder.Health,
+                HealthReason = folder.HealthReason.ShouldNotBeNull(),
                 folder.IsDefault,
                 folder.AvailableFreeSpace,
                 folder.TotalSize,

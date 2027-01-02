@@ -517,4 +517,9 @@ public record LibraryMediaItemStreamDTO
     /// Optional title for the stream (e.g., language variant).
     /// </summary>
     public required string? Title { get; init; }
+
+    /// <summary>
+    /// Bitrate mode reported by Plex for the stream.
+    /// </summary>
+    public required string? BitrateMode { get; init; }
 }

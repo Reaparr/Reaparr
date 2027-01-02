@@ -4,7 +4,11 @@ public static class DownloadTaskGenericToDTOMapper
 {
     #region ToDTO
 
-    public static DownloadTaskDTO ToDTO(this DownloadTaskGeneric downloadTask, string downloadUrl = "") =>
+    public static DownloadTaskDTO ToDTO(
+        this DownloadTaskGeneric downloadTask,
+        DownloadTaskOriginDTO origin,
+        string downloadUrl = ""
+    ) =>
         new()
         {
             Id = downloadTask.Id,
@@ -14,6 +18,7 @@ public static class DownloadTaskGenericToDTOMapper
             MediaType = downloadTask.MediaType,
             DownloadTaskType = downloadTask.DownloadTaskType,
             Status = downloadTask.DownloadStatus,
+            Origin = origin,
             AudioQuality = downloadTask.AudioQuality,
             Percentage = downloadTask.Percentage,
             DataReceived = downloadTask.DataReceived,
@@ -30,7 +35,7 @@ public static class DownloadTaskGenericToDTOMapper
             PlexServerId = downloadTask.PlexServerId,
             PlexLibraryId = downloadTask.PlexLibraryId,
             ParentId = downloadTask.ParentId,
-            Children = downloadTask.Children.Select(x => x.ToDTO(downloadUrl)).ToList(),
+            Children = downloadTask.Children.Select(x => x.ToDTO(origin, downloadUrl)).ToList(),
         };
 
     public static DownloadTaskLogDTO ToDTO(this DownloadTaskLogBase downloadTask) =>

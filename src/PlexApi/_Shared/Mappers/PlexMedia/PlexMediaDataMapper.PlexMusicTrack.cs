@@ -2,7 +2,10 @@ namespace Reaparr.PlexApi;
 
 public static partial class PlexMediaDataMapper
 {
-    public static PlexMusicTrack ToPlexMusicTrack(this LibraryMediaItemDTO source)
+    public static PlexMusicTrack ToPlexMusicTrack(
+        this LibraryMediaItemDTO source,
+        IReadOnlyDictionary<(int Track, long Media, long Part), PlexMusicTrackMediaData>? cachedAudio = null
+    )
     {
         var mediaDataList = source
             .Media.SelectMany(x =>
@@ -10,13 +13,10 @@ public static partial class PlexMediaDataMapper
                     (part, partIndex) =>
                     {
                         var fileName = part.File.GetFileName();
-                        var audioStream = part
-                            .Stream.Where(stream => stream.StreamType == StreamType.Audio)
-                            .OrderByDescending(stream => stream.Selected == true)
-                            .ThenByDescending(stream => stream.Default == true)
-                            .ThenBy(stream => stream.Index ?? int.MaxValue)
-                            .ThenBy(stream => stream.Id)
-                            .FirstOrDefault();
+                        var audioStream = part.SelectAudioStream();
+                        var cached = cachedAudio?.GetValueOrDefault((source.RatingKey, x.Id, part.Id));
+                        var singleAudio =
+                            audioStream is null || part.Stream.Count(s => s.StreamType == StreamType.Audio) == 1;
                         var mediaData = new PlexMusicTrackMediaData
                         {
                             PlexApiRatingKey = source.RatingKey,
@@ -29,18 +29,36 @@ public static partial class PlexMediaDataMapper
                             VideoQuality = VideoQuality.None,
                             Container = part.Container,
                             VideoCodec = string.Empty,
-                            AudioCodec = FirstMeaningful(audioStream?.Codec, x.AudioCodec) ?? string.Empty,
-                            AudioBitrateKbps = PositiveOrNull(audioStream?.Bitrate) ?? PositiveOrNull(x.Bitrate),
-                            AudioBitDepth = PositiveOrNull(audioStream?.BitDepth),
-                            AudioSampleRateHz = PositiveOrNull(audioStream?.SamplingRate),
-                            AudioChannels = PositiveOrNull(audioStream?.Channels) ?? PositiveOrNull(x.AudioChannels),
-                            AudioChannelLayout = FirstMeaningful(audioStream?.AudioChannelLayout),
-                            AudioProfile = FirstMeaningful(audioStream?.Profile, x.AudioProfile),
+                            AudioStreamId = PositiveOrNull(audioStream?.Id) ?? cached?.AudioStreamId,
+                            AudioStreamIndex = audioStream?.Index ?? cached?.AudioStreamIndex,
+                            AudioStreamSelected = audioStream?.Selected ?? cached?.AudioStreamSelected,
+                            AudioStreamDefault = audioStream?.Default ?? cached?.AudioStreamDefault,
+                            AudioFormat = audioStream?.Format ?? cached?.AudioFormat,
+                            AudioBitrateMode = audioStream?.BitrateMode ?? cached?.AudioBitrateMode,
+                            AudioCodec = FirstMeaningful(
+                                audioStream?.Codec,
+                                cached?.AudioCodec,
+                                singleAudio ? x.AudioCodec : null
+                            ) ?? string.Empty,
+                            AudioBitrateKbps = PositiveOrNull(audioStream?.Bitrate)
+                                ?? cached?.AudioBitrateKbps
+                                ?? (singleAudio ? PositiveOrNull(x.Bitrate) : null),
+                            AudioBitDepth = PositiveOrNull(audioStream?.BitDepth) ?? cached?.AudioBitDepth,
+                            AudioSampleRateHz = PositiveOrNull(audioStream?.SamplingRate) ?? cached?.AudioSampleRateHz,
+                            AudioChannels = PositiveOrNull(audioStream?.Channels)
+                                ?? cached?.AudioChannels
+                                ?? (singleAudio ? PositiveOrNull(x.AudioChannels) : null),
+                            AudioChannelLayout = FirstMeaningful(
+                                audioStream?.AudioChannelLayout,
+                                cached?.AudioChannelLayout
+                            ),
+                            AudioProfile = FirstMeaningful(
+                                audioStream?.Profile,
+                                cached?.AudioProfile,
+                                singleAudio ? x.AudioProfile : null
+                            ),
                             AudioQuality = AudioQuality.Unknown,
-                            Duration =
-                                part.Duration >= 0 ? part.Duration
-                                : x.Parts.Count == 1 && x.Duration > 0 ? x.Duration
-                                : -1,
+                            Duration = part.MusicDuration(x),
                             Size = part.Size,
                             Key = part.Key,
                             OriginalFilename = fileName,
@@ -48,6 +66,9 @@ public static partial class PlexMediaDataMapper
                             PlexLibraryId = 0,
                             PlexServerId = 0,
                         };
+                        if (cached is not null && audioStream is null)
+                            foreach (var stream in cached.Streams)
+                                mediaData.Streams.Add(stream);
                         mediaData.AudioQuality = mediaData.ClassifyAudioQuality();
                         return mediaData;
                     }
@@ -88,6 +109,18 @@ public static partial class PlexMediaDataMapper
 
         return track;
     }
+
+    internal static int MusicDuration(this LibraryMediaItemPartDTO part, LibraryMediaItemMediaDTO media) =>
+        part.Duration >= 0 ? part.Duration
+        : media.Parts.Count == 1 && media.Duration > 0 ? media.Duration
+        : -1;
+
+    internal static LibraryMediaItemStreamDTO? SelectAudioStream(this LibraryMediaItemPartDTO part) =>
+        part
+            .Stream.Where(stream => stream.StreamType == StreamType.Audio)
+            .MinBy(stream =>
+                (stream.Selected != true, stream.Default != true, stream.Index ?? int.MaxValue, stream.Id)
+            );
 
     private static int? PositiveOrNull(int? value) => value > 0 ? value : null;
 

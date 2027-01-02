@@ -625,6 +625,7 @@ export interface DownloadTaskDTO {
   /** @format uuid */
   id: string;
   mediaType: PlexMediaType;
+  origin: DownloadTaskOriginDTO;
   /** @format uuid */
   parentId: string;
   /** @format double */
@@ -660,6 +661,11 @@ export interface DownloadTaskLogDTO {
   logLevel: NotificationLevel;
   message: string;
   status: DownloadStatus;
+}
+
+export interface DownloadTaskOriginDTO {
+  displayName?: null | string;
+  integrationType?: null | IntegrationType;
 }
 
 export enum DownloadTaskType {
@@ -736,6 +742,8 @@ export interface FolderPathDTO {
   directory: string;
   displayName: string;
   folderType: FolderType;
+  health?: null | FolderPathHealth;
+  healthReason?: null | string;
   /** @format int32 */
   id: number;
   isDefault: boolean;
@@ -743,6 +751,15 @@ export interface FolderPathDTO {
   mediaType: PlexMediaType;
   /** @format int64 */
   totalSize?: null | number;
+}
+
+export enum FolderPathHealth {
+  Writable = "Writable",
+  Missing = "Missing",
+  Invalid = "Invalid",
+  NotDirectory = "NotDirectory",
+  NotWritable = "NotWritable",
+  Unavailable = "Unavailable",
 }
 
 export enum FolderType {

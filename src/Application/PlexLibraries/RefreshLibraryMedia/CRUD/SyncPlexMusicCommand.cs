@@ -129,7 +129,49 @@ public class SyncPlexMusicCommandHandler : ICommandHandler<SyncPlexMusicCommand,
             var refreshedAlbums = new List<(PlexMusicAlbum Incoming, PlexMusicAlbum Stored)>();
             var createdTracks = new List<(PlexMusicTrack Incoming, PlexMusicTrack Stored)>();
             var refreshedMediaData = new List<PlexMusicTrackMediaData>();
+            var repairedAudio = new List<PlexMusicTrackMediaData>();
+            var qualityAlbums = new HashSet<PlexMusicAlbum>();
+            var qualityArtists = new HashSet<PlexMusicArtist>();
             var createdMediaData = new List<(PlexMusicTrackMediaData Incoming, PlexMusicTrackMediaData Stored)>();
+
+            void RetainExistingTrack(PlexMusicTrack track)
+            {
+                RetainTrack(track);
+                if (
+                    !incomingTracks.TryGetValue(track.PlexApiRatingKey, out var incoming)
+                    || incoming.ParentKey != track.ParentKey
+                )
+                    return;
+
+                var album = track.PlexAlbum!;
+                if (track.UpdatedAt != incoming.UpdatedAt || HasReplacedAudioFile(track, incoming))
+                {
+                    if (track.UpdatedAt != incoming.UpdatedAt)
+                    {
+                        incoming.Id = track.Id;
+                        incoming.PlexAlbumId = album.Id;
+                        incoming.PlexLibraryId = library.Id;
+                        incoming.PlexServerId = library.PlexServerId;
+                        ctx.Entry(track).CurrentValues.SetValues(incoming);
+                    }
+                    ReconcileTrackMedia(
+                        ctx,
+                        incoming,
+                        track,
+                        library.Id,
+                        library.PlexServerId,
+                        refreshedMediaData,
+                        createdMediaData
+                    );
+                }
+                else if (!RepairTrackAudio(ctx, track, incoming, repairedAudio))
+                    return;
+
+                report.UpdatedTracks++;
+                qualityAlbums.Add(album);
+                qualityArtists.Add(album.PlexArtist!);
+            }
+
             foreach (var incomingArtist in incomingArtists)
             {
                 artistByKey.TryGetValue(incomingArtist.PlexApiRatingKey, out var artist);
@@ -141,7 +183,7 @@ public class SyncPlexMusicCommandHandler : ICommandHandler<SyncPlexMusicCommand,
                     foreach (var storedAlbum in artist.Albums)
                         RetainAlbum(storedAlbum);
                     foreach (var storedTrack in artist.Albums.SelectMany(x => x.Tracks))
-                        RetainTrack(storedTrack);
+                        RetainExistingTrack(storedTrack);
                     continue;
                 }
 
@@ -170,7 +212,7 @@ public class SyncPlexMusicCommandHandler : ICommandHandler<SyncPlexMusicCommand,
                     {
                         RetainAlbum(album);
                         foreach (var storedTrack in album.Tracks)
-                            RetainTrack(storedTrack);
+                            RetainExistingTrack(storedTrack);
                         continue;
                     }
 
@@ -202,7 +244,7 @@ public class SyncPlexMusicCommandHandler : ICommandHandler<SyncPlexMusicCommand,
                             incomingTrack.Id = track.Id;
                         if (track is not null && incomingTrack.UpdatedAt == track.UpdatedAt)
                         {
-                            RetainTrack(track);
+                            RetainExistingTrack(track);
                             continue;
                         }
 
@@ -246,6 +288,10 @@ public class SyncPlexMusicCommandHandler : ICommandHandler<SyncPlexMusicCommand,
             foreach (var (_, stored) in refreshedAlbums)
             {
                 stored.Tracks = tracksByAlbum.GetValueOrDefault(stored) ?? [];
+                qualityAlbums.Add(stored);
+            }
+            foreach (var stored in qualityAlbums)
+            {
                 stored.ChildCount = stored.Tracks.Count;
                 stored.Duration = stored.Tracks.Sum(x => x.Duration);
                 stored.MediaSize = stored.Tracks.Sum(x => x.MediaSize);
@@ -253,6 +299,10 @@ public class SyncPlexMusicCommandHandler : ICommandHandler<SyncPlexMusicCommand,
             foreach (var (_, stored) in refreshedArtists)
             {
                 stored.Albums = albumsByArtist.GetValueOrDefault(stored) ?? [];
+                qualityArtists.Add(stored);
+            }
+            foreach (var stored in qualityArtists)
+            {
                 stored.ChildCount = stored.Albums.Count;
                 stored.Duration = stored.Albums.Sum(x => x.Duration);
                 stored.MediaSize = stored.Albums.Sum(x => x.MediaSize);
@@ -303,6 +353,8 @@ public class SyncPlexMusicCommandHandler : ICommandHandler<SyncPlexMusicCommand,
                 }
                 if (refreshedMediaData.Count > 0)
                     await ReconcileMusicTrackStreamsAsync(context, refreshedMediaData, token);
+                if (repairedAudio.Count > 0)
+                    await ReconcileMusicTrackStreamsAsync(context, repairedAudio, token, audioOnly: true);
                 if (refreshedArtists.Count > 0)
                 {
                     var metadataArtists = refreshedArtists.Select(x => x.Incoming).ToList();
@@ -318,11 +370,11 @@ public class SyncPlexMusicCommandHandler : ICommandHandler<SyncPlexMusicCommand,
                         bulkConfig,
                         token
                     );
-                if (refreshedArtists.Count > 0 || refreshedAlbums.Count > 0)
+                if (qualityArtists.Count > 0 || qualityAlbums.Count > 0)
                     await PersistMusicAudioQualities(
                         context,
-                        refreshedArtists.Select(x => x.Stored).ToList(),
-                        refreshedAlbums.Select(x => x.Stored).ToList(),
+                        qualityArtists,
+                        qualityAlbums,
                         library.Id,
                         bulkConfig,
                         token
@@ -413,10 +465,88 @@ public class SyncPlexMusicCommandHandler : ICommandHandler<SyncPlexMusicCommand,
             ];
     }
 
+    private static bool HasReplacedAudioFile(PlexMusicTrack track, PlexMusicTrack incoming)
+    {
+        foreach (var stored in track.MediaDataList)
+        {
+            var row = incoming.MediaDataList.FirstOrDefault(x => DataKey(x) == DataKey(stored));
+            if (row is null)
+                return true;
+            if (
+                row.AudioStreamId is null
+                && !string.IsNullOrWhiteSpace(row.AudioCodec)
+                && !row.AudioCodec.Equals(stored.AudioCodec, StringComparison.OrdinalIgnoreCase)
+            )
+                return true;
+            if (
+                (row.AudioStreamId.HasValue || stored.AudioStreamId.HasValue)
+                && (
+                    row.Size != stored.Size
+                    || row.Duration != stored.Duration
+                    || row.OriginalFilename != stored.OriginalFilename
+                )
+            )
+                return true;
+        }
+        return incoming.MediaDataList.Any(row =>
+            row.AudioStreamId.HasValue && !track.MediaDataList.Any(x => DataKey(x) == DataKey(row))
+        );
+    }
+
+    // Plex can add stream analysis without changing the timestamps of the track or its parents.
+    private static bool RepairTrackAudio(
+        IReaparrDbContext ctx,
+        PlexMusicTrack track,
+        PlexMusicTrack incoming,
+        List<PlexMusicTrackMediaData> repairedAudio
+    )
+    {
+        var changed = false;
+        foreach (var stored in track.MediaDataList)
+        {
+            var row = incoming.MediaDataList.FirstOrDefault(x => DataKey(x) == DataKey(stored));
+            if (row is null)
+                continue;
+            var quality = row.ClassifyAudioQuality();
+            if (row.AudioStreamId is null && (stored.AudioStreamId is not null || quality == AudioQuality.Unknown))
+                continue;
+            var entry = ctx.Entry(stored);
+            entry.CurrentValues.SetValues(
+                new
+                {
+                    row.AudioCodec,
+                    row.AudioFormat,
+                    row.AudioStreamId,
+                    row.AudioStreamIndex,
+                    row.AudioStreamSelected,
+                    row.AudioStreamDefault,
+                    row.AudioBitrateKbps,
+                    row.AudioBitrateMode,
+                    row.AudioBitDepth,
+                    row.AudioSampleRateHz,
+                    row.AudioChannels,
+                    row.AudioChannelLayout,
+                    row.AudioProfile,
+                    AudioQuality = quality,
+                }
+            );
+            if (entry.State != EntityState.Modified)
+                continue;
+            changed = true;
+            if (row.AudioStreamId.HasValue)
+            {
+                row.Id = stored.Id;
+                repairedAudio.Add(row);
+            }
+        }
+        return changed;
+    }
+
     private static Task ReconcileMusicTrackStreamsAsync(
         IReaparrDbContext dbContext,
         IReadOnlyCollection<PlexMusicTrackMediaData> mediaData,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        bool audioOnly = false
     ) =>
         PlexMediaStreamReconciler.SyncDataStreamsAsync(
             dbContext,
@@ -434,7 +564,8 @@ public class SyncPlexMusicCommandHandler : ICommandHandler<SyncPlexMusicCommand,
                     IsExternal = sourceStream.IsExternal,
                     SidecarFormat = sourceStream.SidecarFormat,
                 },
-            cancellationToken
+            cancellationToken,
+            audioOnly
         );
 
     private static void ReconcileTrackMedia(
@@ -484,46 +615,58 @@ public class SyncPlexMusicCommandHandler : ICommandHandler<SyncPlexMusicCommand,
 
     private static async Task PersistMusicAudioQualities(
         IReaparrDbContext ctx,
-        List<PlexMusicArtist> artists,
-        List<PlexMusicAlbum> albums,
+        HashSet<PlexMusicArtist> artists,
+        HashSet<PlexMusicAlbum> albums,
         int libraryId,
         BulkConfig bulkConfig,
         CancellationToken ct
     )
     {
+        static HashSet<AudioQuality> Qualities(IEnumerable<PlexMusicTrack> tracks)
+        {
+            var qualities = new HashSet<AudioQuality>();
+            foreach (var track in tracks)
+            foreach (var file in track.MediaDataList)
+                qualities.Add(file.AudioQuality == AudioQuality.None ? AudioQuality.Unknown : file.AudioQuality);
+            if (qualities.Count > 1)
+                qualities.Remove(AudioQuality.Unknown);
+            return qualities;
+        }
+
         var albumQualityKeys = new HashSet<(int AlbumId, AudioQuality AudioQuality)>();
         foreach (var album in albums)
-        foreach (var track in album.Tracks)
-        foreach (var data in track.MediaDataList)
-            albumQualityKeys.Add((album.Id, data.AudioQuality));
+        foreach (var quality in Qualities(album.Tracks))
+            albumQualityKeys.Add((album.Id, quality));
         var artistQualityKeys = new HashSet<(int ArtistId, AudioQuality AudioQuality)>();
         foreach (var artist in artists)
-        foreach (var album in artist.Albums)
-        foreach (var track in album.Tracks)
-        foreach (var data in track.MediaDataList)
-            artistQualityKeys.Add((artist.Id, data.AudioQuality));
-        var albumIds = albums.Select(x => x.Id).ToList();
-        var artistIds = artists.Select(x => x.Id).ToList();
+        foreach (var quality in Qualities(artist.Albums.SelectMany(album => album.Tracks)))
+            artistQualityKeys.Add((artist.Id, quality));
 
-        var existingAlbumQualities = await ctx
-            .PlexMusicAlbumMediaQualities.Where(x =>
-                x.PlexLibraryId == libraryId && EF.Parameter(albumIds).Contains(x.PlexMusicAlbumId)
-            )
-            .Select(x => new
-            {
-                x.Id,
-                x.PlexMusicAlbumId,
-                Quality = x.AudioQuality,
-            })
-            .ToListAsync(ct);
+        var existingAlbumQualities = await ctx.ToListInIdBatchesAsync(
+            albums.Select(x => x.Id).ToHashSet(),
+            (db, ids) =>
+                db
+                    .PlexMusicAlbumMediaQualities.Where(x =>
+                        x.PlexLibraryId == libraryId && ids.Contains(x.PlexMusicAlbumId)
+                    )
+                    .Select(x => new
+                    {
+                        x.Id,
+                        x.PlexMusicAlbumId,
+                        Quality = x.AudioQuality,
+                    }),
+            ct
+        );
         var obsoleteAlbumQualityIds = new List<int>();
         foreach (var quality in existingAlbumQualities)
             if (!albumQualityKeys.Remove((quality.PlexMusicAlbumId, quality.Quality)))
                 obsoleteAlbumQualityIds.Add(quality.Id);
         if (obsoleteAlbumQualityIds.Count > 0)
-            await ctx
-                .PlexMusicAlbumMediaQualities.Where(x => EF.Parameter(obsoleteAlbumQualityIds).Contains(x.Id))
-                .ExecuteDeleteAsync(ct);
+            await ctx.BulkDeleteByIdsAsync(
+                obsoleteAlbumQualityIds,
+                (db, ids) => db.PlexMusicAlbumMediaQualities.Where(x => ids.Contains(x.Id)),
+                ct
+            );
         if (albumQualityKeys.Count > 0)
             await ctx.BulkInsertAsync(
                 albumQualityKeys
@@ -538,25 +681,31 @@ public class SyncPlexMusicCommandHandler : ICommandHandler<SyncPlexMusicCommand,
                 ct
             );
 
-        var existingArtistQualities = await ctx
-            .PlexMusicArtistMediaQualities.Where(x =>
-                x.PlexLibraryId == libraryId && EF.Parameter(artistIds).Contains(x.PlexMusicArtistId)
-            )
-            .Select(x => new
-            {
-                x.Id,
-                x.PlexMusicArtistId,
-                x.AudioQuality,
-            })
-            .ToListAsync(ct);
+        var existingArtistQualities = await ctx.ToListInIdBatchesAsync(
+            artists.Select(x => x.Id).ToHashSet(),
+            (db, ids) =>
+                db
+                    .PlexMusicArtistMediaQualities.Where(x =>
+                        x.PlexLibraryId == libraryId && ids.Contains(x.PlexMusicArtistId)
+                    )
+                    .Select(x => new
+                    {
+                        x.Id,
+                        x.PlexMusicArtistId,
+                        x.AudioQuality,
+                    }),
+            ct
+        );
         var obsoleteArtistQualityIds = new List<int>();
         foreach (var quality in existingArtistQualities)
             if (!artistQualityKeys.Remove((quality.PlexMusicArtistId, quality.AudioQuality)))
                 obsoleteArtistQualityIds.Add(quality.Id);
         if (obsoleteArtistQualityIds.Count > 0)
-            await ctx
-                .PlexMusicArtistMediaQualities.Where(x => EF.Parameter(obsoleteArtistQualityIds).Contains(x.Id))
-                .ExecuteDeleteAsync(ct);
+            await ctx.BulkDeleteByIdsAsync(
+                obsoleteArtistQualityIds,
+                (db, ids) => db.PlexMusicArtistMediaQualities.Where(x => ids.Contains(x.Id)),
+                ct
+            );
         if (artistQualityKeys.Count > 0)
             await ctx.BulkInsertAsync(
                 artistQualityKeys

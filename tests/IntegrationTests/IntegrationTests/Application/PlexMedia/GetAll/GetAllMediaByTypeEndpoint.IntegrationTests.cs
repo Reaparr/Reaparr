@@ -158,15 +158,15 @@ public class GetAllMediaByTypeEndpointIntegrationTests : BaseIntegrationTests
             config.DatabaseOptions = data =>
             {
                 data.PlexAccountCount = 1;
-                data.PlexMovieLibraryCount = 2;
+                data.PlexMovieLibraryCount = 3;
                 data.MovieCount = 1;
-                data.PlexTvShowLibraryCount = 2;
+                data.PlexTvShowLibraryCount = 3;
                 data.TvShowCount = data.TvShowSeasonCount = data.TvShowEpisodeCount = 1;
-                data.PlexMusicLibraryCount = 2;
+                data.PlexMusicLibraryCount = 3;
                 data.MusicArtistCount = data.MusicAlbumCount = data.MusicTrackCount = 1;
-                data.PlexOtherVideoLibraryCount = 2;
+                data.PlexOtherVideoLibraryCount = 3;
                 data.OtherVideoCount = 1;
-                data.PlexPhotoLibraryCount = 2;
+                data.PlexPhotoLibraryCount = 3;
                 data.PhotoAlbumCount = data.PhotoCount = 1;
             };
         });
@@ -175,12 +175,15 @@ public class GetAllMediaByTypeEndpointIntegrationTests : BaseIntegrationTests
         await client.SignIn();
         var executor = container.Resolve<ICommandExecutor>();
 
-        await SetTiedTitlesAsync(context.PlexMovies);
-        await SetTiedTitlesAsync(context.PlexTvShows);
-        await SetTiedTitlesAsync(context.PlexMusicArtists);
-        await SetTiedTitlesAsync(context.PlexOtherVideos);
+        await SetTitlesAsync(context.PlexMovies);
+        await SetTitlesAsync(context.PlexTvShows);
+        await SetTitlesAsync(context.PlexMusicArtists);
+        await SetTitlesAsync(context.PlexOtherVideos);
+        var firstAlbumId = await context.PlexPhotoAlbums.MinAsync(x => x.Id, CancellationToken);
         await context.PlexPhotoAlbums.ExecuteUpdateAsync(
-            x => x.SetProperty(a => a.Title, "Holiday").SetProperty(a => a.SearchTitle, "holiday"),
+            x =>
+                x.SetProperty(a => a.Title, a => a.Id == firstAlbumId ? "Alpha" : "Holiday")
+                    .SetProperty(a => a.SearchTitle, a => a.Id == firstAlbumId ? "alpha" : "holiday"),
             CancellationToken
         );
         await context.PlexPhotoMediaData.ExecuteUpdateAsync(x => x.SetProperty(a => a.Size, 100L), CancellationToken);
@@ -222,15 +225,18 @@ public class GetAllMediaByTypeEndpointIntegrationTests : BaseIntegrationTests
             client
         );
 
-        Task<int> SetTiedTitlesAsync<T>(IQueryable<T> rows)
-            where T : BasePlexMedia =>
-            rows.ExecuteUpdateAsync(
+        async Task SetTitlesAsync<T>(IQueryable<T> rows)
+            where T : BasePlexMedia
+        {
+            var firstId = await rows.MinAsync(x => x.Id, CancellationToken);
+            await rows.ExecuteUpdateAsync(
                 x =>
-                    x.SetProperty(a => a.Title, "Holiday")
-                        .SetProperty(a => a.SearchTitle, "holiday")
+                    x.SetProperty(a => a.Title, a => a.Id == firstId ? "Alpha" : "Holiday")
+                        .SetProperty(a => a.SearchTitle, a => a.Id == firstId ? "alpha" : "holiday")
                         .SetProperty(a => a.MediaSize, 100L),
                 CancellationToken
             );
+        }
 
         async Task CheckPagesAsync<T>(
             PlexMediaType type,
@@ -241,19 +247,21 @@ public class GetAllMediaByTypeEndpointIntegrationTests : BaseIntegrationTests
         )
             where T : BaseEntity
         {
-            var ids = await rows.OrderBy(x => x.Id).Select(x => x.Id).ToArrayAsync(CancellationToken);
-            ids.Length.ShouldBe(2);
+            (int Id, int LibraryId)[] roots = await rows.OrderBy(x => x.Id)
+                .Select(x => new ValueTuple<int, int>(x.Id, EF.Property<int>(x, nameof(BasePlexMedia.PlexLibraryId))))
+                .ToArrayAsync(CancellationToken);
+            roots.Length.ShouldBe(3);
+            roots.Select(x => x.LibraryId).Distinct().Count().ShouldBe(3);
             (await rankedIds.ToArrayAsync(CancellationToken)).ShouldBeEmpty();
-            var first = await GetPageAsync(type, 1, ids[1], apiClient);
+            var queryHash = await GetPagesAsync(type, apiClient, roots[2], roots[1], roots[0]);
+
             var rebuilt = await executor.Send(new RebuildMediaOverviewCommand([type]), CancellationToken);
             rebuilt.IsSuccess.ShouldBeTrue();
             rebuilt.Errors.ShouldBeEmpty();
-            (await rankedIds.ToArrayAsync(CancellationToken)).ShouldBe(ids);
-            var second = await GetPageAsync(type, 2, ids[0], apiClient);
-            second.QueryHash.ShouldBe(first.QueryHash);
-            second.MediaList.Single().PlexLibraryId.ShouldNotBe(first.MediaList.Single().PlexLibraryId);
+            (await rankedIds.ToArrayAsync(CancellationToken)).ShouldBe(roots.Select(x => x.Id));
+            (await GetPagesAsync(type, apiClient, roots[2], roots[1], roots[0])).ShouldBe(queryHash);
 
-            var coldId = ids[0];
+            var coldId = roots[0].Id;
             var removed = type switch
             {
                 PlexMediaType.Movie => await db
@@ -274,43 +282,64 @@ public class GetAllMediaByTypeEndpointIntegrationTests : BaseIntegrationTests
                 _ => throw new ArgumentOutOfRangeException(nameof(type)),
             };
             removed.ShouldBe(1);
-            (await rankedIds.ToArrayAsync(CancellationToken)).ShouldBe([ids[1]]);
-            await GetPageAsync(type, 1, ids[1], apiClient);
-            await GetPageAsync(type, 2, coldId, apiClient);
+            (await rankedIds.ToArrayAsync(CancellationToken)).ShouldBe([roots[1].Id, roots[2].Id]);
+            (await GetPagesAsync(type, apiClient, roots[2], roots[1], roots[0])).ShouldBe(queryHash);
+
+            var excludedLibraryId = roots[2].LibraryId;
+            var revoked = await db
+                .PlexAccountLibraries.Where(x => x.PlexLibraryId == excludedLibraryId)
+                .ExecuteDeleteAsync(CancellationToken);
+            revoked.ShouldBe(1);
+            await GetPagesAsync(type, apiClient, roots[1], roots[0]);
+            (await rankedIds.ToArrayAsync(CancellationToken)).ShouldBe([roots[1].Id, roots[2].Id]);
         }
 
-        async Task<PlexMediaStatisticsDTO> GetPageAsync(
+        async Task<string> GetPagesAsync(
             PlexMediaType type,
-            int number,
-            int expectedId,
-            HttpClient apiClient
+            HttpClient apiClient,
+            params (int Id, int LibraryId)[] expected
         )
         {
-            var response = await apiClient.GETAsync<
-                GetAllMediaByTypeEndpoint,
-                GetAllMediaByTypeRequest,
-                ResultDTO<PlexMediaStatisticsDTO>
-            >(
-                new GetAllMediaByTypeRequest
-                {
-                    MediaType = type,
-                    Page = number,
-                    PageSize = 1,
-                    Sort = "title:desc",
-                }
-            );
-            response.Response.StatusCode.ShouldBe(HttpStatusCode.OK);
-            response.Result.IsSuccess.ShouldBeTrue();
-            response.Result.Errors.ShouldBeEmpty();
-            var page = response.Result.Value.ShouldNotBeNull();
-            page.QueryHash.ShouldNotBeNullOrEmpty();
-            (page.Page, page.PageSize, page.TotalCount, page.MediaCount, page.MediaSize, page.TotalMediaSize).ShouldBe(
-                (number, 1, 2, 2, 200L, 200L)
-            );
-            page.NavigationIndexes.Select(x => (x.Label, x.Index)).ShouldBe([("H", 0)]);
-            var item = page.MediaList.ShouldHaveSingleItem();
-            (item.Id, item.Type, item.Title, item.SortIndex).ShouldBe((expectedId, type, "Holiday", number));
-            return page;
+            var count = expected.Length;
+            string? queryHash = null;
+            for (var number = 1; number <= count; number++)
+            {
+                var response = await apiClient.GETAsync<
+                    GetAllMediaByTypeEndpoint,
+                    GetAllMediaByTypeRequest,
+                    ResultDTO<PlexMediaStatisticsDTO>
+                >(
+                    new GetAllMediaByTypeRequest
+                    {
+                        MediaType = type,
+                        Page = number,
+                        PageSize = 1,
+                        Sort = "title:desc",
+                    }
+                );
+                response.Response.StatusCode.ShouldBe(HttpStatusCode.OK);
+                response.Result.IsSuccess.ShouldBeTrue();
+                response.Result.Errors.ShouldBeEmpty();
+                var page = response.Result.Value.ShouldNotBeNull();
+                page.QueryHash.ShouldNotBeNullOrEmpty();
+                if (number == 1)
+                    queryHash = page.QueryHash;
+                else
+                    page.QueryHash.ShouldBe(queryHash);
+                (
+                    page.Page,
+                    page.PageSize,
+                    page.TotalCount,
+                    page.MediaCount,
+                    page.MediaSize,
+                    page.TotalMediaSize
+                ).ShouldBe((number, 1, count, count, count * 100L, count * 100L));
+                page.NavigationIndexes.Select(x => (x.Label, x.Index)).ShouldBe([("H", 0), ("A", count - 1)]);
+                var item = page.MediaList.ShouldHaveSingleItem();
+                (item.Id, item.PlexLibraryId).ShouldBe(expected[number - 1]);
+                (item.Type, item.Title, item.SortIndex).ShouldBe((type, number == count ? "Alpha" : "Holiday", number));
+            }
+            return queryHash.ShouldNotBeNull();
         }
     }
 

@@ -20,6 +20,18 @@
 						<q-icon :name="child.icon" />
 					</q-item-section>
 					<q-item-section>{{ child.title }}</q-item-section>
+					<q-item-section
+						v-if="child.warning"
+						side>
+						<span
+							role="img"
+							:data-cy="child.warning.cy"
+							:aria-label="child.warning.label"
+							class="navigation-warning">
+							<q-icon name="mdi-alert" size="sm" />
+							<q-tooltip>{{ child.warning.label }}</q-tooltip>
+						</span>
+					</q-item-section>
 				</q-item>
 			</q-expansion-item>
 			<!-- Single item  -->
@@ -54,3 +66,14 @@ withDefaults(defineProps<{ items?: QExpansionListProps[] }>(), {
 	items: () => [],
 });
 </script>
+
+<style lang="scss" scoped>
+.navigation-warning {
+  color: $warning;
+  filter: drop-shadow(0 0 4px currentColor);
+}
+
+.body--light .navigation-warning {
+  color: $orange-10;
+}
+</style>

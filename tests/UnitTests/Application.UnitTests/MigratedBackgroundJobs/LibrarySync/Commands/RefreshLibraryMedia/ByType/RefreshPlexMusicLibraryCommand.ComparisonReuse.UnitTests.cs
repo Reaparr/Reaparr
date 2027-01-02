@@ -127,6 +127,7 @@ public class RefreshPlexMusicLibraryComparisonReuseCommandUnitTests
             .PlexLibraries.AsNoTracking()
             .SingleAsync(x => x.Id == fixture.Target.Id, CancellationToken);
         var firstResponse = await CreateRefreshResponseAsync(dbContext, firstLibrary);
+        var original = firstResponse.PlexLibrary.Tracks.Single().MediaDataList.Single();
         var changedArtist = firstResponse.PlexLibrary.Music.Single();
         var changedArtistUpdatedAt = changedArtist.UpdatedAt.GetValueOrDefault().AddSeconds(1);
         changedArtist.Title += " changed";
@@ -307,6 +308,10 @@ public class RefreshPlexMusicLibraryComparisonReuseCommandUnitTests
             .PlexLibraries.AsNoTracking()
             .SingleAsync(x => x.Id == fixture.Target.Id, CancellationToken);
         var retryResponse = await CreateRefreshResponseAsync(dbContext, retryLibrary);
+        var retained = retryResponse.PlexLibrary.Tracks.Single().MediaDataList.Single();
+        (retained.Id, retained.PlexApiMediaId, retained.PlexApiPartId, retained.AudioQuality).ShouldBe(
+            (original.Id, original.PlexApiMediaId, original.PlexApiPartId, original.AudioQuality)
+        );
         refreshResponses.Enqueue(retryResponse);
 
         var secondResult = await TestHandlerExecuteAsync<PlexLibrary>(
@@ -593,6 +598,7 @@ public class RefreshPlexMusicLibraryComparisonReuseCommandUnitTests
             .PlexMusicArtists.Where(x => x.PlexLibraryId == library.Id)
             .Include(x => x.Albums)
                 .ThenInclude(x => x.Tracks)
+                    .ThenInclude(x => x.MediaDataList)
             .AsNoTracking()
             .OrderBy(x => x.Id)
             .ToListAsync(CancellationToken);

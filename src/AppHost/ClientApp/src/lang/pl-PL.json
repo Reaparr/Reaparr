@@ -317,6 +317,9 @@
         },
         "download-details-dialog": {
             "overview": {
+                "origin": "Źródło:",
+                "manual": "Ręcznie",
+                "integration-unavailable": "Integracja niedostępna",
                 "pass-required": "Plex wymaga subskrypcji Remote Watch Pass lub Plex Pass, aby pobrać ten plik. Sprawdź subskrypcję konta i spróbuj ponownie.",
                 "destination-path": "Ścieżka docelowa:",
                 "download-path": "Ścieżka pobierania:",
@@ -452,6 +455,17 @@
         "notifications-drawer": {
             "clear-notifications": "Wyczyść wszystkie powiadomienia",
             "no-notifications": "Brak dostępnych powiadomień"
+        },
+        "folder-health": {
+            "warning": "Ścieżki folderów wymagają uwagi",
+            "open-paths": "Otwórz ustawienia ścieżek",
+            "recheck": "Sprawdź ścieżki ponownie",
+            "writable": "Reaparr może zapisywać pliki w tym folderze.",
+            "missing": "Nie znaleziono folderu. Sprawdź ścieżkę i czy dysk jest zamontowany.",
+            "invalid": "Nieprawidłowa ścieżka folderu.",
+            "not-directory": "Ta ścieżka nie wskazuje folderu.",
+            "not-writable": "Reaparr nie może tu zapisywać plików. Sprawdź uprawnienia i czy dysk nie jest zamontowany tylko do odczytu.",
+            "unavailable": "Reaparr nie mógł sprawdzić tego folderu. Sprawdź połączenie z nośnikiem danych."
         },
         "folder-paths-overview": {
             "edit-path": "Edytuj ścieżkę folderu: {displayName}",

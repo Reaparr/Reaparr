@@ -224,7 +224,7 @@ function isItem(row: PlexMediaSlimDTO): row is PlexMediaDTO {
 	return 'mediaData' in row;
 }
 function musicFormat(row: PlexMediaSlimDTO): string {
-	if (!isItem(row)) return '';
+	if (!isItem(row) || row.qualities.length > 1) return '';
 	const file = row.mediaData.find((data) => data.id === row.qualities[0]?.dataId) ?? row.mediaData[0];
 	if (!file) return '';
 	return [file.container || file.audioCodec, file.audioBitDepth && `${file.audioBitDepth}-bit`,

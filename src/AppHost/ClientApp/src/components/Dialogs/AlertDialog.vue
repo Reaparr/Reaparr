@@ -7,10 +7,25 @@
 		cy="alert-dialog"
 		@closed="alertStore.removeAlert(alert.id)">
 		<template #title>
-			{{ alert.apiErrors ? $t('components.alert-dialog.title') : alert.title }}
+			<template v-if="alert.folderHealthWarning">{{ $t('components.folder-health.warning') }}</template>
+			<template v-else>{{ alert.apiErrors ? $t('components.alert-dialog.title') : alert.title }}</template>
 		</template>
 		<template #default>
-			<div v-if="alert.apiErrors">
+			<ul
+				v-if="alert.folderHealthWarning"
+				class="q-my-none q-pl-lg"
+				style="overflow-wrap: anywhere; max-height: 55vh">
+				<li
+					v-for="folder in folderPathStore.unhealthyFolderPaths"
+					:key="folder.id"
+					class="q-mb-md"
+					data-cy="folder-health-problem">
+					<strong>{{ folder.displayName }}</strong>
+					<div><code>{{ folder.directory }}</code></div>
+					{{ folderHealthReason(folder, t) }}
+				</li>
+			</ul>
+			<div v-else-if="alert.apiErrors">
 				<QText>{{ $t('components.alert-dialog.description') }}</QText>
 				<QText class="q-mt-sm">
 					{{ $t('components.alert-dialog.error-explanation') }}
@@ -58,6 +73,11 @@
 				cy="close-alert-dialog"
 				@click="close" />
 			<BaseButton
+				v-if="alert.folderHealthWarning"
+				:label="$t('components.folder-health.open-paths')"
+				cy="open-path-settings"
+				@click="close(); router.push('/settings/paths')" />
+			<BaseButton
 				v-if="issueUrl"
 				:href="issueUrl"
 				:label="$t('components.alert-dialog.report-issue')"
@@ -73,11 +93,14 @@
 <script setup lang="ts">
 import type { IAlert } from '@interfaces';
 import { DialogType } from '@enums';
-import { useAlertStore, useDialogStore, useGlobalStore } from '@store';
+import { useAlertStore, useDialogStore, useFolderPathStore, useGlobalStore } from '@store';
+import { folderHealthReason } from '@composables/folderHealthReason';
 
 const props = defineProps<{ alert: IAlert }>();
 
 const alertStore = useAlertStore();
+const folderPathStore = useFolderPathStore();
+const router = useRouter();
 const dialogStore = useDialogStore();
 const { t } = useI18n();
 const globalStore = useGlobalStore();

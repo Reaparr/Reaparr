@@ -49,10 +49,9 @@ function media(overrides: Partial<PlexMediaDTO>): PlexMediaDTO {
 }
 
 function original(overrides: Partial<PlexMediaDataDTO>): PlexMediaDataDTO {
-	const { audioQuality: overrideAudioQuality, ...originalOverrides } = overrides;
 	return {
 		audioCodec: '',
-		audioQuality: overrideAudioQuality ?? AudioQuality.Unknown,
+		audioQuality: AudioQuality.Unknown,
 		duration: 180000,
 		fileName: 'track.flac',
 		id: 0,
@@ -61,7 +60,7 @@ function original(overrides: Partial<PlexMediaDataDTO>): PlexMediaDataDTO {
 		size: 1000,
 		videoCodec: '',
 		videoQuality: VideoQuality.None,
-		...originalOverrides,
+		...overrides,
 	};
 }
 
@@ -75,6 +74,10 @@ function artistFixture(): PlexMediaDTO {
 				id: 7,
 				parentId: 100,
 				title: 'Album One',
+				qualities: [
+					{ mediaId: 7, dataId: -1, mediaDataType: PlexMediaType.MusicAlbum, videoQuality: VideoQuality.None, audioQuality: AudioQuality.FLAC16Bit441KHz },
+					{ mediaId: 7, dataId: -1, mediaDataType: PlexMediaType.MusicAlbum, videoQuality: VideoQuality.None, audioQuality: AudioQuality.MP3320KbpsPlus },
+				],
 				type: PlexMediaType.MusicAlbum,
 				children: [
 					media({
@@ -83,9 +86,13 @@ function artistFixture(): PlexMediaDTO {
 						title: 'Overlapping Track',
 						sortIndex: 1,
 						mediaData: [
-							original({ id: 701, plexApiMediaId: 70, plexApiPartId: 1, fileName: 'disc-a.flac', size: 1000 }),
-							original({ id: 702, plexApiMediaId: 70, plexApiPartId: 2, fileName: 'disc-b.flac', size: 2000 }),
-							original({ id: 703, plexApiMediaId: 71, plexApiPartId: 3, fileName: 'alternate.mp3', size: 700 }),
+							original({ id: 701, plexApiMediaId: 70, plexApiPartId: 1, fileName: 'disc-a.flac', size: 1000, audioQuality: AudioQuality.FLAC16Bit441KHz }),
+							original({ id: 702, plexApiMediaId: 70, plexApiPartId: 2, fileName: 'disc-b.flac', size: 2000, audioQuality: AudioQuality.FLAC16Bit441KHz }),
+							original({ id: 703, plexApiMediaId: 71, plexApiPartId: 3, fileName: 'alternate.mp3', size: 700, audioQuality: AudioQuality.MP3320KbpsPlus }),
+						],
+						qualities: [
+							{ mediaId: 7, dataId: 701, mediaDataType: PlexMediaType.MusicTrack, videoQuality: VideoQuality.None, audioQuality: AudioQuality.FLAC16Bit441KHz },
+							{ mediaId: 7, dataId: 703, mediaDataType: PlexMediaType.MusicTrack, videoQuality: VideoQuality.None, audioQuality: AudioQuality.MP3320KbpsPlus },
 						],
 					}),
 					media({
@@ -93,7 +100,8 @@ function artistFixture(): PlexMediaDTO {
 						parentId: 7,
 						title: 'Track Two',
 						sortIndex: 2,
-						mediaData: [original({ id: 801, plexApiMediaId: 80, fileName: 'track-two.flac' })],
+						mediaData: [original({ id: 801, plexApiMediaId: 80, fileName: 'track-two.flac', audioQuality: AudioQuality.FLAC24Bit96KHz })],
+						qualities: [{ mediaId: 8, dataId: 801, mediaDataType: PlexMediaType.MusicTrack, videoQuality: VideoQuality.None, audioQuality: AudioQuality.FLAC24Bit96KHz }],
 					}),
 				],
 			}),
@@ -188,6 +196,37 @@ describe('MusicMediaList hierarchy selection', () => {
 		listenMediaOverviewDownloadCommand((command) => commands.push(command));
 		return commands;
 	}
+
+	test('Should render multiple album and track qualities in table and mobile views', async () => {
+		// Arrange
+		const item = artistFixture();
+		Object.assign(item.children[0]!.children[0]!.mediaData[0]!, { container: 'flac', audioBitDepth: 16, audioSampleRateHz: 44100 });
+		const wrapper = await render(item);
+		const expected = ['FLAC 16-bit 44.1 kHz', 'MP3 320 kbps+'];
+
+		// Act
+		await wrapper.get('[data-cy="music-album-7"] .q-item').trigger('click');
+
+		// Assert
+		const albumHeader = wrapper.get('[data-cy="music-album-7"] .music-album-row');
+		expect(albumHeader.findAll('.hover-expand-chip--compact').map((chip) => chip.attributes('aria-label'))).toEqual(expected);
+		expect(trackRow(wrapper, 7).findAll('.hover-expand-chip--compact').map((chip) => chip.attributes('aria-label'))).toEqual(expected);
+		expect(trackRow(wrapper, 8).text()).toContain('FLAC 24-bit 96 kHz');
+		expect(trackRow(wrapper, 7).text()).not.toContain('flac · 16-bit');
+
+		const screen = wrapper.vm.$q.screen.lt;
+		const previous = screen.md;
+		try {
+			screen.md = true;
+			await wrapper.vm.$nextTick();
+			const mobileCard = wrapper.get('[data-cy="media-q-table-mobile-card"]');
+			const compact = mobileCard.get('.media-quality-container--compact');
+			expect(mobileCard.text()).not.toContain('flac · 16-bit');
+			expect(compact.findAll('.hover-expand-chip--compact').map((chip) => chip.attributes('aria-label'))).toEqual(expected);
+		} finally {
+			screen.md = previous;
+		}
+	});
 
 	test('Should render supplied album record label and originally available date metadata', async () => {
 		// Arrange

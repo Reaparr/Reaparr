@@ -61,6 +61,9 @@
 							</span>
 							<span>{{ album.title }}&nbsp;</span>
 							<span>{{ t('components.music-media-list.track-count-display', { count: album.children.length }) }}</span>
+							<MediaQuality
+								class="music-album-row__quality"
+								:qualities="album.qualities" />
 							<span v-if="album.year && !album.originallyAvailableAt"> · {{ album.year }}</span>
 						</div>
 						<span v-if="album.recordLabel">
@@ -331,6 +334,12 @@ onBeforeUnmount(() => {
     gap: 0.5rem;
     min-width: 0;
     overflow-wrap: anywhere;
+  }
+
+  &__quality {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
   }
 
 }

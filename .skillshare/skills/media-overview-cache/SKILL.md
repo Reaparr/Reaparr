@@ -100,7 +100,7 @@ Every rank column is a zero-based integer ordering over the full (all-library) r
    - `filter.ComparisonState` is set, **or**
    - the resolved sort is `null` (unsupported/absent sort).
 3. Resolves the allowed library IDs. If none, returns an empty result.
-4. If **no snapshot rows exist** for those library IDs, falls back to the canonical query (logs a `SnapshotMissing` phase).
+4. If **any allowed library has canonical roots but no snapshot rows** for the requested family, use the canonical query for the entire scope (`SnapshotMissing`). Empty libraries do not require snapshots.
 5. Otherwise builds a rank-ordered snapshot query, joins it against the filtered canonical candidates, builds the page of IDs via `MediaNavigationIndexBuilder`, fetches the page rows, restores page order, applies comparison state, and assembles the `PagedMediaQueryResult` (statistics + navigation indexes + metadata).
 
 The endpoint validator and the command validators both enforce `MediaOverviewSnapshotQueryExtensions.IsPageOffsetRepresentable` — a requested `(page - 1) * pageSize` that overflows `int` is rejected up front.
@@ -201,7 +201,7 @@ The snapshot read path is **bypassed** (full DB query runs) when any of:
 
 - `filter.ComparisonState` is set,
 - the resolved sort is `null`,
-- no snapshot rows exist for the allowed library IDs (`SnapshotMissing`).
+- an allowed, nonempty library lacks snapshot coverage (`SnapshotMissing`), even when other libraries are warm.
 
 The snapshot tables store *unfiltered* root rows; filters (search text, country/genre/role/quality/language) are applied by joining the rank-ordered snapshots against the filtered canonical query, so filtered results still benefit from the precomputed ordering.
 

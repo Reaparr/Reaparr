@@ -42,7 +42,13 @@ public class UpdateFolderPathEndpointUnitTests
                         folder.TotalSize = 456;
                     }
                     return Result.Ok<List<FolderPathStorageObservation>>([
-                        new(folder, directoryExists, directoryExists ? 123 : null, directoryExists ? 456 : null),
+                        new(
+                            folder,
+                            directoryExists,
+                            directoryExists ? 123 : null,
+                            directoryExists ? 456 : null,
+                            directoryExists ? FolderPathHealth.Writable : FolderPathHealth.Missing
+                        ),
                     ]);
                 }
             )
@@ -77,6 +83,10 @@ public class UpdateFolderPathEndpointUnitTests
             (folderId, "Changed name", "/tmp/folder-role-new", before.FolderType, before.MediaType)
         );
         (value.IsValid, value.IsDefault).ShouldBe((directoryExists, folderId == 2));
+        value.Health.ShouldBe(directoryExists ? FolderPathHealth.Writable : FolderPathHealth.Missing);
+        value.HealthReason.ShouldBe(
+            directoryExists ? "Directory exists and is writable." : "The configured directory does not exist."
+        );
         (value.AvailableFreeSpace, value.TotalSize).ShouldBe(directoryExists ? (123L, 456L) : (0L, 0L));
         (after.AvailableFreeSpace, after.TotalSize).ShouldBe((0L, 0L));
         (after.Id, after.DisplayName, after.DirectoryPath, after.FolderType, after.MediaType).ShouldBe(
@@ -346,7 +356,7 @@ public class UpdateFolderPathEndpointUnitTests
                         : await target.ExecuteUpdateAsync(s => s.SetProperty(x => x.DisplayName, name), token);
                     changed.ShouldBe(1);
                     return Result.Ok<List<FolderPathStorageObservation>>([
-                        new(command.FolderPaths.Single(), true, 10, 20),
+                        new(command.FolderPaths.Single(), true, 10, 20, FolderPathHealth.Writable),
                     ]);
                 }
             )
@@ -434,7 +444,7 @@ public class UpdateFolderPathEndpointUnitTests
                     };
                     affected.ShouldBe(1);
                     return Result.Ok<List<FolderPathStorageObservation>>([
-                        new(command.FolderPaths.Single(), true, 10, 20),
+                        new(command.FolderPaths.Single(), true, 10, 20, FolderPathHealth.Writable),
                     ]);
                 }
             )
@@ -523,7 +533,13 @@ public class UpdateFolderPathEndpointUnitTests
                 (EnrichFolderPathDirectoryStatsCommand command, CancellationToken _) =>
                     Result.Ok(
                         command
-                            .FolderPaths.Select(folder => new FolderPathStorageObservation(folder, true, null, null))
+                            .FolderPaths.Select(folder => new FolderPathStorageObservation(
+                                folder,
+                                true,
+                                null,
+                                null,
+                                FolderPathHealth.Writable
+                            ))
                             .ToList()
                     )
             )
@@ -834,7 +850,13 @@ public class UpdateFolderPathEndpointUnitTests
                 (EnrichFolderPathDirectoryStatsCommand command, CancellationToken _) =>
                     Result.Ok(
                         command
-                            .FolderPaths.Select(folder => new FolderPathStorageObservation(folder, true, null, null))
+                            .FolderPaths.Select(folder => new FolderPathStorageObservation(
+                                folder,
+                                true,
+                                null,
+                                null,
+                                FolderPathHealth.Writable
+                            ))
                             .ToList()
                     )
             )

@@ -483,6 +483,238 @@ public class GetLibraryMediaFromPlexApiCommandHandlerUnitTests : BaseCommandUnit
             .Verify(x => x.UpdateErrorAsync(It.IsAny<int>(), It.IsAny<Result>()), Times.Never());
     }
 
+    private static LibraryMediaItemStreamDTO FlacStream() =>
+        FakeData.GetLibraryMediaItemStreamDTO(new Seed(68910), StreamType.Audio).Generate() with
+        {
+            Id = 913,
+            Codec = "flac",
+            Format = "flac",
+            BitDepth = 24,
+            SamplingRate = 96000,
+            BitrateMode = "vbr",
+        };
+
+    [Test]
+    public async Task ShouldRepairOnlyMatchingIncompleteParts_InBoundedLibraryScopedBatches()
+    {
+        // Arrange
+        await SetupDatabase(68911, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexMusicLibraryCount = 1;
+        });
+        var library = IDbContext.PlexLibraries.Single();
+        var template = FakeData
+            .GetLibraryMediaItemDTO(new Seed(68912), mediaType: PlexMediaType.MusicTrack)
+            .RuleFor(x => x.Title, "Inventory track")
+            .Generate();
+        var media = template.Media.Single() with { Id = 88, AudioCodec = "flac" };
+        var part = media.Parts.Single() with { Id = 99 };
+        var lyrics = FakeData.GetLibraryMediaItemStreamDTO(new Seed(68913), StreamType.Lyrics).Generate() with
+        {
+            Id = 914,
+        };
+        var audio = FlacStream();
+        LibraryMediaItemDTO Track(int key, params LibraryMediaItemStreamDTO[] streams) =>
+            template with
+            {
+                RatingKey = key,
+                Title = $"Track {key}",
+                ParentRatingKey = "77",
+                Media = [media with { Parts = [part with { Stream = streams.ToList() }] }],
+            };
+        var inventory = Enumerable.Range(1, 101).Select(key => Track(key, lyrics)).ToList();
+        inventory[0] = Track(1, lyrics, audio with { BitDepth = null });
+        var selected = audio with { Selected = true, BitDepth = null };
+        var alternate = audio with { Id = 915, Selected = false, BitDepth = 16, SamplingRate = 44100 };
+        inventory[4] = Track(5, selected, alternate);
+        inventory[5] = Track(6, selected, lyrics, alternate);
+        inventory[6] = Track(7, selected);
+        inventory.Add(Track(102, audio));
+        var details = new List<LibraryMediaItemDTO>
+        {
+            Track(1, audio) with
+            {
+                Title = "Not an inventory title",
+            },
+            Track(2, audio) with
+            {
+                Type = PlexMediaType.MusicAlbum,
+            },
+            Track(3, audio) with
+            {
+                Media = [media with { Id = 87, Parts = [part with { Stream = [audio] }] }],
+            },
+            Track(4, audio) with
+            {
+                Media = [media with { Parts = [part with { Id = 98, Stream = [audio] }] }],
+            },
+            Track(5, alternate),
+            Track(6, alternate with { Selected = true }, audio with { Selected = false, SamplingRate = null }),
+            Track(7, audio with { SamplingRate = 44100 }),
+            Track(8, audio) with
+            {
+                Media = [media with { Parts = [part with { Duration = part.Duration + 1, Stream = [audio] }] }],
+            },
+            Track(9, audio),
+            Track(9, audio),
+            Track(101, audio),
+        };
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x =>
+                x.Send(new GetAllMediaByTypeFromPlexApiCommand(library, PlexMediaType.MusicTrack), CancellationToken)
+            )
+            .ReturnsAsync(Result.Ok(inventory))
+            .Verifiable(Times.Once());
+        var firstKeys = Enumerable.Range(1, 100).Select(key => key.ToString()).ToArray();
+        executor
+            .Setup(x =>
+                x.Send(
+                    It.Is<GetDetailMetadataByRatingKeysCommand>(c =>
+                        c.PlexServerId == library.PlexServerId
+                        && c.MusicSyncLibraryId == library.Id
+                        && c.RatingKeys.SequenceEqual(firstKeys)
+                    ),
+                    CancellationToken
+                )
+            )
+            .ReturnsAsync(Result.Ok(details))
+            .Verifiable(Times.Once());
+        executor
+            .Setup(x =>
+                x.Send(
+                    It.Is<GetDetailMetadataByRatingKeysCommand>(c =>
+                        c.PlexServerId == library.PlexServerId
+                        && c.MusicSyncLibraryId == library.Id
+                        && c.RatingKeys.Length == 1
+                        && c.RatingKeys[0] == "101"
+                    ),
+                    CancellationToken
+                )
+            )
+            .ReturnsAsync(Result.Fail("Partial Plex outage").ToResult<List<LibraryMediaItemDTO>>())
+            .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync<LibraryMetadata>(
+            new GetLibraryMediaFromPlexApiCommand(library, PlexMediaType.MusicTrack)
+        );
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue(result.ToString());
+        result.Errors.ShouldBeEmpty();
+        var tracks = result.Value.Library.Tracks.OrderBy(x => x.PlexApiRatingKey).ToList();
+        tracks.Select(x => x.PlexApiRatingKey).ShouldBe(Enumerable.Range(1, 102));
+        tracks[0].Title.ShouldBe("Track 1");
+        tracks[0].MediaDataList.Single().Streams.Select(x => x.PlexApiStreamId).ShouldBe([914, 913]);
+        var partial = tracks[4].MediaDataList.Single();
+        (partial.AudioStreamId, partial.AudioBitDepth).ShouldBe((913, (int?)null));
+        var repaired = tracks[5].MediaDataList.Single();
+        (
+            repaired.AudioStreamId,
+            repaired.AudioStreamSelected,
+            repaired.AudioBitDepth,
+            repaired.AudioSampleRateHz
+        ).ShouldBe((913, true, 24, 96000));
+        repaired.Streams.Select(x => x.PlexApiStreamId).ShouldBe([913, 914, 915]);
+        tracks[8].MediaDataList.Single().Streams.Select(x => x.PlexApiStreamId).ShouldBe([914, 913]);
+        tracks
+            .Select(x => x.MediaDataList.Single().AudioQuality)
+            .ShouldBe(
+                Enumerable
+                    .Range(1, 102)
+                    .Select(key => key is 1 or 6 or 9 or 102 ? AudioQuality.FLAC_24Bit_96kHz : AudioQuality.Unknown)
+            );
+        executor.Verify();
+        executor.VerifyNoOtherCalls();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ShouldReuseOnlyUnchangedAudio_AndPropagateCancelledRepair(bool changed)
+    {
+        // Arrange
+        await SetupDatabase(68914, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexMusicLibraryCount = 1;
+            config.MusicArtistCount = 1;
+            config.MusicAlbumCount = 1;
+            config.MusicTrackCount = 1;
+        });
+        var db = IDbContext;
+        var library = db.PlexLibraries.Single();
+        var stored = db.PlexMusicTrackData.Include(x => x.PlexTrack).Single();
+        await db.PlexMusicTrackData.ExecuteUpdateAsync(
+            s => s.SetProperty(x => x.AudioStreamId, 913).SetProperty(x => x.AudioBitrateMode, "vbr"),
+            CancellationToken
+        );
+        var template = FakeData
+            .GetLibraryMediaItemDTO(new Seed(68915), mediaType: PlexMediaType.MusicTrack)
+            .RuleFor(x => x.Title, "Cached track")
+            .Generate();
+        var media = template.Media.Single();
+        var part = media.Parts.Single() with
+        {
+            Id = stored.PlexApiPartId,
+            File = stored.OriginalFilename,
+            Duration = stored.Duration,
+            Size = stored.Size + (changed ? 1 : 0),
+            Stream = [],
+        };
+        var track = template with
+        {
+            RatingKey = stored.PlexApiRatingKey,
+            UpdatedAt = stored.PlexTrack!.UpdatedAt,
+            Media = [media with { Id = stored.PlexApiMediaId, AudioCodec = "flac", Parts = [part] }],
+        };
+        var executor = Mock.Mock<ICommandExecutor>();
+        executor
+            .Setup(x =>
+                x.Send(new GetAllMediaByTypeFromPlexApiCommand(library, PlexMediaType.MusicTrack), CancellationToken)
+            )
+            .ReturnsAsync(Result.Ok(new List<LibraryMediaItemDTO> { track }))
+            .Verifiable(Times.Once());
+        if (changed)
+            executor
+                .Setup(x =>
+                    x.Send(
+                        It.Is<GetDetailMetadataByRatingKeysCommand>(c =>
+                            c.MusicSyncLibraryId == library.Id
+                            && c.RatingKeys.Length == 1
+                            && c.RatingKeys[0] == track.RatingKey.ToString()
+                        ),
+                        CancellationToken
+                    )
+                )
+                .ReturnsAsync(ResultExtensions.TaskIsCancelled("details").ToResult<List<LibraryMediaItemDTO>>())
+                .Verifiable(Times.Once());
+
+        // Act
+        var result = await TestHandlerExecuteAsync<LibraryMetadata>(
+            new GetLibraryMediaFromPlexApiCommand(library, PlexMediaType.MusicTrack)
+        );
+
+        // Assert
+        result.IsCancelled.ShouldBe(changed);
+        result.Errors.Count.ShouldBe(changed ? 1 : 0);
+        if (changed)
+            library.Tracks.ShouldBeEmpty();
+        else
+        {
+            result.IsSuccess.ShouldBeTrue(result.ToString());
+            var file = result.Value.Library.Tracks.Single().MediaDataList.Single();
+            (file.AudioStreamId, file.AudioBitrateMode, file.AudioBitDepth, file.AudioSampleRateHz).ShouldBe(
+                (913, "vbr", 16, 44100)
+            );
+            file.AudioQuality.ShouldBe(AudioQuality.FLAC_16Bit_44_1kHz);
+        }
+        executor.Verify();
+        executor.VerifyNoOtherCalls();
+    }
+
     [Test]
     public async Task ShouldMapMusicTrackInventoryWithoutRequestingDetailMetadata()
     {
@@ -497,6 +729,8 @@ public class GetLibraryMediaFromPlexApiCommandHandlerUnitTests : BaseCommandUnit
             RatingKey = 300,
             ParentRatingKey = "200",
         };
+        source.Media.Single().Parts.Single().Stream.Clear();
+        source.Media.Single().Parts.Single().Stream.Add(FlacStream());
         Mock.SetupCommand(() =>
                 It.Is<GetAllMediaByTypeFromPlexApiCommand>(x =>
                     x.PlexLibrary == library && x.MediaType == PlexMediaType.MusicTrack
@@ -553,6 +787,8 @@ public class GetLibraryMediaFromPlexApiCommandHandlerUnitTests : BaseCommandUnit
         // Arrange
         var library = CreateLibrary(PlexMediaType.MusicArtist);
         var template = FakeData.GetLibraryMediaItemDTO(new Seed(9123)).Generate() with { Type = type };
+        template.Media.Single().Parts.Single().Stream.Clear();
+        template.Media.Single().Parts.Single().Stream.Add(FlacStream());
         var inventory = new List<LibraryMediaItemDTO>
         {
             template with

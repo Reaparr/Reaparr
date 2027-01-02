@@ -1327,7 +1327,13 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
         deadline.CancelAfter(TimeSpan.FromSeconds(5));
 
         // Act
-        var observation = new FolderPathStorageObservation(folder, exists, freeBytes, totalBytes);
+        var observation = new FolderPathStorageObservation(
+            folder,
+            exists,
+            freeBytes,
+            totalBytes,
+            exists ? FolderPathHealth.Writable : FolderPathHealth.Missing
+        );
         (await dispatcher.TrackStorageObservationAsync(observation)).ShouldBeTrue();
         for (var repeat = 0; repeat < 40; repeat++)
             (await dispatcher.TrackStorageObservationAsync(observation)).ShouldBeFalse();
@@ -1418,11 +1424,19 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
 
         // Act
         await dispatcher.SetupAsync(CancellationToken);
-        (await dispatcher.TrackStorageObservationAsync(new(folders[0], true, null, null))).ShouldBeTrue();
+        (
+            await dispatcher.TrackStorageObservationAsync(new(folders[0], true, null, null, FolderPathHealth.Writable))
+        ).ShouldBeTrue();
         var first = await receiver.Requests.Reader.ReadAsync(deadline.Token);
         for (var sequence = 1; sequence <= 33; sequence++)
-            (await dispatcher.TrackStorageObservationAsync(new(folders[sequence], true, null, null))).ShouldBeTrue();
-        (await dispatcher.TrackStorageObservationAsync(new(folders[34], false, null, null))).ShouldBeTrue();
+            (
+                await dispatcher.TrackStorageObservationAsync(
+                    new(folders[sequence], true, null, null, FolderPathHealth.Writable)
+                )
+            ).ShouldBeTrue();
+        (
+            await dispatcher.TrackStorageObservationAsync(new(folders[34], false, null, null, FolderPathHealth.Missing))
+        ).ShouldBeTrue();
         var independent = await receiver.Requests.Reader.ReadAsync(deadline.Token);
         receiver.ReleaseSlow.TrySetResult();
         List<(string Path, int Sequence, long StartedAt)> remaining = [];
@@ -1433,7 +1447,9 @@ public class NotificationDispatcherUnitTests : BaseUnitTest
         }
         await clock.AdvanceToNextDelayAsync(deadline.Token);
         receiver.ReleaseHealthy.TrySetResult();
-        (await dispatcher.TrackStorageObservationAsync(new(folders[35], false, null, null))).ShouldBeTrue();
+        (
+            await dispatcher.TrackStorageObservationAsync(new(folders[35], false, null, null, FolderPathHealth.Missing))
+        ).ShouldBeTrue();
 
         // Assert
         first.ShouldBe(("/slow", folders[0].Id, 0L));

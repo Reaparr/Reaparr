@@ -321,6 +321,9 @@
 		},
 		"download-details-dialog": {
 			"overview": {
+				"origin": "Origin:",
+				"manual": "Manual",
+				"integration-unavailable": "Integration unavailable",
 				"pass-required": "Plex requires a Remote Watch Pass or Plex Pass for this download. Check the account’s subscription, then retry.",
 				"destination-path": "Destination Path:",
 				"download-path": "Download Path:",
@@ -456,6 +459,17 @@
 		"notifications-drawer": {
 			"clear-notifications": "Clear All Notifications",
 			"no-notifications": "No notifications available"
+		},
+		"folder-health": {
+			"warning": "Folder paths need attention",
+			"open-paths": "Open path settings",
+			"recheck": "Recheck paths",
+			"writable": "Reaparr can write to this folder.",
+			"missing": "Folder not found. Check the path and storage mount.",
+			"invalid": "Invalid folder path.",
+			"not-directory": "This path is not a folder.",
+			"not-writable": "Reaparr cannot write here. Check permissions and read-only mounts.",
+			"unavailable": "Reaparr could not check this folder. Check the storage connection."
 		},
 		"folder-paths-overview": {
 			"edit-path": "Edit folder path: {displayName}",
