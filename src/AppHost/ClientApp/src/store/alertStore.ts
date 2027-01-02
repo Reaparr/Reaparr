@@ -23,6 +23,14 @@ export const useAlertStore = defineStore(StoreNames.AlertStore, () => {
 			const newAlert = { ...alert, id: Date.now() };
 			state.alerts.push(newAlert);
 		},
+		setFolderHealthWarning(visible: boolean): void {
+			const alert = state.alerts.find((item) => item.folderHealthWarning);
+			if (visible && !alert) {
+				state.alerts.push({ id: -2, title: '', text: '', folderHealthWarning: true });
+			} else if (!visible && alert) {
+				actions.removeAlert(alert.id);
+			}
+		},
 		showApiError(error: IApiError): void {
 			const alert = state.alerts.find((item) => item.apiErrors);
 			if (!alert?.apiErrors) {

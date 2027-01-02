@@ -4,7 +4,8 @@ import { reactive, computed, toRefs } from 'vue';
 import { tap, map } from 'rxjs/operators';
 import type { Observable } from 'rxjs';
 import { defer, finalize, shareReplay, throwError } from 'rxjs';
-import { type FolderPathDTO, FolderType, PlexMediaType, SortDirection } from '@dto';
+import { type FolderPathDTO, FolderPathHealth, FolderType, PlexMediaType, SortDirection } from '@dto';
+import { useAlertStore } from '@store';
 import { StoreNames, type ISetupResult, type IFolderPathGroup, type ResultDTO } from '@interfaces';
 import { folderPathApi } from '@api';
 import { cloneDeep, orderBy } from 'lodash-es';
@@ -23,15 +24,11 @@ export const useFolderPathStore = defineStore(StoreNames.FolderPathStore, () => 
 
 	const state = reactive<IFolderPathStoreState>(cloneDeep(defaultState));
 
-	function updateFolderPathInState(folderPath: FolderPathDTO) {
-		const i = state.folderPaths.findIndex((x) => x.id === folderPath.id);
-		if (i > -1) {
-			state.folderPaths.splice(i, 1, folderPath);
-		}
-	}
+	const alertStore = useAlertStore();
+	const telemetry = useTelemetry();
+	let refreshRevision = 0;
 
 	// Actions
-	const telemetry = useTelemetry();
 	const actions = {
 		setup(): Observable<ISetupResult> {
 			return actions.refreshFolderPaths().pipe(
@@ -41,21 +38,31 @@ export const useFolderPathStore = defineStore(StoreNames.FolderPathStore, () => 
 				})),
 			);
 		},
-		refreshFolderPaths() {
-			return folderPathApi.getAllFolderPathsEndpoint().pipe(
-				tap((result) => {
-					if (result.isSuccess && result.value) {
-						state.folderPaths = result.value ?? [];
-					}
-				}),
-			);
+		refreshFolderPaths(recheck = false) {
+			return defer(() => {
+				const revision = ++refreshRevision;
+				return folderPathApi.getAllFolderPathsEndpoint().pipe(
+					tap((result) => {
+						if (revision !== refreshRevision || !result.isSuccess || !result.value) return;
+						const previous = get(getters.unhealthyFolderPaths);
+						state.folderPaths = result.value;
+						const problems = get(getters.unhealthyFolderPaths);
+						if (!problems.length || recheck || problems.some((path) => !previous.some((old) =>
+							old.id === path.id && old.directory === path.directory && old.health === path.health,
+						))) {
+							alertStore.setFolderHealthWarning(problems.length > 0);
+						}
+					}),
+				);
+			});
 		},
 		createFolderPath(folderPath: FolderPathDTO) {
 			telemetry.folderCreateRequested(folderPath);
+			const session = state.savingFolderIds;
 			return folderPathApi.createFolderPathEndpoint(folderPath).pipe(
 				tap((result) => {
-					if (result?.isSuccess && result.value) {
-						state.folderPaths.push(result.value);
+					if (session === state.savingFolderIds && result?.isSuccess && result.value) {
+						applySavedFolder(result.value, true);
 					}
 				}),
 			);
@@ -73,23 +80,44 @@ export const useFolderPathStore = defineStore(StoreNames.FolderPathStore, () => 
 		},
 		deleteFolderPath(folderPathId: number) {
 			telemetry.folderDeleteRequested(folderPathId);
+			const session = state.savingFolderIds;
 			return folderPathApi.deleteFolderPathEndpoint(folderPathId).pipe(
 				tap((result) => {
-					if (!result.isSuccess) {
+					if (session !== state.savingFolderIds || !result.isSuccess) {
 						return;
 					}
 
+					refreshRevision++;
 					const i = state.folderPaths.findIndex((x) => x.id === folderPathId);
 					if (i > -1) {
 						state.folderPaths.splice(i, 1);
+						if (!get(getters.unhealthyFolderPaths).length) alertStore.setFolderHealthWarning(false);
 					}
 				}),
 			);
 		},
 		$reset() {
+			refreshRevision++;
+			alertStore.setFolderHealthWarning(false);
 			Object.assign(state, cloneDeep(defaultState));
 		},
 	};
+
+	function isUnhealthy(path: FolderPathDTO): boolean {
+		return path.health == null ? !path.isValid : path.health !== FolderPathHealth.Writable;
+	}
+
+	function applySavedFolder(path: FolderPathDTO, created = false) {
+		const index = state.folderPaths.findIndex((row) => row.id === path.id);
+		if (index < 0 && !created) return;
+		refreshRevision++;
+		if (index < 0) state.folderPaths.push(path);
+		else state.folderPaths.splice(index, 1, path);
+		const unhealthy = isUnhealthy(path);
+		if (unhealthy || !get(getters.unhealthyFolderPaths).length) {
+			alertStore.setFolderHealthWarning(unhealthy);
+		}
+	}
 
 	function updateField(id: number, change: Pick<FolderPathDTO, 'directory'> | Pick<FolderPathDTO, 'displayName'>) {
 		return saveFolderPath(id, () => {
@@ -108,7 +136,7 @@ export const useFolderPathStore = defineStore(StoreNames.FolderPathStore, () => 
 			pending.add(id);
 			return folderPathApi.updateFolderPathEndpoint(payload).pipe(
 				tap((result) => {
-					if (pending === state.savingFolderIds && result.isSuccess && result.value) updateFolderPathInState(result.value);
+					if (pending === state.savingFolderIds && result.isSuccess && result.value) applySavedFolder(result.value);
 				}),
 				finalize(() => pending.delete(id)),
 			);
@@ -117,6 +145,8 @@ export const useFolderPathStore = defineStore(StoreNames.FolderPathStore, () => 
 
 	// Getters
 	const getters = {
+		isFolderPathUnhealthy: isUnhealthy,
+		unhealthyFolderPaths: computed(() => state.folderPaths.filter(isUnhealthy)),
 		isFolderPathSaving: (id: number): boolean => state.savingFolderIds.has(id),
 		getFolderPaths: (): FolderPathDTO[] => state.folderPaths,
 		getFolderPath: (id: number): FolderPathDTO | undefined =>

@@ -393,6 +393,7 @@ public sealed class ResponsiveLayoutTests
             await page.SetViewportSizeAsync(320, 568);
             await page.GotoAsync("/settings/advanced");
             await Loaded(page);
+            await page.GetByTestId("close-alert-dialog").ClickAsync();
             await page.Locator(".settings-page").EvaluateAsync("el => el.scrollTop = el.scrollHeight");
             var action = page.GetByTestId("go-to-setup-button");
             await Expect(action).ToBeVisibleAsync();

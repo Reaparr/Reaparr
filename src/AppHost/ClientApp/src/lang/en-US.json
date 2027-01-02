@@ -460,6 +460,17 @@
 			"clear-notifications": "Clear All Notifications",
 			"no-notifications": "No notifications available"
 		},
+		"folder-health": {
+			"warning": "Folder paths need attention",
+			"open-paths": "Open path settings",
+			"recheck": "Recheck paths",
+			"writable": "Reaparr can write to this folder.",
+			"missing": "Folder not found. Check the path and storage mount.",
+			"invalid": "Invalid folder path.",
+			"not-directory": "This path is not a folder.",
+			"not-writable": "Reaparr cannot write here. Check permissions and read-only mounts.",
+			"unavailable": "Reaparr could not check this folder. Check the storage connection."
+		},
 		"folder-paths-overview": {
 			"edit-path": "Edit folder path: {displayName}",
 			"add-path": "Add {header}",

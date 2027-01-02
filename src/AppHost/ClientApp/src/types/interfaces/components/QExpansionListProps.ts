@@ -5,5 +5,6 @@ export interface QExpansionListProps {
 	link?: string;
 	type?: 'badge' | 'server' | 'library';
 	count?: number;
+	warning?: { label: string; cy: string };
 	children?: QExpansionListProps[];
 }

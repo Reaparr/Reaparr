@@ -456,6 +456,17 @@
             "clear-notifications": "Wyczyść wszystkie powiadomienia",
             "no-notifications": "Brak dostępnych powiadomień"
         },
+        "folder-health": {
+            "warning": "Ścieżki folderów wymagają uwagi",
+            "open-paths": "Otwórz ustawienia ścieżek",
+            "recheck": "Sprawdź ścieżki ponownie",
+            "writable": "Reaparr może zapisywać pliki w tym folderze.",
+            "missing": "Nie znaleziono folderu. Sprawdź ścieżkę i czy dysk jest zamontowany.",
+            "invalid": "Nieprawidłowa ścieżka folderu.",
+            "not-directory": "Ta ścieżka nie wskazuje folderu.",
+            "not-writable": "Reaparr nie może tu zapisywać plików. Sprawdź uprawnienia i czy dysk nie jest zamontowany tylko do odczytu.",
+            "unavailable": "Reaparr nie mógł sprawdzić tego folderu. Sprawdź połączenie z nośnikiem danych."
+        },
         "folder-paths-overview": {
             "edit-path": "Edytuj ścieżkę folderu: {displayName}",
             "add-path": "Dodaj {header}",

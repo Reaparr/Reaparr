@@ -8,7 +8,7 @@ import { createI18n } from 'vue-i18n';
 import { baseSetup, baseVars, getAxiosMock, subscribeSpyTo } from '@services-test-base';
 import { generateFailedResultDTO, generateResultDTO } from '@mock';
 import { FolderPathPaths } from '@api/api-paths';
-import { FolderType, PlexMediaType, type FolderPathDTO } from '@dto';
+import { FolderPathHealth, FolderType, PlexMediaType, type FolderPathDTO } from '@dto';
 import type { ResultDTO } from '@interfaces';
 import { DialogType } from '@enums';
 import { useDialogStore, useFolderPathStore } from '@store';
@@ -106,6 +106,18 @@ const customDownloadPath: FolderPathDTO = {
 	availableFreeSpace: 50,
 	totalSize: 200,
 };
+const unhealthyReservedPath: FolderPathDTO = {
+	id: 84,
+	displayName: 'Games videos',
+	directory: '/games',
+	mediaType: PlexMediaType.Games,
+	folderType: FolderType.GamesVideosFolder,
+	health: FolderPathHealth.Invalid,
+	isValid: false,
+	isDefault: false,
+	availableFreeSpace: null,
+	totalSize: null,
+};
 function failedResult(statusCode: number, message: string): ResultDTO<FolderPathDTO> {
 	return generateFailedResultDTO({
 		statusCode,
@@ -157,6 +169,37 @@ describe('FolderPathsOverview persistence ownership', () => {
 		mounted.push(wrapper);
 		return wrapper;
 	}
+	test('Should allow repairing Games but not editing reserved rows without adding tabs', async () => {
+		const reserved = { ...unhealthyReservedPath, id: 8, folderType: FolderType.None, displayName: 'Reserved' };
+		const wrapper = await render([defaultDownloadPath, unhealthyReservedPath, reserved]);
+
+		expect(wrapper.findAll('[data-cy^="folder-path-tab-"]')).toHaveLength(6);
+		expect(wrapper.get('[data-cy="additional-unhealthy-folder-paths"]').text()).toContain('Games videos');
+		expect(wrapper.get('[data-cy="additional-unhealthy-folder-paths"]').text()).toContain('Invalid folder path.');
+		expect(wrapper.find('[data-cy="additional-path-8-edit-button"]').exists()).toBe(false);
+		const open = vi.spyOn(useDialogStore(), 'openDirectoryBrowserDialog');
+		await wrapper.get('[data-cy="additional-path-84-edit-button"]').trigger('click');
+		expect(open).toHaveBeenCalledWith(unhealthyReservedPath);
+	});
+
+	test('Should recheck healthy paths, explain server failures and clear repaired rows', async () => {
+		const wrapper = await render([defaultDownloadPath, customDownloadPath]);
+		const url = FolderPathPaths.getAllFolderPathsEndpoint();
+		const recheck = wrapper.get('[data-cy="folder-paths-recheck"]');
+		mock.onGet(url).reply(200, generateResultDTO([
+			{ ...defaultDownloadPath, health: FolderPathHealth.NotWritable },
+			{ ...customDownloadPath, health: FolderPathHealth.Unavailable },
+		]));
+		await recheck.trigger('click');
+		await flushPromises();
+		expect(wrapper.get('[data-cy="folder-path-reason-1"]').text()).toContain('Reaparr cannot write here');
+		expect(wrapper.get('[data-cy="folder-path-reason-42"]').text()).toContain('Reaparr could not check this folder');
+		mock.onGet(url).reply(200, generateResultDTO([defaultDownloadPath, customDownloadPath]));
+		await recheck.trigger('click');
+		await flushPromises();
+		expect(wrapper.findAll('[data-cy^="folder-path-reason-"]')).toHaveLength(0);
+		expect(mock.history.get).toHaveLength(3);
+	});
 	test('Should show storage capacity beneath each folder input', async () => {
 		const wrapper = await render([defaultDownloadPath, customDownloadPath]);
 		const capacities = wrapper.findAll('.q-field__bottom [data-cy$="-capacity"]');

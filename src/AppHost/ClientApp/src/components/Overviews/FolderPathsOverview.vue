@@ -28,6 +28,38 @@
 			</q-tab>
 		</q-tabs>
 
+		<div
+			v-if="!onlyDefaults && additionalUnhealthyFolderPaths.length"
+			class="q-mt-md"
+			data-cy="additional-unhealthy-folder-paths">
+			<HelpRow
+				v-for="folderPath in additionalUnhealthyFolderPaths"
+				:key="folderPath.id"
+				class="folder-path-row"
+				:col-label="3"
+				:col-content="8"
+				:edit-model="folderPath.displayName"
+				:title="folderPath.displayName"
+				:label="folderPath.displayName"
+				:text="folderHealthReason(folderPath, t)">
+				<QRow no-wrap align="center" :cy="`additional-path-${folderPath.id}-row`">
+					<QCol cols="grow" class="folder-path-directory">
+						<q-input :model-value="folderPath.directory" readonly class="folder-path-input">
+							<IconSquareButton
+								v-if="folderPath.folderType === FolderType.GamesVideosFolder"
+								class="folder-path-browse-button"
+								:cy="`additional-path-${folderPath.id}-edit-button`"
+								icon="mdi-folder-open-outline"
+								:disabled="folderPathStore.isFolderPathSaving(folderPath.id)"
+								:aria-label="$t('components.folder-paths-overview.edit-path', { displayName: folderPath.displayName })"
+								@click="dialogStore.openDirectoryBrowserDialog(folderPath)" />
+						</q-input>
+						<div class="q-mt-xs">{{ folderHealthReason(folderPath, t) }}</div>
+					</QCol>
+				</QRow>
+			</HelpRow>
+		</div>
+
 		<div :class="{ 'q-mt-md': !onlyDefaults }">
 			<HelpRow
 				v-for="folderPath in visibleFolderPaths"
@@ -74,15 +106,21 @@
 								</span>
 							</template>
 						</q-input>
+						<div
+							v-if="folderPathStore.isFolderPathUnhealthy(folderPath)"
+							:data-cy="`folder-path-reason-${folderPath.id}`"
+							class="q-mt-xs">
+							{{ folderHealthReason(folderPath, t) }}
+						</div>
 					</QCol>
 					<QCol
 						:width="56"
 						class="folder-path-action">
 						<ValidIcon
 							:cy="`${getFolderPathCyPrefix(folderPath)}-valid-icon`"
-							:invalid-text="$t('general.alerts.invalid-directory')"
-							:valid="folderPath.isValid ? ValidationLevel.Valid : ValidationLevel.Invalid"
-							:valid-text="$t('general.alerts.valid-directory')" />
+							:valid="folderPath.health === FolderPathHealth.Unavailable ? ValidationLevel.Warning
+								: folderPathStore.isFolderPathUnhealthy(folderPath) ? ValidationLevel.Invalid : ValidationLevel.Valid"
+							:text="folderHealthReason(folderPath, t)" />
 					</QCol>
 					<QCol
 						v-if="!onlyDefaults && activeFolderPathGroup?.isFolderDeletable && !folderPath.isDefault"
@@ -96,6 +134,18 @@
 			</HelpRow>
 		</div>
 
+		<QRow v-if="!onlyDefaults" class="q-mt-md" justify="center">
+			<QCol cols="auto">
+				<q-btn
+					outline
+					icon="mdi-refresh"
+					:label="$t('components.folder-health.recheck')"
+					data-cy="folder-paths-recheck"
+					:loading="isHealthRecheckBusy"
+					:aria-busy="isHealthRecheckBusy"
+					@click="recheckFolderHealth" />
+			</QCol>
+		</QRow>
 		<QRow
 			v-if="!onlyDefaults && activeFolderPathGroup?.isFolderAddable"
 			class="q-my-sm"
@@ -133,13 +183,14 @@
 import prettyBytes from 'pretty-bytes';
 import { get, set } from '@vueuse/core';
 import { finalize } from 'rxjs';
-import { type FolderPathDTO, FolderType } from '@dto';
+import { type FolderPathDTO, FolderPathHealth, FolderType } from '@dto';
 import type { IFolderPathGroup, IHelp, ResultDTO } from '@interfaces';
 import { DialogType, ValidationLevel } from '@enums';
 import { kebabCase } from 'lodash-es';
 import { showErrorNotification, useI18n } from '#imports';
 import { useDialogStore, useFolderPathStore, useLocalizationStore } from '@store';
 import { useSubscription } from '@vueuse/rxjs';
+import { folderHealthReason } from '@composables/folderHealthReason';
 
 let directoryWriteSession = 0;
 let deleteWriteSession = 0;
@@ -152,6 +203,7 @@ const activeFolderType = ref(FolderType.DownloadFolder);
 const pendingDeleteFolderPath = ref<FolderPathDTO | null>(null);
 const directoryBrowserSaving = ref(false);
 const directoryBrowserError = ref('');
+const isHealthRecheckBusy = ref(false);
 const deleteFolderPathSaving = ref(false);
 const deleteFolderPathError = ref('');
 
@@ -171,6 +223,22 @@ const activeFolderPathGroup = computed<IFolderPathGroup | undefined>(() =>
 	get(folderPathTabs).find((group) => group.folderType === get(activeFolderType)),
 );
 const visibleFolderPaths = computed(() => props.onlyDefaults ? folderPathStore.getDefaultFolderPaths : get(activeFolderPathGroup)?.paths ?? []);
+const additionalUnhealthyFolderPaths = computed(() => folderPathStore.unhealthyFolderPaths.filter((folderPath) =>
+	!get(folderPathTabs).some((tab) => tab.folderType === folderPath.folderType),
+));
+
+function recheckFolderHealth(): void {
+	if (get(isHealthRecheckBusy)) return;
+	set(isHealthRecheckBusy, true);
+	useSubscription(
+		folderPathStore.refreshFolderPaths(true).pipe(finalize(() => set(isHealthRecheckBusy, false))).subscribe({
+			next: (result) => {
+				if (!result.isSuccess || !result.value) showErrorNotification(formatErrorResponse(result));
+			},
+			error: (error: unknown) => showErrorNotification(formatErrorResponse(error)),
+		}),
+	);
+}
 
 function onDirectoryBrowserOpened(): void {
 	directoryWriteSession += 1;

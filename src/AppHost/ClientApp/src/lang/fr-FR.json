@@ -456,6 +456,17 @@
             "clear-notifications": "Effacer tout les notifications",
             "no-notifications": "Pas de notification disponible"
         },
+        "folder-health": {
+            "warning": "Chemins de dossiers à vérifier",
+            "open-paths": "Ouvrir les paramètres des chemins",
+            "recheck": "Revérifier les chemins",
+            "writable": "Reaparr peut écrire dans ce dossier.",
+            "missing": "Dossier introuvable. Vérifiez le chemin et le montage du volume.",
+            "invalid": "Chemin de dossier non valide.",
+            "not-directory": "Ce chemin ne désigne pas un dossier.",
+            "not-writable": "Reaparr ne peut pas écrire ici. Vérifiez les permissions et assurez-vous que le volume n’est pas en lecture seule.",
+            "unavailable": "Reaparr n’a pas pu vérifier ce dossier. Vérifiez la connexion au stockage."
+        },
         "folder-paths-overview": {
             "edit-path": "Modifier le chemin du dossier : {displayName}",
             "add-path": "Ajouter {header}",

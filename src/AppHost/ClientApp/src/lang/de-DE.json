@@ -456,6 +456,17 @@
             "clear-notifications": "Alle Benachrichtigungen löschen",
             "no-notifications": "keine Benachrichtigungen verfügbar"
         },
+        "folder-health": {
+            "warning": "Ordnerpfade überprüfen",
+            "open-paths": "Pfadeinstellungen öffnen",
+            "recheck": "Pfade erneut prüfen",
+            "writable": "Reaparr kann in diesen Ordner schreiben.",
+            "missing": "Ordner nicht gefunden. Prüfe den Pfad und ob das Laufwerk eingebunden ist.",
+            "invalid": "Ungültiger Ordnerpfad.",
+            "not-directory": "Dieser Pfad verweist nicht auf einen Ordner.",
+            "not-writable": "Reaparr kann hier nicht schreiben. Prüfe die Berechtigungen und den Schreibschutz des Laufwerks.",
+            "unavailable": "Reaparr konnte diesen Ordner nicht prüfen. Prüfe die Verbindung zum Speicher."
+        },
         "folder-paths-overview": {
             "edit-path": "Ordnerpfad bearbeiten: {displayName}",
             "add-path": "{header} hinzufügen",

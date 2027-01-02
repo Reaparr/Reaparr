@@ -14,5 +14,6 @@ export interface IAlert {
 	text: string;
 	result?: ResultDTO;
 	apiErrors?: IApiError[];
+	folderHealthWarning?: boolean;
 	hasOmittedApiErrors?: boolean;
 }
