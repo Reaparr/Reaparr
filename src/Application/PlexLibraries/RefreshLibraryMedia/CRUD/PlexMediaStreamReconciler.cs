@@ -12,16 +12,22 @@ internal static class PlexMediaStreamReconciler
         Func<TData, ICollection<TStream>> streamSelector,
         Func<IReaparrDbContext, DbSet<TStream>> streamSetSelector,
         Func<TStream, int, int, TStream> create,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        bool audioOnly = false
     )
         where TData : BasePlexMediaData
         where TStream : BasePlexMediaDataStream
     {
+        bool InScope(TStream stream) =>
+            audioOnly ? stream.StreamType == StreamType.Audio : IsPersistedStreamType(stream.StreamType);
+
         foreach (var ownerChunk in mediaData.Chunk(500))
         {
             var ownerIds = ownerChunk.Select(data => data.Id).ToArray();
             var currentRows = await streamSetSelector(dbContext)
-                .Where(stream => ownerIds.Contains(stream.MediaDataId))
+                .Where(stream =>
+                    ownerIds.Contains(stream.MediaDataId) && (!audioOnly || stream.StreamType == StreamType.Audio)
+                )
                 .Select(stream => new PersistedStreamRow(
                     stream.Id,
                     stream.MediaDataId,
@@ -33,10 +39,7 @@ internal static class PlexMediaStreamReconciler
                 ))
                 .ToDictionaryAsync(row => (row.MediaDataId, row.PlexApiStreamId), cancellationToken);
             var languageIds = await dbContext.InsertOrIgnoreStreamLanguagesAsync(
-                ownerChunk
-                    .SelectMany(streamSelector)
-                    .Where(stream => IsPersistedStreamType(stream.StreamType))
-                    .Select(stream => stream.Language),
+                ownerChunk.SelectMany(streamSelector).Where(InScope).Select(stream => stream.Language),
                 cancellationToken
             );
             var inserts = new List<TStream>();
@@ -45,7 +48,7 @@ internal static class PlexMediaStreamReconciler
             {
                 foreach (var stream in streamSelector(data))
                 {
-                    if (!IsPersistedStreamType(stream.StreamType))
+                    if (!InScope(stream))
                         continue;
 
                     var languageId = languageIds[(stream.Language.LanguageCode, stream.Language.LanguageTag)];

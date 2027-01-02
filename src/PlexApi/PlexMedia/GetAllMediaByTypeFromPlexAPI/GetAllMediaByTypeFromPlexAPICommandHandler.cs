@@ -79,6 +79,7 @@ internal sealed class LibraryPaging
             new PlexApiClientOptions
             {
                 PlexLibraryId = plexLibrary.Id,
+                AdditionalQuery = mediaType == PlexMediaType.MusicTrack ? [new("X-Plex-Pms-Api-Version", "1.0")] : null,
                 Timeout = mediaType == PlexMediaType.Episode ? 120 : 30,
                 RetryCount = 3,
                 OnTimeoutRetry = ReducePageSize,

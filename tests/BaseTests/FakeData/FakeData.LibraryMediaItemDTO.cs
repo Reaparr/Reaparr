@@ -211,6 +211,7 @@ public static partial class FakeData
             )
             .RuleFor(x => x.Index, f => f.Random.Int(0, 10))
             .RuleFor(x => x.Bitrate, f => f.Random.Int(1000, 10000000))
+            .RuleFor(x => x.BitrateMode, _ => null)
             .RuleFor(x => x.Language, f => f.Address.CountryCode())
             .RuleFor(x => x.LanguageTag, (_, x) => x.Language.ToLowerInvariant())
             .RuleFor(x => x.LanguageCode, (_, x) => x.Language.ToLowerInvariant())

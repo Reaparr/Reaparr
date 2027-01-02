@@ -5,6 +5,9 @@ public static class AudioQualityExtensions
     public static AudioQuality ClassifyAudioQuality(this PlexMusicTrackMediaData file)
     {
         var codec = Normalize(file.AudioCodec);
+        var format = Normalize(file.AudioFormat);
+        if (ConflictingFormat(codec, format))
+            return AudioQuality.Unknown;
 
         if (IsLossyCodec(codec))
         {
@@ -318,6 +321,29 @@ public static class AudioQualityExtensions
             (24, 192000) => bit24Rate192000,
             _ => AudioQuality.Unknown,
         };
+
+    private static bool ConflictingFormat(string codec, string format) =>
+        format != codec && (IsLosslessCodec(format) || IsLossyCodec(format));
+
+    public static bool NeedsAudioRepair(
+        this LibraryMediaItemStreamDTO? stream,
+        LibraryMediaItemMediaDTO media,
+        LibraryMediaItemPartDTO part
+    )
+    {
+        if (stream is null)
+            return true;
+
+        var codec = Normalize(stream.Codec);
+        return codec.Length == 0
+            || ConflictingFormat(codec, Normalize(stream.Format))
+            || (IsLosslessCodec(codec) && (stream.BitDepth is not > 0 || stream.SamplingRate is not > 0))
+            || (
+                IsLossyCodec(codec)
+                && stream.Bitrate <= 0
+                && (media.Bitrate <= 0 || part.Stream.Count(x => x.StreamType == StreamType.Audio) > 1)
+            );
+    }
 
     private static bool IsLossyCodec(string codec) => codec is "mp3" or "aac" or "vorbis" or "opus";
 

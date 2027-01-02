@@ -756,6 +756,212 @@ public class SyncPlexMusicCommandUnitTests : BaseCommandUnitTest<SyncPlexMusicCo
     }
 
     [Test]
+    public async Task ShouldBackfillAudioOnceAndRollUpDistinctKnownQualities_WhenParentTimestampsAreUnchanged()
+    {
+        // Arrange
+        await SetupDatabase(68920, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexMusicLibraryCount = 1;
+            config.MusicArtistCount = 1;
+            config.MusicAlbumCount = 2;
+            config.MusicTrackCount = 4;
+        });
+        var db = IDbContext;
+        var library = db.PlexLibraries.Single();
+        var stored = await db
+            .PlexMusicArtists.AsNoTracking()
+            .Include(x => x.Albums)
+                .ThenInclude(x => x.Tracks)
+                    .ThenInclude(x => x.MediaDataList)
+            .SingleAsync(CancellationToken);
+        var artist = ToIncomingArtist(db, stored);
+        var albums = artist.Albums.OrderBy(x => x.PlexApiRatingKey).ToList();
+        var albumIds = stored.Albums.OrderBy(x => x.PlexApiRatingKey).Select(x => x.Id).ToArray();
+        var files = albums.SelectMany(x => x.Tracks).Select(x => x.MediaDataList.Single()).ToList();
+        var target = db.PlexMusicTrackData.Single(x => x.PlexApiRatingKey == files[0].PlexApiRatingKey);
+        target.AudioStreamId.ShouldBeNull();
+        await db.PlexMusicTrackData.ExecuteUpdateAsync(
+            s => s.SetProperty(x => x.AudioBitDepth, (int?)null).SetProperty(x => x.AudioQuality, AudioQuality.Unknown),
+            CancellationToken
+        );
+        for (var index = 0; index < files.Count; index++)
+        {
+            var file = files[index];
+            file.AudioStreamId = 900 + index;
+            file.AudioStreamIndex = 0;
+            file.AudioStreamSelected = true;
+            file.AudioStreamDefault = false;
+            file.AudioFormat = "flac";
+            file.AudioBitrateMode = "vbr";
+            file.AudioBitDepth = index switch
+            {
+                0 => 24,
+                1 or 2 => 16,
+                _ => null,
+            };
+            file.AudioSampleRateHz = index == 0 ? 96000 : 44100;
+            file.Streams.Add(
+                new PlexMusicTrackDataStream
+                {
+                    MediaDataId = 0,
+                    PlexApiStreamId = 900 + index,
+                    StreamType = StreamType.Audio,
+                    LanguageId = 0,
+                    Language = new StreamLanguage { LanguageCode = "de", LanguageTag = "deu" },
+                }
+            );
+        }
+        library.Music.Add(artist);
+
+        // Act
+        var result = await TestHandlerExecuteAsync<CrudMusicReport>(
+            new SyncPlexMusicCommand(new InsertMediaMetaDataCommandResponse(library))
+        );
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue(result.ToString());
+        result.Errors.ShouldBeEmpty();
+        result.Value.ShouldBe(
+            new CrudMusicReport
+            {
+                UnchangedArtists = 1,
+                UnchangedAlbums = 2,
+                UpdatedTracks = 8,
+            }
+        );
+        var repaired = db.PlexMusicTrackData.AsNoTracking().Include(x => x.Streams).Single(x => x.Id == target.Id);
+        (
+            repaired.AudioStreamId,
+            repaired.AudioStreamIndex,
+            repaired.AudioStreamSelected,
+            repaired.AudioStreamDefault
+        ).ShouldBe((900, 0, true, false));
+        (
+            repaired.AudioFormat,
+            repaired.AudioBitrateMode,
+            repaired.AudioBitDepth,
+            repaired.AudioSampleRateHz,
+            repaired.AudioQuality
+        ).ShouldBe(("flac", "vbr", 24, 96000, AudioQuality.FLAC_24Bit_96kHz));
+        var stream = repaired.Streams.Single();
+        (stream.PlexApiStreamId, stream.StreamType, stream.MediaDataId).ShouldBe((900, StreamType.Audio, target.Id));
+        db.PlexMusicAlbumMediaQualities.AsEnumerable()
+            .Select(x => (x.PlexMusicAlbumId, x.AudioQuality))
+            .ShouldBe(
+                [
+                    (albumIds[0], AudioQuality.FLAC_24Bit_96kHz),
+                    (albumIds[0], AudioQuality.FLAC_16Bit_44_1kHz),
+                    (albumIds[1], AudioQuality.Unknown),
+                ],
+                ignoreOrder: true
+            );
+        db.PlexMusicArtistMediaQualities.AsEnumerable()
+            .Select(x => (x.PlexMusicArtistId, x.AudioQuality))
+            .ShouldBe(
+                [(stored.Id, AudioQuality.FLAC_24Bit_96kHz), (stored.Id, AudioQuality.FLAC_16Bit_44_1kHz)],
+                ignoreOrder: true
+            );
+
+        // Act again with one omitted stream and otherwise identical measurements.
+        library.Music.Clear();
+        files[0].AudioStreamId = null;
+        files[0].AudioBitDepth = null;
+        files[0].Streams.Clear();
+        library.Music.Add(artist);
+        var repeat = await TestHandlerExecuteAsync<CrudMusicReport>(
+            new SyncPlexMusicCommand(new InsertMediaMetaDataCommandResponse(library))
+        );
+
+        // Assert
+        repeat.IsSuccess.ShouldBeTrue(repeat.ToString());
+        repeat.Errors.ShouldBeEmpty();
+        repeat.Value.ShouldBe(
+            new CrudMusicReport
+            {
+                UnchangedArtists = 1,
+                UnchangedAlbums = 2,
+                UnchangedTracks = 8,
+            }
+        );
+        var retained = db.PlexMusicTrackData.AsNoTracking().Include(x => x.Streams).Single(x => x.Id == target.Id);
+        (retained.AudioStreamId, retained.AudioQuality, retained.Streams.Single().Id).ShouldBe(
+            (900, AudioQuality.FLAC_24Bit_96kHz, stream.Id)
+        );
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task ShouldReplaceStaleAudioWithoutChangingTrackMetadata_WhenPlexOmitsStreamIds(bool newPart)
+    {
+        // Arrange
+        await SetupDatabase(68921, config =>
+        {
+            config.PlexServerCount = 1;
+            config.PlexMusicLibraryCount = 1;
+            config.MusicArtistCount = 1;
+            config.MusicAlbumCount = 1;
+            config.MusicTrackCount = 1;
+        });
+        var db = IDbContext;
+        var library = db.PlexLibraries.Single();
+        if (!newPart)
+            await db.PlexMusicTrackData.ExecuteUpdateAsync(
+                s => s.SetProperty(x => x.AudioStreamId, 901),
+                CancellationToken
+            );
+        var stored = await db
+            .PlexMusicArtists.Include(x => x.Albums)
+                .ThenInclude(x => x.Tracks)
+                    .ThenInclude(x => x.MediaDataList)
+            .SingleAsync(CancellationToken);
+        var track = stored.Albums.Single().Tracks.Single();
+        var original = track.MediaDataList.Single();
+        original.AudioQuality.ShouldBe(AudioQuality.FLAC_16Bit_44_1kHz);
+        original.AudioStreamId.ShouldBe(newPart ? null : 901);
+        var artist = ToIncomingArtist(db, stored);
+        var incoming = artist.Albums.Single().Tracks.Single();
+        incoming.Title = "Unrelated listing change";
+        var file = incoming.MediaDataList.Single();
+        var partId = original.PlexApiPartId + (newPart ? 1 : 0);
+        file.UpdateInitProperty(nameof(file.PlexApiPartId), partId);
+        file.UpdateInitProperty(nameof(file.AudioCodec), "mp3");
+        file.AudioStreamId = null;
+        file.AudioBitDepth = null;
+        file.AudioSampleRateHz = null;
+        file.AudioBitrateKbps = 320;
+        library.Music.Add(artist);
+
+        // Act
+        var result = await TestHandlerExecuteAsync<CrudMusicReport>(
+            new SyncPlexMusicCommand(new InsertMediaMetaDataCommandResponse(library))
+        );
+
+        // Assert
+        result.IsSuccess.ShouldBeTrue(result.ToString());
+        result.Errors.ShouldBeEmpty();
+        result.Value.ShouldBe(
+            new CrudMusicReport
+            {
+                UnchangedArtists = 1,
+                UnchangedAlbums = 1,
+                UpdatedTracks = 1,
+            }
+        );
+        var saved = await db.PlexMusicTracks.Include(x => x.MediaDataList).SingleAsync(CancellationToken);
+        (saved.Id, saved.Title, saved.UpdatedAt).ShouldBe((track.Id, track.Title, track.UpdatedAt));
+        var replaced = saved.MediaDataList.Single();
+        (replaced.PlexApiPartId, replaced.AudioCodec, replaced.AudioQuality).ShouldBe(
+            (partId, "mp3", AudioQuality.MP3_320KbpsPlus)
+        );
+        replaced.AudioStreamId.ShouldBeNull();
+        replaced.AudioBitDepth.ShouldBeNull();
+        db.PlexMusicAlbumMediaQualities.Single().AudioQuality.ShouldBe(AudioQuality.MP3_320KbpsPlus);
+        db.PlexMusicArtistMediaQualities.Single().AudioQuality.ShouldBe(AudioQuality.MP3_320KbpsPlus);
+    }
+
+    [Test]
     public async Task ShouldReconcileMusicStreamLifecycleWithoutChurn()
     {
         // Arrange

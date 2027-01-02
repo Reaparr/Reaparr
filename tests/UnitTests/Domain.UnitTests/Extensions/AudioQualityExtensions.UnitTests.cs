@@ -513,6 +513,26 @@ public class AudioQualityExtensionsUnitTests : BaseUnitTest
         result.Quality.ShouldBe(AudioQuality.Unknown);
     }
 
+    [Test]
+    [Arguments(" FLAC ", AudioQuality.Unknown)]
+    [Arguments("m4a", AudioQuality.AAC_192Kbps)]
+    [Arguments("AAC", AudioQuality.AAC_192Kbps)]
+    public void ShouldRejectConflictingCodecsButAllowContainerFormats_WhenClassifyingAudio(
+        string format,
+        AudioQuality expected
+    )
+    {
+        // Arrange
+        var file = CreateFile("aac", bitrateKbps: 192);
+        file.AudioFormat = format;
+
+        // Act
+        var quality = file.ClassifyAudioQuality();
+
+        // Assert
+        quality.ShouldBe(expected);
+    }
+
     private static PlexMusicTrackMediaData CreateFile(
         string codec,
         int? bitrateKbps = 128,

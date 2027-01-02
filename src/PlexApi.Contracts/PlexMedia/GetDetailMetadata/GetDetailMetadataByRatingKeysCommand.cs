@@ -6,4 +6,7 @@ namespace Reaparr.PlexApi.Contracts;
 /// <param name="PlexServerId">The ID of the Plex server to fetch metadata from.</param>
 /// <param name="RatingKeys">Array of rating keys to fetch detailed metadata for.</param>
 public record GetDetailMetadataByRatingKeysCommand(int PlexServerId, string[] RatingKeys)
-    : ICommand<Result<List<LibraryMediaItemDTO>>>;
+    : ICommand<Result<List<LibraryMediaItemDTO>>>
+{
+    public int? MusicSyncLibraryId { get; init; }
+}

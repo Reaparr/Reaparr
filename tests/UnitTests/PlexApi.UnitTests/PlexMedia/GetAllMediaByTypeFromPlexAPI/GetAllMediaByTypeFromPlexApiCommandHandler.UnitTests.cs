@@ -497,7 +497,20 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
         );
         try
         {
-            foreach (var (first, last) in new[] { (0, 0), (1, 2), (3, 5), (6, 9), (10, 14), (15, 20), (21, 26), (27, 27), (28, 28) })
+            foreach (
+                var (first, last) in new[]
+                {
+                    (0, 0),
+                    (1, 2),
+                    (3, 5),
+                    (6, 9),
+                    (10, 14),
+                    (15, 20),
+                    (21, 26),
+                    (27, 27),
+                    (28, 28),
+                }
+            )
             {
                 await entered[last].Task.WaitAsync(TimeSpan.FromSeconds(5), CancellationToken);
                 starts.ShouldBe(Enumerable.Range(0, last + 1).Select(i => i * 2));
@@ -510,7 +523,37 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
             result.IsSuccess.ShouldBeTrue(result.ToString());
             result.Errors.Count.ShouldBe(0);
             result.Value.Select(x => x.RatingKey).ShouldBe(Enumerable.Range(1, total).Where(id => id != 5));
-            received.ShouldBe([2, 4, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25, 27, 29, 31, 33, 35, 37, 39, 41, 43, 45, 47, 49, 51, 53, 55, 56]);
+            received.ShouldBe([
+                2,
+                4,
+                5,
+                7,
+                9,
+                11,
+                13,
+                15,
+                17,
+                19,
+                21,
+                23,
+                25,
+                27,
+                29,
+                31,
+                33,
+                35,
+                37,
+                39,
+                41,
+                43,
+                45,
+                47,
+                49,
+                51,
+                53,
+                55,
+                56,
+            ]);
             Mock.Mock<IPlexApiClientFactory>().Verify();
             progress.Verify();
         }
@@ -535,7 +578,12 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
                     await buffered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
 
                 var total = start is 0 or 4 ? 6 : 8;
-                var response = CreateResponse(total, start, CreateItem(start + 1, "episode"), CreateItem(start + 2, "episode"))
+                var response = CreateResponse(
+                    total,
+                    start,
+                    CreateItem(start + 1, "episode"),
+                    CreateItem(start + 2, "episode")
+                )
                     .MediaContainerWithMetadata.ToJsonHttpResponse(request, HttpStatusCode.OK);
                 if (start == 4)
                     buffered.SetResult();
@@ -546,7 +594,9 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
         var progress = Mock.Mock<ILibrarySyncProgressStore>();
         var updates = new List<(int Received, int Total)>();
         progress
-            .Setup(x => x.UpdateItemAsync(library.Id, It.Is<LibraryProgressItem>(p => p.MediaType == PlexMediaType.Episode)))
+            .Setup(x =>
+                x.UpdateItemAsync(library.Id, It.Is<LibraryProgressItem>(p => p.MediaType == PlexMediaType.Episode))
+            )
             .Callback<int, LibraryProgressItem>((_, item) => updates.Add((item.Received, item.Total)))
             .Returns(Task.CompletedTask)
             .Verifiable(Times.Exactly(4));
@@ -600,7 +650,9 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
         var updates = new List<(int Received, int Total)>();
         var progress = Mock.Mock<ILibrarySyncProgressStore>();
         progress
-            .Setup(x => x.UpdateItemAsync(library.Id, It.Is<LibraryProgressItem>(p => p.MediaType == PlexMediaType.Episode)))
+            .Setup(x =>
+                x.UpdateItemAsync(library.Id, It.Is<LibraryProgressItem>(p => p.MediaType == PlexMediaType.Episode))
+            )
             .Callback<int, LibraryProgressItem>((_, item) => updates.Add((item.Received, item.Total)))
             .Returns(Task.CompletedTask);
 
@@ -1464,6 +1516,16 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
                     );
                     var start = int.Parse(query["X-Plex-Container-Start"]);
                     var size = int.Parse(query["X-Plex-Container-Size"]);
+                    if (mediaType == PlexMediaType.MusicTrack && start == 0)
+                        return new HttpResponseMessage(HttpStatusCode.OK)
+                        {
+                            RequestMessage = request,
+                            Content = new StringContent(
+                                """{"MediaContainer":{"size":2,"totalSize":3,"offset":0,"Metadata":[{"ratingKey":"1","type":"track","title":"Track 1","index":1,"Media":[{"id":11,"Part":[{"id":12,"Stream":[{"id":13,"streamType":4,"codec":"lrc"},{"id":14,"streamType":2,"codec":"flac","bitDepth":24,"samplingRate":96000,"bitrateMode":"vbr"}]}]}]},{"ratingKey":"2","type":"track","title":"Track 2","index":2}]}}""",
+                                System.Text.Encoding.UTF8,
+                                "application/json"
+                            ),
+                        };
                     var available = query.ContainsKey("unwatched") ? [] : items;
                     var page = available.Skip(start).Take(size).ToArray();
                     return CreateResponse(available.Length, start, page)
@@ -1537,6 +1599,20 @@ public class GetAllMediaByTypeFromPlexApiCommandHandlerUnitTests
             .Select(q => q.TryGetValue("includeOptionalElements", out var elements) ? elements : null)
             .ShouldBe([expectedElements, expectedElements]);
         apiVersions.ShouldBe([expectedVersion, expectedVersion]);
+        if (mediaType == PlexMediaType.MusicTrack)
+        {
+            var streams = result.Value[0].Media.Single().Parts.Single().Stream;
+            streams
+                .Select(x => x.StreamType)
+                .ShouldBe([Reaparr.Domain.StreamType.Lyrics, Reaparr.Domain.StreamType.Audio]);
+            (streams[1].Codec, streams[1].BitDepth, streams[1].SamplingRate, streams[1].BitrateMode).ShouldBe(
+                ("flac", 24, 96000, "vbr")
+            );
+        }
+        var queryVersion = mediaType == PlexMediaType.MusicTrack ? "1.0" : null;
+        requests
+            .Select(q => q.TryGetValue("X-Plex-Pms-Api-Version", out var version) ? version : null)
+            .ShouldBe([queryVersion, queryVersion]);
         requests.Any(q => q.ContainsKey("includeMeta")).ShouldBeFalse();
         requests.Select(q => q["includeGuids"]).ShouldBe(["1", "1"]);
         requests.Any(q => q.ContainsKey("includeElements")).ShouldBeFalse();

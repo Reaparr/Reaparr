@@ -12,6 +12,18 @@ public class PlexMusicTrackMediaData : BasePlexMediaData
 
     public required int PartIndex { get; set; }
 
+    public int? AudioStreamId { get; set; }
+
+    public int? AudioStreamIndex { get; set; }
+
+    public bool? AudioStreamSelected { get; set; }
+
+    public bool? AudioStreamDefault { get; set; }
+
+    public string? AudioFormat { get; set; }
+
+    public string? AudioBitrateMode { get; set; }
+
     public int? AudioBitrateKbps { get; set; }
 
     public int? AudioBitDepth { get; set; }
