@@ -742,6 +742,8 @@ export interface FolderPathDTO {
   directory: string;
   displayName: string;
   folderType: FolderType;
+  health?: null | FolderPathHealth;
+  healthReason?: null | string;
   /** @format int32 */
   id: number;
   isDefault: boolean;
@@ -749,6 +751,15 @@ export interface FolderPathDTO {
   mediaType: PlexMediaType;
   /** @format int64 */
   totalSize?: null | number;
+}
+
+export enum FolderPathHealth {
+  Writable = "Writable",
+  Missing = "Missing",
+  Invalid = "Invalid",
+  NotDirectory = "NotDirectory",
+  NotWritable = "NotWritable",
+  Unavailable = "Unavailable",
 }
 
 export enum FolderType {

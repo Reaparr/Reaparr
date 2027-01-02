@@ -6,7 +6,12 @@ public static class FolderPathMapper
 
     public static FolderPathDTO ToDTO(this FolderPath folderPath) => folderPath.ToDTO(folderPath.IsValid);
 
-    public static FolderPathDTO ToDTO(this FolderPath folderPath, bool directoryExists) =>
+    public static FolderPathDTO ToDTO(
+        this FolderPath folderPath,
+        bool directoryExists,
+        FolderPathHealth? health = null,
+        string? healthReason = null
+    ) =>
         new()
         {
             Id = folderPath.Id,
@@ -15,6 +20,8 @@ public static class FolderPathMapper
             DisplayName = folderPath.DisplayName,
             Directory = folderPath.DirectoryPath,
             IsValid = directoryExists,
+            Health = health,
+            HealthReason = healthReason,
             IsDefault = folderPath.Id <= 10,
             AvailableFreeSpace = folderPath.AvailableFreeSpace,
             TotalSize = folderPath.TotalSize,

@@ -144,6 +144,11 @@ public class UpdateFolderPathEndpoint : Endpoint<UpdateFolderPathEndpointRequest
             _telemetry.FolderPathChanged(folderPath, TelemetryAction.Update);
         }
 
-        await Send.FluentResult(Result.Ok(observation.FolderPath.ToDTO(observation.DirectoryExists)), ct);
+        await Send.FluentResult(
+            Result.Ok(
+                observation.FolderPath.ToDTO(observation.DirectoryExists, observation.Health, observation.HealthReason)
+            ),
+            ct
+        );
     }
 }
